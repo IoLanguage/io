@@ -327,7 +327,7 @@ static IoObject *arg_in(Arg *a, const char **problem) {
 // reported here, not left to unwind. Returns 1 with *ret set, or 0 with
 // *err set. Blocks until the code finishes, as the command-line VM does:
 // `wait` and switches to other coroutines happen inside this call.
-static int run(IoObject *target, IoMessage *m, Value *ret, Error *err) {
+static int run_message(IoObject *target, IoMessage *m, Value *ret, Error *err) {
 	IoCoroutine *tryCoro = IoCoroutine_newWithTry(state, target, target, m);
 	state->errorRaised = 0;
 	if (vm_exited(err)) return 0;
@@ -368,6 +368,15 @@ static int run(IoObject *target, IoMessage *m, Value *ret, Error *err) {
 		}
 	}
 	return 0;
+}
+
+// What the code printed has to reach the host by the time the call returns.
+// Nothing else would flush it: a library component never exits, and libc
+// buffers standard output fully when it is not a terminal.
+static int run(IoObject *target, IoMessage *m, Value *ret, Error *err) {
+	int ok = run_message(target, m, ret, err);
+	fflush(stdout);
+	return ok;
 }
 
 // --- Exports ---

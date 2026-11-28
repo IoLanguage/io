@@ -6,6 +6,8 @@
 //   test.wasm        the main checks
 //   test.wasm exit   what System exit does to the instance (separate run:
 //                    the VM is unusable afterwards)
+//   test.wasm output what Io prints, interleaved with this program's own
+//                    output; the Makefile compares it with output.expected
 
 #include "caller.h"
 #include <stdio.h>
@@ -349,7 +351,32 @@ static void exited(void) {
 	iolanguage_io_vm_object_drop_own(lobby);
 }
 
+// What Io prints reaches the host before the call returns, so it stays in
+// order with the caller's own output. Run with standard output piped: libc
+// buffers fully then, and unflushed output from Io would be lost.
+static void output(void) {
+	Value v;
+	Own lobby = iolanguage_io_vm_lobby();
+	eval("\"io 1\" println; nil", &v);
+	printf("guest 2\n");
+	fflush(stdout);
+	eval("\"io 3\" print; nil", &v);
+	printf(" guest 4\n");
+	fflush(stdout);
+	eval("say := method(\"io 5\" println; nil)", &v);
+	iolanguage_io_vm_value_free(&v);
+	perform(lobby, "say", NULL, 0, &v);
+	printf("guest 6\n");
+	fflush(stdout);
+	iolanguage_io_vm_object_drop_own(lobby);
+}
+
 int main(int argc, char **argv) {
+	if (argc > 1 && strcmp(argv[1], "output") == 0) {
+		output();
+		clear_error();
+		return 0;
+	}
 	if (argc > 1 && strcmp(argv[1], "exit") == 0) {
 		exited();
 	} else {

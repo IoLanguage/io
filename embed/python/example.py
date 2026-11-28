@@ -17,7 +17,7 @@ io.eval("Dog := Object clone do(name ::= nil; speak := method(name .. \" says wo
 
 # Objects come back as handles you can send messages to
 dog = io.eval("Dog clone")
-dog.perform("setName", "Rex").drop()        # setName returns the dog: a second handle
+dog.perform("setName", "Rex")               # returns the dog: a second handle, released when collected
 assert dog.perform("speak") == "Rex says woof"
 
 # Slots, in both directions
@@ -40,6 +40,13 @@ assert io.eval("samples sum") == 4
 assert io.eval("samples") == array.array("d", [1.5, 2.5])
 io.lobby.set("raw", b"\xff\x00A")
 assert io.lobby.get("raw") == b"\xff\x00A"
+
+# A handle keeps its Io object alive until Python collects it or you drop it
+temp = io.eval("Object clone")
+del temp
+io.eval("nil")                              # collected handles are released on the next call
+assert not io._released
+io.eval("Object clone").drop()              # or release one at once
 
 # An Io exception is a Python exception, with the Io backtrace
 try:

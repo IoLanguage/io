@@ -26,7 +26,7 @@ The goal is to **target WASM as Io's only platform**, eliminating all OS-specifi
 
 ### Recommended next
 
-Updated 2026-11-28. Everything on master is released as `2026.11.28`. No
+Updated 2026-11-28. Everything on master is released as `2026.11.29`. No
 PRs are open. Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
@@ -60,6 +60,11 @@ Housekeeping:
 
 ### Recently done
 
+- **Released `2026.11.29`**: the embed component flushes standard output
+  before each call returns (what Io printed was lost when the host's
+  stdout was not a terminal), and the Python wrapper releases a handle
+  when its `IoObject` is collected. `make check-embed` now compares a
+  piped run with `embed/test/output.expected`.
 - **Io as a component other languages can call** (released `2026.11.28`, marked new and relatively untested):
   `make embed` builds `io_embed.wasm`, which exports the
   `iolanguage:io/vm` interface in `embed/wit/io.wit`. `make check-embed`
