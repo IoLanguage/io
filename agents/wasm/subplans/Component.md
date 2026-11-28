@@ -4,13 +4,10 @@
 Prompted by
 [discussion #559](https://github.com/IoLanguage/io/discussions/559).
 
-The WIT below has not been run through `wit-bindgen` or `wasm-tools` in this
-repo. An outside review of the first draft reported generating C bindings for
-it with `wit-bindgen` 0.63.0 and calling a stub component from Python: the
-resource whose methods use a variant containing the resource was accepted, and
-the test exposed the argument-ownership problem that the `arg` type below
-fixes. That result has not been reproduced here, and the revised sketch has
-not been through the tools at all.
+The interface below has been checked against the tools (2026-11-28,
+`wit-bindgen` 0.63.0, `wasm-tools` 1.263.0, the repo's wasi-sdk, wasmtime
+42.0.1), with a stub in place of the VM. See "Checked so far". The Io VM
+itself has not been built against it.
 
 **Goal**: a program written in another language (Python, Rust, Go, JS, C#)
 loads Io as a WebAssembly component and uses it through a typed interface:
@@ -67,7 +64,7 @@ interface vm {
     is-same: func(other: borrow<object>) -> bool;
   }
 
-  enum item-type { u8, u16, u32, s8, s16, s32, f32, f64 }
+  enum item-type { uint8, uint16, uint32, int8, int16, int32, float32, float64 }
 
   /// A Vector: its items as little-endian bytes.
   record vector { items: item-type, data: list<u8> }
@@ -255,9 +252,42 @@ The browser build has this problem today: in Node,
 `await io.eval("System exit(3)")` never settles (observed 2026-11-28 on the
 `2026.11.23` wasm). That is a bug to fix separately.
 
+### Checked so far
+
+Done on 2026-11-28 with a stub implementation (no Io VM) of the interface
+above:
+
+- The WIT parses and `wit-bindgen c` generates bindings, including the
+  resource whose methods use variants that contain the resource. One fix was
+  needed: `u8`, `f64` and the like are keywords and cannot be enum case
+  names, hence `uint8` ... `float64` (which are also Io's own names for
+  Vector item types). The deferred tree types (`node`, `tree`, an `arg-node`
+  for `from-tree`) parse and generate too.
+- A stub compiled with the repo's wasi-sdk (`--target=wasm32-wasip2
+  -mexec-model=reactor`, linked with the generated `embed.c` and
+  `embed_component_type.o`) is a component that exports
+  `iolanguage:io/vm@0.1.0`.
+- A host can call it: `wasmtime run --invoke 'eval("hello")' stub.wasm`
+  prints `ok(text("hello"))`, and an error comes back as
+  `err({message: ..., stack: ...})`. The wasmtime 42 command line cannot
+  print a resource handle (`lobby()` panics in its output code), so anything
+  involving `object` needs a real host (`wasmtime-py`) or a guest.
+- A second component, written in C, that imports the interface was composed
+  with the stub and run. Across the component boundary: `eval` values and
+  errors arrive; an object passed as a borrowed argument (twice directly,
+  twice inside a list) is still usable afterwards; `is-same` distinguishes
+  two objects; a bad `big-int` comes back as an error; and dropping the
+  handles runs the destructor on the other side.
+- `wasm-tools compose` did the composition but says it is deprecated in
+  favour of `wac`. Use `wac` for the CI test.
+
+The tools are not in the repo. For this check they were downloaded into the
+gitignored `build/tools/`; the stub and guest sources are in
+`build/component-spike/` on the machine that ran it and are not committed.
+
 ### Steps
 
-1. Install `wit-bindgen` and `wasm-tools`; run the revised WIT through them.
+1. ~~Run the WIT through `wit-bindgen` and `wasm-tools`.~~ Done; see above.
 2. Minimal world: `eval` returning `result<string, error>`. Proves the build
    target and a Python host end to end. Includes the `System exit` test.
 3. `value` and `arg` with the copied cases, and argument validation.
