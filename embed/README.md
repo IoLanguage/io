@@ -7,7 +7,11 @@ caller gets a typed interface: evaluate code, send messages to Io objects,
 read and set slots, get values and errors back.
 
 The interface is [`wit/io.wit`](wit/io.wit), package `iolanguage:io@0.1.0`.
-This is a first version: expect the interface to change before 1.0.
+This is a first version: it is new and relatively untested, and the
+interface may change before 1.0.
+
+Releases from `2026.11.28` on attach a prebuilt `io_embed.wasm` and `io.wit`
+on the [releases page](https://github.com/IoLanguage/io/releases).
 
 ```wit
 eval: func(code: string) -> result<value, error>;
