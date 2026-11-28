@@ -1,9 +1,16 @@
 # Io as a component: calling Io from other languages
 
-**Status (2026-11-28):** proposed, not started. Nothing here is built, and the
-WIT below is a sketch that has not been run through `wit-bindgen` or
-`wasm-tools`. Prompted by
+**Status (2026-11-28):** proposed, not started. Nothing here is built.
+Prompted by
 [discussion #559](https://github.com/IoLanguage/io/discussions/559).
+
+The WIT below has not been run through `wit-bindgen` or `wasm-tools` in this
+repo. An outside review of the first draft reported generating C bindings for
+it with `wit-bindgen` 0.63.0 and calling a stub component from Python: the
+resource whose methods use a variant containing the resource was accepted, and
+the test exposed the argument-ownership problem that the `arg` type below
+fixes. That result has not been reproduced here, and the revised sketch has
+not been through the tools at all.
 
 **Goal**: a program written in another language (Python, Rust, Go, JS, C#)
 loads Io as a WebAssembly component and uses it through a typed interface:
@@ -48,20 +55,24 @@ JS bridge's rule: plain data is copied, everything else is a handle.
 ### Interface sketch
 
 ```wit
-package iolanguage:io;
+package iolanguage:io@0.1.0;
 
 interface vm {
   resource object {
     /// Send a message: `obj name(args...)`.
-    perform: func(name: string, args: list<value>) -> result<value, error>;
+    perform: func(name: string, args: list<arg>) -> result<value, error>;
     get-slot: func(name: string) -> value;
-    set-slot: func(name: string, v: value);
+    set-slot: func(name: string, v: arg) -> result<_, error>;
     /// Two handles to one Io object are different handles.
     is-same: func(other: borrow<object>) -> bool;
-    /// Deep copy of a List or Map (see "Containers").
-    to-tree: func() -> result<tree, error>;
   }
 
+  enum item-type { u8, u16, u32, s8, s16, s32, f32, f64 }
+
+  /// A Vector: its items as little-endian bytes.
+  record vector { items: item-type, data: list<u8> }
+
+  /// A value coming out of Io. The caller owns any handle in it.
   variant value {
     nil,
     boolean(bool),
@@ -69,8 +80,20 @@ interface vm {
     text(string),
     bytes(list<u8>),
     big-int(string),        // decimal digits
-    floats(list<f64>),      // Vector; other item types to be decided
+    numbers(vector),
     obj(object),
+  }
+
+  /// A value going into Io. Handles are borrowed: the caller keeps them.
+  variant arg {
+    nil,
+    boolean(bool),
+    number(f64),
+    text(string),
+    bytes(list<u8>),
+    big-int(string),
+    numbers(vector),
+    obj(borrow<object>),
   }
 
   record error {
@@ -87,6 +110,16 @@ world embed {
 }
 ```
 
+**Why two variants.** A bare `object` in WIT is an owned handle, so a `value`
+passed as an argument would give the caller's handle away: after
+`set-slot("x", obj)` the caller could no longer use `obj`. Arguments therefore
+borrow. Results cannot (a borrowed handle cannot be returned), so they own.
+
+**Changing a variant or enum is a breaking change.** A host built against one
+set of cases does not match a component with another. So the cases are meant
+to be complete from the first release: `item-type` lists every Vector item
+type the JS bridge supports, and the package carries a version.
+
 ### Conversion rules
 
 The same types and semantics as the JS bridge where they apply.
@@ -98,38 +131,50 @@ The same types and semantics as the JS bridge where they apply.
 | Sequence holding text | copy, `string` | |
 | Sequence holding other bytes | copy, `list<u8>` | WIT strings must be valid Unicode, so the choice follows the Sequence's encoding |
 | BigInt | copy, decimal string | Same as the bridge's wire format |
-| Vector | copy, typed numeric list | Which item types get their own case is open |
-| List, Map | see "Containers" | |
+| Vector | copy, `vector` | Item type plus raw bytes |
+| List, Map | `object` handle | See "Containers" |
 | anything else | `object` handle | Blocks and methods included; `perform("call", ...)` runs a block |
 | Exception | `error` in the `result` | Better than the JS side: a real result type |
 
+**A bad argument is an error, and changes nothing.** Every incoming `arg` is
+converted and checked before the call or assignment happens. The known case:
+`big-int` takes any string, and `IoBigInt_newFromCString` silently ignores
+parse errors, so the embed code must validate the digits itself (or use the
+checked path the Io-level `BigInt from` uses). Test: a failed `set-slot`
+leaves the slot's old value in place.
+
 ### Containers
 
-The JS bridge deep-copies Lists and Maps. With no recursive types, the choices
-are:
+The JS bridge deep-copies Lists and Maps. WIT has no recursive types, so a
+deep copy cannot be declared directly.
 
-1. **Flat tree** (recommended). A table of nodes in which containers refer to
-   their children by index:
+**First version: handles only.** A List or Map comes back as an `object`, and
+the caller sends it `at`, `size`, `keys` and so on through `perform`. Nothing
+new to design, and it is consistent with "everything that isn't plain data is
+a handle". It is chatty for large structures, and there is no way to pass a
+native list in other than building one with `perform` (or `eval`).
 
-   ```wit
-   variant node {
-     leaf(value),
-     list-of(list<u32>),
-     map-of(list<tuple<string, u32>>),
-   }
-   record tree { nodes: list<node>, root: u32 }
-   ```
+**Later: an explicit copy**, if callers want it. A flat tree, in which
+containers refer to their children by index:
 
-   Keeps deep-copy semantics. The cost is that each caller language wants a
-   few lines of helper to turn a `tree` into native lists and dicts.
-2. **Handles only.** A List comes back as an `object` and the caller sends it
-   `at`, `size` and so on. Nothing new to design, but chatty.
-3. **JSON string.** Simple and universal, but loses handles, bytes and BigInt
-   inside containers.
+```wit
+variant node {
+  leaf(value),
+  list-of(list<u32>),
+  map-of(list<tuple<string, u32>>),
+}
+record tree { nodes: list<node>, root: u32 }
+```
 
-Open: whether `eval` and `perform` return a List as a handle (caller asks for
-`to-tree` when it wants a copy, as sketched) or copy by default as the bridge
-does. Passing containers *into* Io needs a `from-tree` constructor either way.
+with `to-tree` on `object` and a `from-tree` constructor (which needs a `node`
+whose leaf is an `arg`). Things to define before building it: a node table can
+also express cycles, shared children and out-of-range indices, so `from-tree`
+must say what it does with each, and `to-tree` must say what it does with a
+List that contains itself. Each caller language wants a small helper to turn a
+tree into native lists and dicts; ship them for Python and JS with it.
+
+A JSON string was the third option. It is simple, but it loses handles, bytes
+and BigInt inside containers.
 
 ### What does not carry over from the JS bridge
 
@@ -139,7 +184,9 @@ does. Passing containers *into* Io needs a `from-tree` constructor either way.
 - **Callbacks.** An Io block passed to JS becomes a callable function because
   JS is dynamic. A component caller cannot pass a function in. Calling back
   into the host needs a declared import that every host must then implement;
-  leave it out of the first version, perhaps offer it later as a second world.
+  leave it out of the first version, perhaps offer it later as a second world
+  that adds the import. Nothing in the first world should get in the way of
+  that.
 - **Promises and Futures.** No async under WASI 0.2. See "Waiting".
 - **`undefined`.** JS only. Everything else maps to nil.
 
@@ -153,12 +200,32 @@ does. Passing containers *into* Io needs a `from-tree` constructor either way.
   exports with the conversions above. The generated code is checked in or
   built in CI; `wit-bindgen` and `wasm-tools` become build dependencies for
   this target only.
-- The Io handle table from `browser/io_js_bridge.c` (`ioHandles`, kept alive
-  for the collector) is the thing to reuse for `object` resources.
-- Tests: a host-side suite. `wasmtime-py` is the lightest way to drive a
-  component from a script in CI; a JS run through `jco` would cover a second
-  language.
+- The Io handle table from `browser/io_js_bridge.c` (`ioHandles`) is the
+  model for `object` resources, with two things the embed target must do
+  itself:
+  - **Install the collector hook.** The table is marked only because
+    `IoJSObject_proto` sets `IoJSBridge_markIoHandlesFunc`. A build without
+    the JS bridge never runs that, and held objects would be collected.
+  - **Release in the resource destructor.** Dropping a handle clears its
+    table entry and nothing else; two handles to one object are two entries.
+  - Acceptance test: take two handles to an object nothing else refers to,
+    drop one, force a collection, send a message through the other.
+- Tests, both in CI:
+  - A host script. `wasmtime-py` is the lightest way to drive a component;
+    a JS run through `jco` would cover a second language.
+  - A small guest component that imports `iolanguage:io/vm` and calls
+    `eval`, composed with the Io component. The host script proves
+    embedding; this proves the component-to-component call that discussion
+    #559 asked about.
 - Ship `io_embed.wasm` (name open) and the `.wit` file with releases.
+
+### Sandboxing
+
+The embed component keeps the standard WASI imports (the C library needs
+clocks, randomness and stdio regardless). A host that wants Io confined
+grants nothing: no preopened directories, no sockets. Document that. A second
+build with the imports stubbed out is not planned unless a host turns up that
+cannot instantiate a component with WASI imports at all.
 
 ### Waiting
 
@@ -170,22 +237,36 @@ export a `tick` for hosts that want to drive them is open. Real async is the
 WASI 0.3 work, blocked on the toolchain
 ([../../WASI_ASYNC_PLAN.md](../../WASI_ASYNC_PLAN.md)).
 
-Also to settle: instance lifetime. State persists between calls on one
-instance, but some hosts make a fresh instance per call. Document it; nothing
-to build.
+### Instance lifetime and `System exit`
+
+State persists between calls on one instance, but some hosts make a fresh
+instance per call. Document it, and recommend a long-lived instance for
+anything beyond one-shot evaluation. A host that wants a clean VM makes a new
+instance; no `reset` export.
+
+`System exit` needs a defined result. It sets `IoState.shouldExit`, which is
+never cleared, and the eval loop unwinds at once while it is set. So after
+`System exit(3)`, a later `eval("1 + 1")` on the same instance would do
+nothing. Proposed: the call that exits returns an `error` saying so (with the
+code), and so does every later call on that instance. It must not end the
+host process. Test it in the first milestone.
+
+The browser build has this problem today: in Node,
+`await io.eval("System exit(3)")` never settles (observed 2026-11-28 on the
+`2026.11.23` wasm). That is a bug to fix separately.
 
 ### Steps
 
-1. Install `wit-bindgen` and `wasm-tools`; check that the WIT sketch is
-   accepted, in particular a resource whose methods use a variant that
-   contains the resource.
+1. Install `wit-bindgen` and `wasm-tools`; run the revised WIT through them.
 2. Minimal world: `eval` returning `result<string, error>`. Proves the build
-   target and a Python host end to end.
-3. `value` with the copied cases, then `object` handles with `perform`,
-   `get-slot`, `set-slot`, `lobby`.
-4. Containers (`tree`, `to-tree`, `from-tree`).
-5. Host tests in CI, release artifact, a page in the docs with a Python
-   example.
+   target and a Python host end to end. Includes the `System exit` test.
+3. `value` and `arg` with the copied cases, and argument validation.
+4. `object` handles with `perform`, `get-slot`, `set-slot`, `is-same`,
+   `lobby`; the collector hook and destructor, with the acceptance test.
+5. The composed guest test, host tests in CI, release artifact, a page in the
+   docs with a Python example.
+6. Later, if wanted: `to-tree` / `from-tree` and the caller helpers; a second
+   world with a callback import.
 
 ## Part 2: Io calling other components
 
@@ -221,8 +302,12 @@ by either route, which is one more reason to do Part 1 first.
 
 - Is there a concrete use, and in which direction? This decides whether
   Part 1 alone is worth building.
-- Containers: copy by default, or handle by default?
-- Which Vector item types get their own `value` case?
-- Should the embed world keep the full WASI imports (files, sockets), or
-  offer a variant with none so that a host can sandbox it completely?
 - A `tick` export for background coroutines?
+- Should `get-slot` on a missing slot return nil (as Io's `getSlot` does) or
+  an error?
+- The name of the artifact and of the package.
+
+Settled since the first draft (2026-11-28): arguments borrow handles and
+results own them; Lists and Maps are handles in the first version; all eight
+Vector item types from the start; sandboxing is the host's job, with one
+build.
