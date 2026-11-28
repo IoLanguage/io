@@ -21,6 +21,8 @@ jobs:
       WASI_SDK_VERSION: "25"
       WASI_SDK_FULL: "25.0"
       WASMTIME_VERSION: "v27.0.0"
+      WAC_VERSION: "v0.12.0"
+      WASMTIME_PY_VERSION: "51.0.0"
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -62,3 +64,30 @@ jobs:
 
       - name: Test npm package
         run: make check-npm-package
+
+      - name: Build embed component
+        run: make -j$(nproc) embed
+
+      - name: Install wac
+        run: |
+          mkdir -p "$HOME/wac"
+          curl -L -o "$HOME/wac/wac" \
+            "https://github.com/bytecodealliance/wac/releases/download/${WAC_VERSION}/wac-cli-x86_64-unknown-linux-musl"
+          chmod +x "$HOME/wac/wac"
+          echo "$HOME/wac" >> "$GITHUB_PATH"
+          "$HOME/wac/wac" --version
+
+      - name: Test embed component (a guest component calls it)
+        run: make check-embed
+        timeout-minutes: 5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Test embed component (a Python host calls it)
+        run: |
+          python3 -m pip install "wasmtime==${WASMTIME_PY_VERSION}"
+          make check-embed-python
+        timeout-minutes: 5

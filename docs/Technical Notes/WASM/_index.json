@@ -17,7 +17,8 @@
       "columns": 2,
       "items": [
         "Browser Target",
-        "DOM Interop"
+        "DOM Interop",
+        "Components"
       ]
     }
   ]

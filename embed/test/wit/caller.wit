@@ -1,0 +1,6 @@
+/// A component that calls Io: the test guest composed with io_embed.wasm.
+package iolanguage:io-test;
+
+world caller {
+  import iolanguage:io/vm@0.1.0;
+}

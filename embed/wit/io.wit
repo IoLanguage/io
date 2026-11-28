@@ -1,0 +1,76 @@
+/// The Io language VM as a component other languages can call.
+///
+/// One instance of the component is one Io VM. State persists between
+/// calls on an instance: slots set by one `eval` are there for the next.
+package iolanguage:io@0.1.0;
+
+interface vm {
+  /// A handle to an Io object. The object stays alive while a handle to it
+  /// exists; dropping the handle lets Io collect it.
+  resource object {
+    /// Send a message: `obj name(args...)`. To run a block, perform "call".
+    perform: func(name: string, args: list<arg>) -> result<value, error>;
+    /// The value of a slot, looked up through protos, without activating
+    /// it: a method comes back as a handle. nil if there is no such slot.
+    get-slot: func(name: string) -> value;
+    /// Set a slot on this object.
+    set-slot: func(name: string, v: arg) -> result<_, error>;
+    /// Whether both handles refer to the same Io object. Two handles to
+    /// one object are different handles, so compare with this.
+    is-same: func(other: borrow<object>) -> bool;
+  }
+
+  /// Item types of an Io Vector (a numeric Sequence).
+  enum item-type { uint8, uint16, uint32, int8, int16, int32, float32, float64 }
+
+  /// A Vector: its items as little-endian bytes.
+  record vector { items: item-type, data: list<u8> }
+
+  /// A value coming out of Io. The caller owns any handle in it.
+  ///
+  /// nil, true, false, Numbers, text and BigInts are copied. A Sequence
+  /// that is not valid text comes as `bytes`, a Vector as `numbers`.
+  /// Everything else, Lists and Maps included, comes as a handle.
+  variant value {
+    nil,
+    boolean(bool),
+    number(f64),
+    text(string),
+    bytes(list<u8>),
+    /// Decimal digits, with a leading "-" if negative.
+    big-int(string),
+    numbers(vector),
+    obj(object),
+  }
+
+  /// A value going into Io. Handles are borrowed: the caller keeps them.
+  variant arg {
+    nil,
+    boolean(bool),
+    number(f64),
+    text(string),
+    bytes(list<u8>),
+    /// Decimal digits, with a leading "-" if negative.
+    big-int(string),
+    numbers(vector),
+    obj(borrow<object>),
+  }
+
+  /// An Io exception, or a call the VM could not carry out.
+  record error {
+    message: string,
+    /// The Io backtrace, when there is one.
+    stack: string,
+  }
+
+  /// Evaluate Io source in the Lobby and return the value of the last
+  /// expression. Blocks until the code finishes, including any `wait`.
+  eval: func(code: string) -> result<value, error>;
+
+  /// The Lobby, Io's top-level object.
+  lobby: func() -> object;
+}
+
+world embed {
+  export vm;
+}

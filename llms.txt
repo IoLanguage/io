@@ -2,7 +2,7 @@
 
 > A small, prototype-based programming language — now targeting WASM/WASI.
 
-Site build: Io · 2026-11-25 · 1b2e79e8
+Site build: Io · 2026-11-28 · 110fb372
 
 ## Documentation
 
@@ -99,6 +99,7 @@ Site build: Io · 2026-11-25 · 1b2e79e8
 - [Stackless Evaluator Report](/docs/Technical%20Notes/Stackless/Report/): Design and status notes on the heap-allocated frame-based evaluator.
 - [WASM](/docs/Technical%20Notes/WASM/): Running Io in the browser via WebAssembly.
 - [Browser Target](/docs/Technical%20Notes/WASM/Browser%20Target/): Io runs in the browser as a WebAssembly module. The browser build compiles the full VM into a WASM reactor module that JS loads and drives via exported functions.
+- [Components](/docs/Technical%20Notes/WASM/Components/)
 - [DOM Interop](/docs/Technical%20Notes/WASM/DOM%20Interop/): Io code running in the browser can query, create, and manipulate HTML elements through the DOM object and Element instances.
 - [Tutorial](/docs/Tutorial/): A short, example-driven tour of Io for folks who already know how to program. Each section is a quick REPL session.
 

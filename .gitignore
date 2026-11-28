@@ -87,3 +87,6 @@ release-notes.md
 .idea
 _credentials/
 deps/wasi-sdk/
+deps/wac/
+deps/wit-bindgen/
+deps/wasm-tools/
