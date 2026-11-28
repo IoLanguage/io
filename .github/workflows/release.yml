@@ -105,6 +105,11 @@ jobs:
         continue-on-error: true
         run: make -j$(nproc) component
 
+      - name: Build embed component
+        id: embed
+        continue-on-error: true
+        run: make -j$(nproc) embed
+
       - name: Stage artifacts
         id: stage
         env:
@@ -138,6 +143,17 @@ jobs:
             echo "::warning::io_component.wasm was not built; releasing without it"
           fi
 
+          # The embed component (the VM as a library other languages call) and
+          # the interface it exports. Same treatment as the component above.
+          if [ -f build/bin/io_embed.wasm ]; then
+            cp build/bin/io_embed.wasm dist/io_embed.wasm
+            cp embed/wit/io.wit dist/io.wit
+            echo "embed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "embed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::io_embed.wasm was not built; releasing without it"
+          fi
+
           # Write the sums outside dist first: redirecting into the directory
           # being globbed can hash the checksum file itself.
           ( cd dist && sha256sum ./* ) > SHA256SUMS.txt
@@ -149,6 +165,7 @@ jobs:
         env:
           TAG: ${{ steps.tag.outputs.tag }}
           HAS_COMPONENT: ${{ steps.stage.outputs.component }}
+          HAS_EMBED: ${{ steps.stage.outputs.embed }}
         run: |
           set -euo pipefail
           LOG_LIMIT=40   # keep the body readable; the compare link has the rest
@@ -164,6 +181,10 @@ jobs:
             echo "| \`io_static.wasm\` | The VM as a WASI 0.1 module. Run it with wasmtime, wasmer, or Node. |"
             if [ "$HAS_COMPONENT" = "true" ]; then
               echo "| \`io_component.wasm\` | The VM as a WASI 0.2 component (\`wasm32-wasip2\`). |"
+            fi
+            if [ "$HAS_EMBED" = "true" ]; then
+              echo "| \`io_embed.wasm\` | The VM as a component other languages call: \`eval\`, object handles, slots. |"
+              echo "| \`io.wit\` | The interface \`io_embed.wasm\` exports (\`iolanguage:io/vm\`). |"
             fi
             echo "| \`io_browser.wasm\` | Reactor module for in-browser embedding, with the Io↔JS bridge. |"
             echo "| \`io-browser-${TAG}.tar.gz\` | The browser module plus the \`src/\` ES module, the REPL page (\`index.html\`, \`repl/\`) and README. |"

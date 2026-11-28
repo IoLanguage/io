@@ -38,6 +38,7 @@ The VM is compiled as a WASM **reactor module** (`-mexec-model=reactor`) — ins
 | `io_interrupt()` | Stop the eval in progress |
 | `io_background_busy_ms()` | How long background code has run without waiting |
 | `io_interrupt_background()` | Stop the background coroutine doing that |
+| `io_has_exited()`, `io_exit_code()` | Whether Io has called `System exit`, and with what code |
 
 All Io output (`write`, `writeln`, `println`) is redirected to an in-memory buffer via the VM's `printCallback` mechanism. If an expression produces no printed output but returns a non-nil value, the REPL displays it as `==> <value>`.
 
@@ -82,6 +83,7 @@ await io.eval('coroDoLater(loop(wait(1); "tick" println))');   // keeps running;
 - A JS call into Io from the event loop (`io.lobby.foo()`, an Io block used as an event handler or timer callback) may wait too. If it does, JS gets `null` straight away and the Io code finishes later.
 - Code can't wait where its caller needs the result immediately: an Io block that JS calls synchronously during an Io call (`someArray map(block(...))`), or the comparison block given to `sortBy` or `sortInPlaceBy`, which runs inside the sort itself. Waiting there raises an Io exception. Loops (`for`, `while`, `loop`, `repeat`, `foreach` on a List, Map or Sequence), `map`, `select`, `detect`, `reduce`, `perform`, `do`, `lexicalDo`, `interpolate`, `sortInPlace(expression)`, `call evalArgAt` and an object's `init` can all wait.
 - An eval that is paused with nothing due to wake it (no coroutine, timer or Promise) fails with "nothing left to resume".
+- `System exit` ends the VM, whichever coroutine calls it. The eval in progress resolves with status 1 and "the Io VM has exited (System exit, code N)", later evals resolve with status -1 and the same message, calls into Io (`io.lobby.foo()`) throw, and background coroutines stop. `io.exitCode` is the code, or null while the VM is alive. Nothing happens to the page or the Node process; call `Io.load()` for a new VM.
 
 ### Long-running code and Stop
 

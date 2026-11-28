@@ -13,6 +13,8 @@
 #   make check-npm-package  Pack, install and smoke-test the npm package
 #   make component      Build io_component.wasm (WASI 0.2 component, wasm32-wasip2)
 #   make check-component  Run the Io test suite against the component
+#   make embed          Build io_embed.wasm (the VM as a component other languages call)
+#   make check-embed    Test it from a guest component (needs wac)
 
 # wasi-sdk: deps/wasi-sdk (untracked) if it is there, otherwise ~/wasi-sdk.
 WASI_SDK    ?= $(if $(wildcard deps/wasi-sdk/bin/clang),deps/wasi-sdk,$(HOME)/wasi-sdk)
@@ -65,7 +67,7 @@ IO_SOURCES  := $(wildcard libs/iovm/io/*.io)
 
 # --- Targets ---
 
-.PHONY: all test check clean regenerate browser serve check-browser check-browser-node npm-package check-npm-package component check-component
+.PHONY: all test check clean regenerate browser serve check-browser check-browser-node npm-package check-npm-package component check-component embed check-embed check-embed-python embed-bindings
 
 all: $(BINDIR)/io_static
 
@@ -138,6 +140,54 @@ $(P2_OBJDIR)/%.o: %.c
 
 check-component: $(BINDIR)/io_component.wasm
 	wasmtime --dir=. --dir=/tmp $(BINDIR)/io_component.wasm libs/iovm/tests/correctness/run.io
+
+# --- Embed component (the VM as a library other components call) ---
+#
+# Exports the iolanguage:io/vm interface in embed/wit/io.wit: eval, object
+# handles, slots. The C bindings in embed/gen/ are generated from the WIT by
+# wit-bindgen and checked in, so building needs only wasi-sdk;
+# `make embed-bindings` regenerates them. The test composes a guest
+# component that calls the interface with the VM, which needs `wac`.
+
+EMBED_WASM       := $(BINDIR)/io_embed.wasm
+EMBED_OBJS       := $(P2_OBJDIR)/embed/io_embed.o $(P2_OBJDIR)/embed/gen/embed.o
+EMBED_GUEST_WASM := $(BUILD)/embed/guest.wasm
+EMBED_GUEST_OBJS := $(P2_OBJDIR)/embed/test/guest.o $(P2_OBJDIR)/embed/test/gen/caller.o
+EMBED_TEST_WASM  := $(BUILD)/embed/test.wasm
+
+WAC         ?= $(if $(wildcard deps/wac/wac),deps/wac/wac,wac)
+WIT_BINDGEN ?= $(if $(wildcard deps/wit-bindgen/wit-bindgen),deps/wit-bindgen/wit-bindgen,wit-bindgen)
+
+$(EMBED_OBJS): P2_CFLAGS += -Iembed/gen
+$(EMBED_GUEST_OBJS): P2_CFLAGS += -Iembed/test/gen
+
+embed: $(EMBED_WASM)
+
+$(EMBED_WASM): $(EMBED_OBJS) embed/gen/embed_component_type.o $(P2_OBJS) | $(BINDIR)
+	$(CC) $(P2_CFLAGS) -mexec-model=reactor -o $@ $^ $(LDFLAGS)
+
+$(EMBED_GUEST_WASM): $(EMBED_GUEST_OBJS) embed/test/gen/caller_component_type.o
+	@mkdir -p $(dir $@)
+	$(CC) $(P2_CFLAGS) -o $@ $^
+
+$(EMBED_TEST_WASM): $(EMBED_GUEST_WASM) $(EMBED_WASM)
+	$(WAC) plug $(EMBED_GUEST_WASM) --plug $(EMBED_WASM) -o $@
+
+check-embed: $(EMBED_TEST_WASM)
+	wasmtime run $(EMBED_TEST_WASM)
+	wasmtime run $(EMBED_TEST_WASM) exit
+
+# A Python host calls the component. Needs `pip install wasmtime`.
+check-embed-python: $(EMBED_WASM)
+	python3 embed/python/example.py $(EMBED_WASM)
+
+# Regenerate the bindings after editing embed/wit/io.wit
+embed-bindings:
+	$(WIT_BINDGEN) c embed/wit --world embed --out-dir embed/gen
+	rm -rf $(BUILD)/embed/wit && mkdir -p $(BUILD)/embed/wit/deps/io
+	cp embed/test/wit/caller.wit $(BUILD)/embed/wit/
+	cp embed/wit/io.wit $(BUILD)/embed/wit/deps/io/
+	$(WIT_BINDGEN) c $(BUILD)/embed/wit --world caller --out-dir embed/test/gen
 
 # --- Browser (reactor module) ---
 

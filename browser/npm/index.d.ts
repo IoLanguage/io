@@ -69,6 +69,14 @@ export class Io {
 	interrupt(): boolean;
 
 	/**
+	 * The code Io gave to `System exit`, or null if it hasn't called it. Exit
+	 * ends the VM: the eval in progress resolves with status 1 and an error
+	 * saying so, later evals resolve with status -1, and calls into Io throw.
+	 * Load a new VM to carry on.
+	 */
+	readonly exitCode: number | null;
+
+	/**
 	 * How long background code (coroutines other than the eval) has been
 	 * running without waiting, in milliseconds; 0 if it isn't. Needs a
 	 * `timeSlice`. Code that waits or yields between bursts of work doesn't

@@ -14,6 +14,8 @@ make test       # build build/bin/test_iterative_eval
 make check      # run both test suites with wasmtime
 make component  # build build/bin/io_component.wasm (WASI 0.2 component, wasm32-wasip2)
 make check-component # run the Io test suite against the component
+make embed      # build build/bin/io_embed.wasm (the VM as a component other languages call)
+make check-embed # test it from a guest component (needs wac)
 make clean      # remove build artifacts
 make regenerate # regenerate IoVMInit.c from .io files
 make browser    # build browser/io_browser.wasm (the VM for browsers and Node)
@@ -51,6 +53,7 @@ libs/iovm/io/         — Io standard library (.io files, compiled to C via io2c
 libs/iovm/tests/      — C test files
 tools/source/main.c   — REPL / CLI entry point
 browser/              — Browser and Node build: io_browser.c, the JS module (src/), REPL, npm package
+embed/                — The VM as a component with a typed interface (wit/io.wit), its tests, a Python wrapper
 agents/               — Plans and design docs (start with agents/wasm/Plan.md)
 ```
 
@@ -78,6 +81,7 @@ Plans and design docs are in `agents/`:
 - `wasm/subplans/Async.md` — the browser scheduler, awaiting JS Promises, time slices and interrupt
 - `wasm/Bridge.md`, `wasm/JS_Module_Refactor.md` — the Io/JS bridge and the JS module
 - `stackless/Eval_Loop_Design.md`, `stackless/Continuations.md` — the eval loop and continuations
+- `wasm/subplans/Component.md` — Io as a component other languages can call (`embed/`): what is built, what is deferred
 - `WASI_ASYNC_PLAN.md` — WASI 0.3 (blocked on the toolchain)
 
 ## Important Conventions

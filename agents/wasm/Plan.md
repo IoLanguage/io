@@ -22,6 +22,7 @@ The goal is to **target WASM as Io's only platform**, eliminating all OS-specifi
 | 5. Compacting collector | Designed, not started; an optimization | [subplans/CompactingGC.md](subplans/CompactingGC.md) |
 | 6. Distribution | GitHub Release artifacts **done** (PRs #501, #502); npm in 4h | `.github/workflows/release.yml` |
 | 7. WASI 0.2 component / 0.3 async | 0.2 component build **done**; 0.3 **blocked on toolchain** (wasmtime ≥ 46, wasi-sdk 0.3 async for C) | [../WASI_ASYNC_PLAN.md](../WASI_ASYNC_PLAN.md) |
+| 7b. Io as a component other languages can call | Part 1 **built** (2026-11-28, discussion #559): `io_embed.wasm` exports `iolanguage:io/vm` (`eval`, object handles, slots), tested from a guest component and from Python. Unreleased. Io calling other components: no plan yet | [subplans/Component.md](subplans/Component.md), `embed/` |
 
 ### Recommended next
 
@@ -42,6 +43,12 @@ Parked, worth doing only if a real use turns up:
 - **Ctrl-C in the terminal REPL** (the rest of #441). WASI delivers no
   signals, so under wasmtime Ctrl-C ends the process. Nothing to do until
   the host offers a way.
+- **Io as a component, the rest.** Part 1 is built (`embed/`, see
+  "Recently done"). Deferred until someone needs them: copying a whole
+  List or Map in one call (`to-tree` / `from-tree`), callbacks into the
+  host, and Io importing other components. See
+  [subplans/Component.md](subplans/Component.md). The interface may still
+  change with feedback on discussion #559.
 - Phase 4g (rich JS objects) and Phase 5 (compacting collector):
   deferred. Phase 7 (WASI 0.3): blocked on the toolchain; the local
   wasmtime is still 42.0.1 and the plan needs 46 or later.
@@ -53,6 +60,14 @@ Housekeeping:
 
 ### Recently done
 
+- **Io as a component other languages can call** (2026-11-28, unreleased):
+  `make embed` builds `io_embed.wasm`, which exports the
+  `iolanguage:io/vm` interface in `embed/wit/io.wit`. `make check-embed`
+  runs 79 checks from a second component composed with it;
+  `make check-embed-python` runs a Python host. Release builds will attach
+  `io_embed.wasm` and `io.wit`.
+- **`System exit` in the browser build** (2026-11-28, unreleased) ends the
+  VM cleanly; before, the eval that called it never finished. `io.exitCode`.
 - **Released `2026.11.25`**: stdout is flushed before standard input is
   read, so the REPL prompt appears before the user types (#557, issue
   #556). Workflow actions moved off Node 20 (#555).
@@ -484,6 +499,7 @@ The current Baker treadmill collector fragments memory over time. A compacting c
 
 - WASI 0.2 component (`make component`) — **done**; the full suite passes against it.
 - WASI 0.3 native async — **blocked on toolchain**. See [../WASI_ASYNC_PLAN.md](../WASI_ASYNC_PLAN.md) for the plan and the upgrade triggers to re-check.
+- An Io-specific interface, so other components can call Io — **built** (`make embed`, `embed/`). See [subplans/Component.md](subplans/Component.md). Io calling other components needs generated bindings per interface and has no plan yet.
 
 ---
 
