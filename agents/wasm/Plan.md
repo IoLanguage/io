@@ -22,6 +22,7 @@ The goal is to **target WASM as Io's only platform**, eliminating all OS-specifi
 | 5. Compacting collector | Designed, not started; an optimization | [subplans/CompactingGC.md](subplans/CompactingGC.md) |
 | 6. Distribution | GitHub Release artifacts **done** (PRs #501, #502); npm in 4h | `.github/workflows/release.yml` |
 | 7. WASI 0.2 component / 0.3 async | 0.2 component build **done**; 0.3 **blocked on toolchain** (wasmtime ≥ 46, wasi-sdk 0.3 async for C) | [../WASI_ASYNC_PLAN.md](../WASI_ASYNC_PLAN.md) |
+| 7b. Io as a component other languages can call | **Proposed**, not started (2026-11-28, discussion #559) | [subplans/Component.md](subplans/Component.md) |
 
 ### Recommended next
 
@@ -42,6 +43,10 @@ Parked, worth doing only if a real use turns up:
 - **Ctrl-C in the terminal REPL** (the rest of #441). WASI delivers no
   signals, so under wasmtime Ctrl-C ends the process. Nothing to do until
   the host offers a way.
+- **Io as a component with a typed interface** (`eval`, object handles,
+  value conversion as in the JS bridge), so other languages can call Io.
+  Proposed in [subplans/Component.md](subplans/Component.md) after
+  discussion #559; waiting on a concrete use.
 - Phase 4g (rich JS objects) and Phase 5 (compacting collector):
   deferred. Phase 7 (WASI 0.3): blocked on the toolchain; the local
   wasmtime is still 42.0.1 and the plan needs 46 or later.
@@ -484,6 +489,7 @@ The current Baker treadmill collector fragments memory over time. A compacting c
 
 - WASI 0.2 component (`make component`) — **done**; the full suite passes against it.
 - WASI 0.3 native async — **blocked on toolchain**. See [../WASI_ASYNC_PLAN.md](../WASI_ASYNC_PLAN.md) for the plan and the upgrade triggers to re-check.
+- An Io-specific interface, so other components can call Io — **proposed**, not started. See [subplans/Component.md](subplans/Component.md). Io calling other components needs generated bindings per interface and has no plan yet.
 
 ---
 

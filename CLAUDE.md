@@ -78,6 +78,7 @@ Plans and design docs are in `agents/`:
 - `wasm/subplans/Async.md` — the browser scheduler, awaiting JS Promises, time slices and interrupt
 - `wasm/Bridge.md`, `wasm/JS_Module_Refactor.md` — the Io/JS bridge and the JS module
 - `stackless/Eval_Loop_Design.md`, `stackless/Continuations.md` — the eval loop and continuations
+- `wasm/subplans/Component.md` — Io as a component other languages can call (proposed)
 - `WASI_ASYNC_PLAN.md` — WASI 0.3 (blocked on the toolchain)
 
 ## Important Conventions
