@@ -90,3 +90,4 @@ deps/wasi-sdk/
 deps/wac/
 deps/wit-bindgen/
 deps/wasm-tools/
+__pycache__/

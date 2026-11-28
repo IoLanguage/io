@@ -72,6 +72,9 @@ io.lobby.set("pet", dog)
 io.eval("pet name")                                # 'Rex'
 ```
 
+A handle is released when Python collects the `IoObject`, or at once with
+`drop()`.
+
 ## From another component
 
 Import the interface in your world and compose with `io_embed.wasm`:
@@ -132,7 +135,8 @@ the object the handle refers to.
   an error saying so, and so does every later call on that instance. Make a
   new instance to carry on.
 - **Output goes to the component's standard output.** `println` writes to
-  whatever the host connects there.
+  whatever the host connects there, and it is flushed before each call
+  returns, so it stays in order with the host's own output.
 - **Sandboxing is the host's job.** The component imports the standard WASI
   interfaces (files, clocks, sockets). Io can reach only what the host
   grants: give it no directories and no network to confine it.

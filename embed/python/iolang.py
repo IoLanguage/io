@@ -17,6 +17,9 @@ Io values come back as Python values: nil is None, a Number is a float,
 text is a str, other bytes are bytes, a BigInt is an int, a Vector is an
 array.array. Anything else (Lists and Maps included) is an IoObject, a
 handle you can send messages to. An Io exception is raised as IoError.
+
+A handle keeps its Io object alive. It is released when Python collects the
+IoObject, or at once with drop().
 """
 
 import array
@@ -47,11 +50,21 @@ class IoError(Exception):
 
 
 class IoObject:
-    """A handle to an Io object. It keeps the object alive until dropped."""
+    """A handle to an Io object. It keeps the object alive until it is
+    dropped or Python collects it."""
 
     def __init__(self, io, resource):
         self._io = io
         self._resource = resource
+
+    def __del__(self):
+        # Queued for the next call, not dropped here: Python can collect an
+        # object at any point, including partway through a call into the VM.
+        try:
+            if self._resource is not None:
+                self._io._released.append(self._resource)
+        except Exception:
+            pass   # the interpreter is shutting down
 
     def perform(self, name, *args):
         """Send a message: `obj name(args...)`. To run a block, perform "call"."""
@@ -96,6 +109,7 @@ class Io:
         if self._interface is None:
             raise IoError(f"{wasm_path} does not export {INTERFACE}")
         self._funcs = {}
+        self._released = []   # handles of collected IoObjects, dropped on the next call
         self.lobby = IoObject(self, self._call("lobby"))
 
     def eval(self, code):
@@ -105,6 +119,8 @@ class Io:
     # --- internals ---
 
     def _call(self, name, *args):
+        while self._released:
+            self._released.pop().drop(self._store)
         func = self._funcs.get(name)
         if func is None:
             index = self._instance.get_export_index(self._store, name, self._interface)

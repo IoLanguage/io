@@ -176,6 +176,7 @@ $(EMBED_TEST_WASM): $(EMBED_GUEST_WASM) $(EMBED_WASM)
 check-embed: $(EMBED_TEST_WASM)
 	wasmtime run $(EMBED_TEST_WASM)
 	wasmtime run $(EMBED_TEST_WASM) exit
+	wasmtime run $(EMBED_TEST_WASM) output | diff - embed/test/output.expected
 
 # A Python host calls the component. Needs `pip install wasmtime`.
 check-embed-python: $(EMBED_WASM)

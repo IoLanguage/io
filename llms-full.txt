@@ -1,6 +1,6 @@
 # Io — Full Documentation
 
-Site build: Io · 2026-11-28 · 69236fd6
+Site build: Io · 2026-11-28 · d135b28a
 
 Io is a dynamic, prototype-based language built on a few simple ideas taken from Smalltalk (all values are objects), Self (prototypes, not classes), NewtonScript (differential inheritance), Act1 (actors and futures for concurrency), Lisp (code is a runtime-inspectable message tree), and Lua (small and embeddable).
 
@@ -6427,6 +6427,9 @@ io.lobby.set("pet", dog)
 io.eval("pet name")                                # 'Rex'
 ```
 
+A handle is released when Python collects the `IoObject`, or at once with
+`drop()`.
+
 ## From another component
 
 Import the interface in your world and compose with `io_embed.wasm`:
@@ -6487,7 +6490,8 @@ the object the handle refers to.
   an error saying so, and so does every later call on that instance. Make a
   new instance to carry on.
 - **Output goes to the component's standard output.** `println` writes to
-  whatever the host connects there.
+  whatever the host connects there, and it is flushed before each call
+  returns, so it stays in order with the host's own output.
 - **Sandboxing is the host's job.** The component imports the standard WASI
   interfaces (files, clocks, sockets). Io can reach only what the host
   grants: give it no directories and no network to confine it.
@@ -7249,6 +7253,14 @@ Source: /Release%20Notes/
 Notable changes in Io over the past twelve months.
 
 Io uses date-based versioning. This page collects the notable changes of the last twelve months — a period in which the VM was rewritten around a stackless evaluator and re-targeted from native binaries to WebAssembly. Entries marked *tagged* correspond to release tags in the [repository](https://github.com/IoLanguage/io); the rest are development milestones on the road between them. For the longer arc, see the [Timeline](../Timeline/index.html).
+
+## 2026.11.29 — Output from an embedded Io reaches the host
+
+*Tagged `2026.11.29`.* Two fixes for the new embed component, found the day it was released.
+
+- **What Io prints is no longer lost** — in `io_embed.wasm`, output from `print` and `println` stayed in a buffer that nothing flushed when the host’s standard output was a pipe or a file, so all but the first write disappeared. Output is now flushed before each `eval` or `perform` returns, and stays in order with the host’s own output.
+- **The Python wrapper releases handles** — an `IoObject` that Python collects now releases its handle, so the Io object can be collected too. Before, every handle not released with `drop()` kept its object alive for the life of the VM.
+The component is still new and relatively untested.
 
 ## 2026.11.28 — Io as a component other languages can call
 
