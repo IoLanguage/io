@@ -183,7 +183,7 @@ jobs:
               echo "| \`io_component.wasm\` | The VM as a WASI 0.2 component (\`wasm32-wasip2\`). |"
             fi
             if [ "$HAS_EMBED" = "true" ]; then
-              echo "| \`io_embed.wasm\` | The VM as a component other languages call: \`eval\`, object handles, slots. |"
+              echo "| \`io_embed.wasm\` | The VM as a component other languages call: \`eval\`, object handles, slots. New and relatively untested; the interface may change. |"
               echo "| \`io.wit\` | The interface \`io_embed.wasm\` exports (\`iolanguage:io/vm\`). |"
             fi
             echo "| \`io_browser.wasm\` | Reactor module for in-browser embedding, with the Io↔JS bridge. |"

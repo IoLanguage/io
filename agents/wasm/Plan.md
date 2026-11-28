@@ -22,11 +22,11 @@ The goal is to **target WASM as Io's only platform**, eliminating all OS-specifi
 | 5. Compacting collector | Designed, not started; an optimization | [subplans/CompactingGC.md](subplans/CompactingGC.md) |
 | 6. Distribution | GitHub Release artifacts **done** (PRs #501, #502); npm in 4h | `.github/workflows/release.yml` |
 | 7. WASI 0.2 component / 0.3 async | 0.2 component build **done**; 0.3 **blocked on toolchain** (wasmtime ≥ 46, wasi-sdk 0.3 async for C) | [../WASI_ASYNC_PLAN.md](../WASI_ASYNC_PLAN.md) |
-| 7b. Io as a component other languages can call | Part 1 **built** (2026-11-28, discussion #559): `io_embed.wasm` exports `iolanguage:io/vm` (`eval`, object handles, slots), tested from a guest component and from Python. Unreleased. Io calling other components: no plan yet | [subplans/Component.md](subplans/Component.md), `embed/` |
+| 7b. Io as a component other languages can call | Part 1 **built** (2026-11-28, discussion #559): `io_embed.wasm` exports `iolanguage:io/vm` (`eval`, object handles, slots), tested from a guest component and from Python. Released in `2026.11.28` as new and relatively untested. Io calling other components: no plan yet | [subplans/Component.md](subplans/Component.md), `embed/` |
 
 ### Recommended next
 
-Updated 2026-11-25. Everything on master is released as `2026.11.25`. No
+Updated 2026-11-28. Everything on master is released as `2026.11.28`. No
 PRs are open. Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
@@ -60,13 +60,13 @@ Housekeeping:
 
 ### Recently done
 
-- **Io as a component other languages can call** (2026-11-28, unreleased):
+- **Io as a component other languages can call** (released `2026.11.28`, marked new and relatively untested):
   `make embed` builds `io_embed.wasm`, which exports the
   `iolanguage:io/vm` interface in `embed/wit/io.wit`. `make check-embed`
   runs 79 checks from a second component composed with it;
-  `make check-embed-python` runs a Python host. Release builds will attach
+  `make check-embed-python` runs a Python host. Release builds attach
   `io_embed.wasm` and `io.wit`.
-- **`System exit` in the browser build** (2026-11-28, unreleased) ends the
+- **`System exit` in the browser build** (released `2026.11.28`) ends the
   VM cleanly; before, the eval that called it never finished. `io.exitCode`.
 - **Released `2026.11.25`**: stdout is flushed before standard input is
   read, so the REPL prompt appears before the user types (#557, issue

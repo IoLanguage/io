@@ -1,6 +1,6 @@
 # Io — Full Documentation
 
-Site build: Io · 2026-11-28 · 110fb372
+Site build: Io · 2026-11-28 · 69236fd6
 
 Io is a dynamic, prototype-based language built on a few simple ideas taken from Smalltalk (all values are objects), Self (prototypes, not classes), NewtonScript (differential inheritance), Act1 (actors and futures for concurrency), Lisp (code is a runtime-inspectable message tree), and Lua (small and embeddable).
 
@@ -6362,7 +6362,11 @@ caller gets a typed interface: evaluate code, send messages to Io objects,
 read and set slots, get values and errors back.
 
 The interface is [`wit/io.wit`](https://github.com/IoLanguage/io/blob/master/embed/wit/io.wit), package `iolanguage:io@0.1.0`.
-This is a first version: expect the interface to change before 1.0.
+This is a first version: it is new and relatively untested, and the
+interface may change before 1.0.
+
+Releases from `2026.11.28` on attach a prebuilt `io_embed.wasm` and `io.wit`
+on the [releases page](https://github.com/IoLanguage/io/releases).
 
 ```wit
 eval: func(code: string) -> result<value, error>;
@@ -7246,12 +7250,12 @@ Notable changes in Io over the past twelve months.
 
 Io uses date-based versioning. This page collects the notable changes of the last twelve months — a period in which the VM was rewritten around a stackless evaluator and re-targeted from native binaries to WebAssembly. Entries marked *tagged* correspond to release tags in the [repository](https://github.com/IoLanguage/io); the rest are development milestones on the road between them. For the longer arc, see the [Timeline](../Timeline/index.html).
 
-## Unreleased
+## 2026.11.28 — Io as a component other languages can call
 
-On `master`, not yet tagged.
+*Tagged `2026.11.28`.* A new way to use Io from other languages, and a fix for `System exit` in the browser and Node build.
 
+- **Io as a component other languages can call** — `make embed` builds `io_embed.wasm`, the VM as a WebAssembly component with a typed interface (`iolanguage:io/vm`, in `embed/wit/io.wit`): `eval` code, send messages to Io objects through handles, read and set slots, and get values and errors back. A host in Python, Rust, Go or JavaScript can load it, and another component can import it. Plain data is copied; Lists, Maps and other objects cross as handles. A small Python wrapper and example are in `embed/python`. Releases now attach `io_embed.wasm` and `io.wit`. **This is a new and relatively untested feature**: it has its own tests but has had little real use, and the interface is a first version (0.1.0) that may change. Reports of what works and what doesn’t are welcome ([#559](https://github.com/IoLanguage/io/discussions/559)). See [Components](../docs/Technical%20Notes/WASM/Components/index.html).
 - **`System exit` no longer hangs the browser and Node build** — an eval that called `System exit` never finished: its promise stayed pending, and no later eval could run. Exit now ends the VM cleanly. The eval in progress resolves with status 1 and “the Io VM has exited”, later evals resolve with status -1 and the same message, calls into Io throw, and the new `io.exitCode` gives the code (null while the VM is alive). The page or Node process is unaffected; load a new VM to carry on.
-- **Io as a component other languages can call** — `make embed` builds `io_embed.wasm`, the VM as a WebAssembly component with a typed interface (`iolanguage:io/vm`, in `embed/wit/io.wit`): `eval` code, send messages to Io objects through handles, read and set slots, and get values and errors back. A host in Python, Rust, Go or JavaScript can load it, and another component can import it. Plain data is copied; Lists, Maps and other objects cross as handles. A small Python wrapper and example are in `embed/python`. This is a first version of the interface and may change ([#559](https://github.com/IoLanguage/io/discussions/559)). See [Components](../docs/Technical%20Notes/WASM/Components/index.html).
 
 ## 2026.11.25 — The REPL prompt appears before you type
 
