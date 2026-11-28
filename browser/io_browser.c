@@ -16,6 +16,7 @@
 #include "IoMessage.h"
 #include "Stack.h"
 #include "Date.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -516,9 +517,41 @@ int io_interrupt_background(void) {
 	return 1;
 }
 
+// --- System exit ---
+//
+// `System exit` ends the VM for good: IoState_exit sets shouldExit, nothing
+// clears it, and the eval loop unwinds at once while it is set. So no Io
+// code runs again on this instance. The eval in progress (whichever
+// coroutine called exit) ends with an error saying so, later evals and
+// sends fail with the same message, and ticks do nothing.
+
+static void append_exit_message(void) {
+	char msg[96];
+	int n = snprintf(msg, sizeof(msg),
+		"\n  Exception: the Io VM has exited (System exit, code %d)\n\n", state->exitResult);
+	if (n > 0) output_append(msg, (size_t)n);
+}
+
+// Exported: 1 once Io code has called System exit.
+__attribute__((export_name("io_has_exited")))
+int io_has_exited(void) {
+	return state && state->shouldExit ? 1 : 0;
+}
+
+// Exported: the code given to System exit. Meaningful once io_has_exited.
+__attribute__((export_name("io_exit_code")))
+int io_exit_code(void) {
+	return state ? state->exitResult : 0;
+}
+
 // Run one scheduler tick. Must not be called while Io code is running.
 // canSlice: coroutines may be parked when the time slice runs out.
 static void run_scheduler(int canSlice) {
+	if (state->shouldExit) {   // the eval loop would return at once
+		next_wake = -1;
+		nothing_due = 0;
+		return;
+	}
 	IoObject *scheduler = scheduler_object();
 	IoCoroutine *previous = IoState_currentCoroutine(state);
 
@@ -628,6 +661,15 @@ int io_browser_send(IoObject *target, IoMessage *msg, IoObject **result, IoObjec
 // status (0 or 1). Returns 2 while it is still running, 3 if there is none.
 static int finish_eval(void) {
 	if (!evalCoro) return 3;
+	if (state->shouldExit) {
+		// Its coroutine was abandoned mid-run, so there is no result to
+		// report, and nothing to release: the VM runs nothing more.
+		evalCoro = NULL;
+		interrupt_requested = 0;
+		append_exit_message();
+		eval_output_len = output_len;
+		return 1;
+	}
 	int finished = CORO_DATA(evalCoro)->hasFinished;
 	if (!finished && !nothing_due) return 2;
 
@@ -694,6 +736,12 @@ static int do_eval(const char *code) {
 	if (!state) return -1;
 	if (state->currentFrame) return do_nested_eval(code);
 	if (evalCoro) return -1;   // the previous eval is still running
+	if (state->shouldExit) {
+		output_clear();
+		append_exit_message();
+		eval_output_len = output_len;
+		return -1;
+	}
 
 	// Everything allocated here, outside any coroutine, lands on the main
 	// coroutine's retain stack. Without a pool around it nothing would ever
@@ -750,6 +798,8 @@ int io_tick(void) {
 // settles, or JS calls in).
 __attribute__((export_name("io_next_wake_ms")))
 double io_next_wake_ms(void) {
+	// After System exit only an eval that hasn't been reported needs a tick
+	if (state && state->shouldExit) return evalCoro ? 0 : -1;
 	return next_wake < 0 ? -1 : next_wake * 1000.0;
 }
 

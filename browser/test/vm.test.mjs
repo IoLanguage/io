@@ -310,6 +310,53 @@ test("with a time slice, long-running code gives JS a turn and can be interrupte
 	vm.dispose();
 });
 
+const EXITED = (code) => new RegExp(`the Io VM has exited \\(System exit, code ${code}\\)`);
+
+test("System exit ends the VM: that eval and later ones fail, none hang", async () => {
+	const vm = await Io.load();
+	assert.equal(vm.exitCode, null);
+	await vm.eval("answer := method(42)");
+
+	const first = await vm.eval('"before" println; System exit(3); "after" println');
+	assert.equal(first.status, 1);
+	assert.match(first.output, /^before\n/);
+	assert.doesNotMatch(first.output, /after/);
+	assert.match(first.output, EXITED(3));
+	assert.equal(vm.exitCode, 3);
+
+	const later = await vm.eval("1 + 1");
+	assert.equal(later.status, -1);
+	assert.match(later.output, EXITED(3));
+	assert.doesNotMatch(later.output, /==> 2/);
+	assert.throws(() => vm.lobby.answer(), /the Io VM has exited/);
+	vm.dispose();
+	assert.equal(vm.exitCode, null);
+});
+
+test("System exit in a background coroutine ends an eval that is waiting", async () => {
+	const vm = await Io.load();
+	const started = Date.now();
+	const { status, output } = await vm.eval('coroDoLater(wait(0.05); System exit(7)); wait(30); "finished"');
+	assert.equal(status, 1);
+	assert.match(output, EXITED(7));
+	assert.ok(Date.now() - started < 5000, "the eval did not wait out its 30 seconds");
+	assert.equal(vm.exitCode, 7);
+	vm.dispose();
+});
+
+test("System exit from a JS call into Io ends an eval that is waiting", async () => {
+	const vm = await Io.load();
+	await vm.eval("quit := method(System exit(2))");
+	const pending = vm.eval('wait(30); "finished"');
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	vm.lobby.quit();
+	const { status, output } = await pending;
+	assert.equal(status, 1);
+	assert.match(output, EXITED(2));
+	assert.equal(vm.exitCode, 2);
+	vm.dispose();
+});
+
 test("background code that never waits is reported, and stopped only when asked", async () => {
 	const vm = await Io.load({ timeSlice: 10 });
 	const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

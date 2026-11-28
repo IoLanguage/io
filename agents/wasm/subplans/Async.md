@@ -238,6 +238,22 @@ VM hook:
 Measured cost with no time slice set: within noise (under 3%) on loop and
 method-call benchmarks.
 
+### System exit
+
+`System exit` ends the VM (added 2026-11-28). `IoState_exit` sets
+`shouldExit`, which nothing clears, and the eval loop unwinds at once while
+it is set, so no Io code runs on that instance again. Before the fix the
+eval that exited was left marked "still running" for ever: its promise never
+settled and every later eval was refused.
+
+Now `finish_eval` ends the eval in progress with status 1 and "the Io VM has
+exited (System exit, code N)", whichever coroutine called exit (the eval, a
+background coroutine, a JS call into Io). Later evals return -1 with the same
+message, `io_send` returns an error that JS throws, `run_scheduler` returns
+without running anything, and `io_next_wake_ms` asks for one more tick only
+if an eval still has to be reported. `io_has_exited` / `io_exit_code` back
+`io.exitCode`. Parked coroutines are abandoned, not unwound.
+
 ## Scheduler introspection
 
 The Scheduler is an Io-level object. It tracks all coroutines and their states. Everything is inspectable from Io code or from JS via the bridge.

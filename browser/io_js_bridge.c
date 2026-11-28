@@ -844,6 +844,19 @@ static int io_send_inner(IoState *state, int io_handle, const char *name_ptr, in
 	IoObject *target = ioHandles_get(io_handle);
 	if (!target) return -1;
 
+	if (state->shouldExit) {
+		// After System exit the eval loop runs nothing: say so, rather
+		// than hand JS a nil that looks like a result.
+		static const char exited[] = "the Io VM has exited";
+		int len = (int)sizeof(exited) - 1;
+		int noHandle = 0;
+		bridge_buf[0] = TYPE_ERROR;
+		memcpy(bridge_buf + 1, &len, 4);
+		memcpy(bridge_buf + 5, exited, len);
+		memcpy(bridge_buf + 5 + len, &noHandle, 4);
+		return 1;
+	}
+
 	// Create symbol for message name
 	char nameBuf[256];
 	int copyLen = name_len < (int)sizeof(nameBuf) - 1 ? name_len : (int)sizeof(nameBuf) - 1;

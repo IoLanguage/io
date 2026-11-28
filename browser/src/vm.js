@@ -100,6 +100,14 @@ export class Io {
 		return true;
 	}
 
+	// The code Io gave to `System exit`, or null if it hasn't called it.
+	// Exit ends the VM: the eval in progress fails with an error saying so,
+	// and so does every later eval or call into Io. Load a new VM to go on.
+	get exitCode() {
+		const x = this.wasm && this.wasm.exports;
+		return x && x.io_has_exited && x.io_has_exited() ? x.io_exit_code() : null;
+	}
+
 	// How long background code (coroutines other than the eval) has been
 	// running without waiting, in milliseconds; 0 if it isn't. Only measured
 	// when the VM was loaded with a timeSlice. Code that waits or yields
