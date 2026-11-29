@@ -60,13 +60,28 @@ Housekeeping:
 
 ### Recently done
 
+- **Primitives audited for bad arguments** (not yet released): every
+  typed argument fetch is followed by a return when the argument was
+  wrong, setters and multi-argument primitives check before they change
+  anything, the array library raises exceptions where it used to end the
+  process, and several out-of-range values that read or wrote out of
+  bounds now raise. `File standardError` objects no longer close stderr
+  when collected. `make check-sweep` (also in CI) calls about 1,900
+  primitives with 14 bad argument lists each. The convention is in
+  CLAUDE.md under "Error handling". Not covered: the sweep runs in wasm,
+  where a stray read inside linear memory doesn't trap, so it catches
+  traps, exits and changed receivers but not every bad read; the same
+  fixes were checked under guarded allocation on the `native` branch.
+  `BigInt` is registered only by the embed component, so the sweep
+  (which runs `io_static`) doesn't reach it; its primitives were read by
+  hand and already return on a bad argument.
 - **Compile errors from the operator shuffle stop the shuffle** (not yet
   released): `a :=` with no value, a run of more than 31 pending
   operators, and a bad `OperatorTable` entry each raised the error and
   then carried on, reading a null message or writing past the level pool
   (a wasm trap). `File readToBufferLength` now checks its arguments and
   that the file is open. Found by auditing the `native` branch's
-  primitives; the same audit of `master` is next.
+  primitives.
 - **Released `2026.11.29`**: the embed component flushes standard output
   before each call returns (what Io printed was lost when the host's
   stdout was not a terminal), and the Python wrapper releases a handle
