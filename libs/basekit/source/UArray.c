@@ -147,17 +147,32 @@ const char *CENCODING_name(CENCODING encoding) {
 
 // error
 
+// An operation the array cannot do is recorded, not fatal: these used to end
+// the process. The operation is skipped, and whoever called in asks for the
+// pending error afterwards. The Io VM does that when a primitive returns and
+// raises it as an exception.
+
+static char UArray_pendingErrorText[256];
+static int UArray_hasPendingError = 0;
+
+const char *UArray_pendingError(void) {
+    return UArray_hasPendingError ? UArray_pendingErrorText : NULL;
+}
+
+void UArray_clearPendingError(void) { UArray_hasPendingError = 0; }
+
 void UArray_unsupported_with_(const UArray *self, const char *methodName,
                               const UArray *other) {
-    // UArray_error_(self, "Error: '%s' not supported between '%s' and '%s'\n");
-    printf("Error: '%s' not supported between '%s' and '%s'\n", methodName,
-           CTYPE_name(self->itemType), CTYPE_name(other->itemType));
-    exit(-1);
+    snprintf(UArray_pendingErrorText, sizeof(UArray_pendingErrorText),
+             "'%s' not supported between '%s' and '%s'", methodName,
+             CTYPE_name(self->itemType), CTYPE_name(other->itemType));
+    UArray_hasPendingError = 1;
 }
 
 void UArray_error_(const UArray *self, char *e) {
-    printf("%s\n", e);
-    exit(-1);
+    (void)self;
+    snprintf(UArray_pendingErrorText, sizeof(UArray_pendingErrorText), "%s", e);
+    UArray_hasPendingError = 1;
 }
 
 // new
@@ -801,13 +816,15 @@ void UArray_appendByte_(UArray *self, uint8_t byte)
 */
 
 void UArray_insert_every_(UArray *self, UArray *other, size_t itemCount) {
-    UArray *out = UArray_new();
+    UArray *out;
     UArray *convertedOther = other;
 
     if (itemCount == 0) {
         UArray_error_(self, "UArray_insert_every_: itemCount must be > 0");
         return;
     }
+
+    out = UArray_new();
 
     if (UArray_itemType(self) != UArray_itemType(other)) {
         UArray *convertedOther = UArray_clone(other);
