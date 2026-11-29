@@ -218,6 +218,7 @@ IO_METHOD(IoSeq, w) {
 
 IO_METHOD(IoSeq, setX) {
     double v = IoMessage_locals_doubleArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     UArray *u = IoSeq_rawUArray(self);
     UArray_at_putDouble_(u, 0, v);
     return self;
@@ -225,6 +226,7 @@ IO_METHOD(IoSeq, setX) {
 
 IO_METHOD(IoSeq, setY) {
     double v = IoMessage_locals_doubleArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     UArray *u = IoSeq_rawUArray(self);
     UArray_at_putDouble_(u, 1, v);
     return self;
@@ -232,6 +234,7 @@ IO_METHOD(IoSeq, setY) {
 
 IO_METHOD(IoSeq, setZ) {
     double v = IoMessage_locals_doubleArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     UArray *u = IoSeq_rawUArray(self);
     UArray_at_putDouble_(u, 2, v);
     return self;
@@ -239,6 +242,7 @@ IO_METHOD(IoSeq, setZ) {
 
 IO_METHOD(IoSeq, setW) {
     double v = IoMessage_locals_doubleArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     UArray *u = IoSeq_rawUArray(self);
     UArray_at_putDouble_(u, 3, v);
     return self;

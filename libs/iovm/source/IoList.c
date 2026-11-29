@@ -399,6 +399,7 @@ IO_METHOD(IoList, at) {
     */
 
     int index = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoObject *v;
     /*IoList_checkIndex(self, m, 0, index, "Io List at");*/
     v = List_at_(DATA(self), index);
@@ -453,9 +454,12 @@ void IoList_sliceArguments(IoList *self, IoObject *locals, IoMessage *m,
                            int *start, int *end, int *step) {
     size_t size = IoList_rawSize(self);
     /* Checking step, before any other arguments. */
+    *start = 0;
+    *end = 0;
     *step = (IoMessage_argCount(m) == 3)
                 ? IoMessage_locals_intArgAt_(m, locals, 2)
                 : 1;
+    if (IOSTATE->errorRaised) return;
     if (*step == 0) {
         IoState_error_(IOSTATE, m, "Io Assertion 'step cannot be equal to zero'");
         return;
@@ -465,6 +469,7 @@ void IoList_sliceArguments(IoList *self, IoObject *locals, IoMessage *m,
     *end = (IoMessage_argCount(m) >= 2)
                ? IoMessage_locals_intArgAt_(m, locals, 1)
                : (int)size;
+    if (IOSTATE->errorRaised) return;
 
     /* Fixing slice index values. */
     IoList_sliceIndex(start, *step, (int)size);
@@ -484,6 +489,7 @@ explicitly specify endIndex, if you need a custom step.
     int start, end, step;
 
     IoList_sliceArguments(self, locals, m, &start, &end, &step);
+    if (IOSTATE->errorRaised) return IONIL(self);
 
     if ((step > 0 && end < start) || (step < 0 && end > start)) {
         return IoList_new(IOSTATE);
@@ -504,6 +510,7 @@ Step argument is also optional and defaults to 1.
     int start, end, step;
 
     IoList_sliceArguments(self, locals, m, &start, &end, &step);
+    if (IOSTATE->errorRaised) return IONIL(self);
 
     if ((step > 0 && end < start) || (step < 0 && end > start)) {
         return IoList_new(IOSTATE);
@@ -731,6 +738,7 @@ IO_METHOD(IoList, appendSeq) {
 
     int i;
 
+    // Check every argument before appending any of them
     for (i = 0; i < IoMessage_argCount(m); i++) {
         IoObject *other = IoMessage_locals_valueArgAt_(m, locals, i);
 
@@ -739,7 +747,13 @@ IO_METHOD(IoList, appendSeq) {
         if (other == self) {
             IoState_error_(IOSTATE, m, "can't add a list to itself\n");
             return IONIL(self);
-        } else {
+        }
+    }
+
+    for (i = 0; i < IoMessage_argCount(m); i++) {
+        IoObject *other = IoMessage_locals_valueArgAt_(m, locals, i);
+
+        {
             List *selfList = DATA(self);
             List *otherList = DATA(other);
             size_t i, max = List_size(otherList);
@@ -898,6 +912,7 @@ IO_METHOD(IoList, atPut) {
     */
 
     int index = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoObject *v = IoMessage_locals_valueArgAt_(m, locals, 1);
 
     if (IoList_checkIndex(self, m, 0, index, "Io List atPut"))
@@ -915,6 +930,7 @@ IO_METHOD(IoList, setSize) {
 
     List *list = DATA(self);
     size_t newSize = IoMessage_locals_sizetArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     size_t oldSize = List_size(list);
 
     if (newSize < oldSize) {
@@ -950,6 +966,7 @@ IO_METHOD(IoList, swapIndices) {
 
     int i = IoMessage_locals_intArgAt_(m, locals, 0);
     int j = IoMessage_locals_intArgAt_(m, locals, 1);
+    if (IOSTATE->errorRaised) return IONIL(self);
 
     if (IoList_checkIndex(self, m, 0, i, "List swapIndices"))
         return IONIL(self);
@@ -975,6 +992,9 @@ IO_METHOD(IoList, preallocateToSize) {
     */
 
     int newSize = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    // as a size_t a negative size is enormous, and the allocation fails
+    IOASSERT(newSize >= 0, "size must not be negative");
     List_preallocateToSize_(DATA(self), newSize);
     return self;
 }
@@ -1052,6 +1072,7 @@ IO_METHOD(IoList, rawSortInPlaceWithKeys) {
     */
 
     IoList *keys = IoMessage_locals_listArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     List *items = DATA(self);
     List *keyItems;
     size_t i, n = List_size(items);
@@ -1194,8 +1215,15 @@ IO_METHOD(IoList, asEncodedList) {
             result = IoObject_perform(locals, locals, rm);
             IoMessage_setCachedArg_to_(rm, 0, IONIL(self));
 
-            IOASSERT(ISNUMBER(result),
-                     "referenceIdForObject() must return a Number");
+            if (IOSTATE->errorRaised || !ISNUMBER(result)) {
+                UArray_free(u);
+                if (!IOSTATE->errorRaised) {
+                    IoState_error_(IOSTATE, m,
+                                   "Io Assertion 'referenceIdForObject() must "
+                                   "return a Number'");
+                }
+                return IONIL(self);
+            }
 
             {
                 uint32_t id = CNUMBER(result);
@@ -1223,6 +1251,7 @@ IO_METHOD(IoList, fromEncodedList) {
 
     IoMessage *rm = IOSTATE->objectForReferenceIdMessage;
     IoSeq *s = IoMessage_locals_seqArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     UArray *u = IoSeq_rawUArray(s);
     List *list = List_new();
     const uint8_t *d = UArray_bytes(u);
@@ -1313,7 +1342,8 @@ IO_METHOD(IoList, join) {
     List *items = IoList_rawList(self);
     size_t itemCount = List_size(items);
     IoSeq *separator = IoMessage_locals_seqArgAt_(m, locals, 0);
-    UArray *out = UArray_new();
+    if (IOSTATE->errorRaised) return IONIL(self);
+    UArray *out;
     int totalSize = 0;
     int hasSeparator = !ISNIL(separator);
     size_t separatorSize = hasSeparator ? IOSEQ_LENGTH(separator) : 0;
@@ -1334,6 +1364,7 @@ IO_METHOD(IoList, join) {
 
     // printf("separatorSize: %i\n", (int) separatorSize);
     // printf("totalSize: %i\n", (int) totalSize);
+    out = UArray_new(); // after the checks above, which return
     UArray_sizeTo_(out, totalSize + 1);
 
     bytes = UArray_mutableBytes(out);

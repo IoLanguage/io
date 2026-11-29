@@ -137,10 +137,12 @@ IO_METHOD(IoObject, for)
         IoSymbol *slotName = IoMessage_name(indexMessage);
         double startValue = IoMessage_locals_doubleArgAt_(m, locals, 1);
         double endValue = IoMessage_locals_doubleArgAt_(m, locals, 2);
+        if (IOSTATE->errorRaised) return IONIL(self);
         double increment = 1;
 
         if (IoMessage_argCount(m) > 4) {
             increment = IoMessage_locals_doubleArgAt_(m, locals, 3);
+            if (IOSTATE->errorRaised) return IONIL(self);
             doMessage = IoMessage_rawArgAt_(m, 4);
         } else {
             doMessage = IoMessage_rawArgAt_(m, 3);

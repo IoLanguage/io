@@ -104,6 +104,7 @@ IO_METHOD(IoCollector, setMarksPerAlloc) {
     */
 
     float n = IoMessage_locals_floatArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
 
     Collector_setMarksPerAlloc_(IOSTATE->collector, n);
     return self;
@@ -127,6 +128,7 @@ IO_METHOD(IoCollector, setAllocatedStep) {
     */
 
     float n = IoMessage_locals_floatArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IOASSERT(n > 1.0, "allocatedStep must be larger than 1");
     Collector_setAllocatedStep_(IOSTATE->collector, n);
     return self;
@@ -196,6 +198,7 @@ IO_METHOD(IoCollector, objectWithUniqueId) {
     */
 
     double n = IoMessage_locals_doubleArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     Collector *collector = IOSTATE->collector;
 
     COLLECTOR_FOREACH(
@@ -259,6 +262,7 @@ IO_METHOD(IoCollector, checkObjectPointers) {
 
 IO_METHOD(IoCollector, setAllocsPerSweep) {
     int n = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     Collector_setAllocsPerSweep_(IOSTATE->collector, n);
     return self;
 }

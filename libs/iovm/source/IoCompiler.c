@@ -53,6 +53,7 @@ IO_METHOD(IoObject, tokensForString) {
     */
 
     IoSymbol *text = IoMessage_locals_seqArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoList *tokensList = IoList_new(IOSTATE);
     IoLexer *lexer = IoLexer_new();
     IoSymbol *name = IOSYMBOL("name");
@@ -68,6 +69,7 @@ IO_METHOD(IoObject, tokensForString) {
         IoLexer_free(lexer);
         IoState_error_(IOSTATE, NULL, "compile error: %s",
                        CSTRING(errorString));
+        return IONIL(self);
     } else {
         IoToken *t;
 
@@ -105,10 +107,12 @@ IO_METHOD(IoObject, messageForString) {
     */
 
     IoSymbol *string = IoMessage_locals_seqArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoSymbol *label = IoMessage_rawLabel(m);
 
     if (IoMessage_argCount(m) > 1) {
         label = IoMessage_locals_symbolArgAt_(m, locals, 1);
+        if (IOSTATE->errorRaised) return IONIL(self);
     }
 
     return IoMessage_newFromSeq_labelSymbol_lazy_(IOSTATE, (IoSeq *)string,
@@ -121,10 +125,14 @@ IO_METHOD(IoObject, messageForString2) {
     lexer directly.)
     */
 
-    IoLexer *lexer = IoLexer_new();
     char *text = IoMessage_locals_cStringArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    IoLexer *lexer;
     IoMessage *msg;
 
+    if (IOSTATE->errorRaised) return IONIL(self);
+
+    lexer = IoLexer_new();
     IoLexer_string_(lexer, text);
     IoLexer_lex(lexer);
 

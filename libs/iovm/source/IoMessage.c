@@ -529,7 +529,9 @@ IO_METHOD(IoMessage, setLineNumber) {
     Sets the line number of the message. Returns self.
     */
 
-    DATA(self)->lineNumber = IoMessage_locals_intArgAt_(m, locals, 0);
+    int lineNumber = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    DATA(self)->lineNumber = lineNumber;
     return self;
 }
 
@@ -567,7 +569,9 @@ IO_METHOD(IoMessage, setLabel) {
     Sets the label of the message and its children. Returns self.
     */
 
-    IoMessage_label_(self, IoMessage_locals_symbolArgAt_(m, locals, 0));
+    IoSymbol *value = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    IoMessage_label_(self, value);
     return self;
 }
 
@@ -1007,7 +1011,9 @@ IO_METHOD(IoMessage, protoSetName) {
     /*doc Message setName(aString)
     Sets the name of the receiver. Returns self.
     */
-    IoMessage_rawSetName_(self, IoMessage_locals_symbolArgAt_(m, locals, 0));
+    IoSymbol *value = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    IoMessage_rawSetName_(self, value);
     // IoMessage_cacheIfPossible(self);
     return self;
 }
@@ -1226,6 +1232,7 @@ IO_METHOD(IoMessage, argAt) {
     */
 
     int index = IoNumber_asInt(IoMessage_locals_numberArgAt_(m, locals, 0));
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoObject *v = List_at_(DATA(self)->args, index);
     return v ? v : IONIL(self);
 }
@@ -1252,8 +1259,6 @@ IO_METHOD(IoMessage, setArguments) {
     if (IOSTATE->errorRaised) return IONIL(self);
     List *newArgs = IoList_rawList(ioList);
 
-    List_removeAll(DATA(self)->args);
-
     LIST_FOREACH(
         newArgs, i, argMessage,
 
@@ -1261,8 +1266,13 @@ IO_METHOD(IoMessage, setArguments) {
             IoState_error_(
                 IOSTATE, m,
                 "arguments_() takes a list containing only Message objects");
-        }
+            return IONIL(self);
+        });
 
+    List_removeAll(DATA(self)->args);
+
+    LIST_FOREACH(
+        newArgs, i, argMessage,
         List_append_(DATA(self)->args, IOREF((IoMessage *)argMessage)););
 
     return self;
@@ -1281,6 +1291,7 @@ IO_METHOD(IoMessage, appendArg) {
     */
 
     IoMessage *msg = IoMessage_locals_messageArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoMessage_addArg_(self, msg);
     return self;
 }
@@ -1316,10 +1327,12 @@ IO_METHOD(IoMessage, fromString) {
     */
 
     IoSymbol *string = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoSymbol *label = DATA(m)->label;
 
     if (IoMessage_argCount(m) > 1) {
         label = IoMessage_locals_symbolArgAt_(m, locals, 1);
+        if (IOSTATE->errorRaised) return IONIL(self);
     }
 
     return IoMessage_newFromSeq_labelSymbol_lazy_(IOSTATE, string, label, 0);

@@ -1006,12 +1006,14 @@ IoObject *IoObject_seqGetSlot_(IoObject *self, IoSymbol *slotName) {
     if (!v) {
         IoState_error_(IOSTATE, NULL, "missing slot %s in %s",
                        CSTRING(slotName), IoObject_name(self));
+        return NULL;
     }
 
     if (!ISSEQ(v)) {
         IoState_error_(
             IOSTATE, NULL, "slot %s in %s must be a sequence, not a %s",
             CSTRING(slotName), IoObject_name(self), IoObject_name(v));
+        return NULL;
     }
 
     return v;
@@ -1440,6 +1442,7 @@ IO_METHOD(IoObject, protoGetSlot_) {
     */
 
     IoSymbol *slotName = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     return IoObject_getSlot_(self, slotName);
 }
 
@@ -1450,6 +1453,7 @@ IO_METHOD(IoObject, protoGetLocalSlot_) {
     */
 
     IoSymbol *slotName = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
 
     if (IoObject_ownsSlots(self)) {
         IoObject *v = PHash_at_(IoObject_slots(self), slotName);
@@ -1466,6 +1470,7 @@ IO_METHOD(IoObject, protoHasLocalSlot) {
     */
 
     IoSymbol *slotName = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoObject_createSlotsIfNeeded(self);
     return IOBOOL(self, PHash_at_(IoObject_slots(self), slotName) != NULL);
 }
@@ -1477,6 +1482,7 @@ IO_METHOD(IoObject, protoRemoveSlot) {
     */
 
     IoSymbol *slotName = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoObject_createSlotsIfNeeded(self);
     PHash_removeKey_(IoObject_slots(self), slotName);
     return self;
@@ -1551,6 +1557,7 @@ IO_METHOD(IoObject, ancestorWithSlot) {
     */
 
     IoObject *slotName = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoObject **proto = IoObject_protos(self);
 
     while (*proto) {
@@ -1576,6 +1583,7 @@ IO_METHOD(IoObject, contextWithSlot) {
     */
 
     IoObject *slotName = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoObject *context = NULL;
     IoObject_rawGetSlot_context_(self, slotName, &context);
     return context ? context : IONIL(self);
@@ -1602,6 +1610,7 @@ IoObject *IoObject_rawDoString_label_(IoObject *self, IoSymbol *string,
         IoState_error_(
             state, NULL,
             "IoObject_rawDoString_label_ requires a string argument");
+        return IONIL(self);
     }
 
     {
@@ -1643,6 +1652,7 @@ IO_METHOD(IoObject, doMessage) {
 
     // Get the message argument (unevaluated - it's a message literal)
     IoMessage *aMessage = IoMessage_locals_messageArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoObject *context = self;
 
     // Get optional context argument (may need evaluation)
@@ -1672,10 +1682,12 @@ IO_METHOD(IoObject, doString) {
 
     // Get the string argument (may need evaluation if not a literal)
     IoSymbol *string = IoMessage_locals_seqArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoSymbol *label;
 
     if (IoMessage_argCount(m) > 1) {
         label = IoMessage_locals_symbolArgAt_(m, locals, 1);
+        if (IOSTATE->errorRaised) return IONIL(self);
     } else {
         label = IOSYMBOL("doString");
     }
@@ -1832,6 +1844,7 @@ IO_METHOD(IoObject, subtract) {
     */
 
     IoNumber *num = IoMessage_locals_numberArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     return IONUMBER(-IoNumber_asDouble(num));
 }
 
