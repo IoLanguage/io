@@ -56,9 +56,11 @@ type check at the boundary.
 IoCoroutine *IoMessage_locals_coroutineArgAt_(IoMessage *self, void *locals,
                                               int n) {
     IoObject *v = IoMessage_locals_valueArgAt_(self, (IoObject *)locals, n);
-    if (!ISCOROUTINE(v))
+    if (!ISCOROUTINE(v)) {
         IoMessage_locals_numberArgAt_errorForType_(self, (IoObject *)locals, n,
                                                    "Coroutine");
+        return IoCoroutine_new(IOSTATE); // see errorForType_
+    }
     return v;
 }
 

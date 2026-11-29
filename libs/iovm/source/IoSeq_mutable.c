@@ -1059,7 +1059,7 @@ IO_METHOD(IoSeq, addEquals) {
         double value = IoNumber_asDouble(other);
         UArray_addScalarDouble_(DATA(self), value);
     } else {
-        IoMessage_locals_numberArgAt_errorForType_(self, locals, 0,
+        IoMessage_locals_numberArgAt_errorForType_(m, locals, 0,
                                                    "Sequence or Number");
     }
 
@@ -1083,7 +1083,7 @@ IO_METHOD(IoSeq, subtractEquals) {
         double value = IoNumber_asDouble(other);
         UArray_subtractScalarDouble_(DATA(self), value);
     } else {
-        IoMessage_locals_numberArgAt_errorForType_(self, locals, 0,
+        IoMessage_locals_numberArgAt_errorForType_(m, locals, 0,
                                                    "Sequence or Number");
     }
 
@@ -1107,7 +1107,7 @@ IO_METHOD(IoSeq, multiplyEquals) {
         double value = IoNumber_asDouble(other);
         UArray_multiplyScalarDouble_(DATA(self), value);
     } else {
-        IoMessage_locals_numberArgAt_errorForType_(self, locals, 0,
+        IoMessage_locals_numberArgAt_errorForType_(m, locals, 0,
                                                    "Sequence or Number");
     }
 
@@ -1131,7 +1131,7 @@ IO_METHOD(IoSeq, divideEquals) {
         double value = IoNumber_asDouble(other);
         UArray_divideScalarDouble_(DATA(self), value);
     } else {
-        IoMessage_locals_numberArgAt_errorForType_(self, locals, 0,
+        IoMessage_locals_numberArgAt_errorForType_(m, locals, 0,
                                                    "Sequence or Number");
     }
 
@@ -1155,7 +1155,7 @@ IO_METHOD(IoSeq, powerEquals) {
         double value = IoNumber_asDouble(other);
         UArray_powerScalarDouble_(DATA(self), value);
     } else {
-        IoMessage_locals_numberArgAt_errorForType_(self, locals, 0,
+        IoMessage_locals_numberArgAt_errorForType_(m, locals, 0,
                                                    "Sequence or Number");
     }
 
