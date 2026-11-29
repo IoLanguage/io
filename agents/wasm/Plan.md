@@ -26,7 +26,7 @@ The goal is to **target WASM as Io's only platform**, eliminating all OS-specifi
 
 ### Recommended next
 
-Updated 2026-11-28. Everything on master is released as `2026.11.29`. No
+Updated 2026-11-29. Everything on master is released as `2026.11.30`. No
 PRs are open. Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
@@ -49,6 +49,22 @@ Parked, worth doing only if a real use turns up:
   host, and Io importing other components. See
   [subplans/Component.md](subplans/Component.md). The interface may still
   change with feedback on discussion #559.
+- **Left over from the primitives audit** (see "Recently done"), none
+  known to cause a fault:
+  - The bad-argument sweep runs `io_static`, so it doesn't reach `BigInt`
+    (registered only by the embed component) or the JS bridge primitives
+    in `browser/`. `BigInt` was read by hand, and the script that
+    looks for a typed fetch with no check after it found nothing in
+    `browser/` or `embed/`. Running the sweep against those builds would
+    close the gap.
+  - The array library records an unsupported operation as a pending
+    error, which `IoCFunction_activate` raises when the primitive
+    returns. One recorded outside a primitive would be raised by the next
+    primitive to return. No path that does this was found.
+  - A `File` that redirected standard error with `reopen` is no longer
+    closed when collected, the same as standard output and input.
+  - The sweep uses 14 fixed argument lists, not random ones, and in wasm
+    a stray read inside linear memory doesn't trap.
 - Phase 4g (rich JS objects) and Phase 5 (compacting collector):
   deferred. Phase 7 (WASI 0.3): blocked on the toolchain; the local
   wasmtime is still 42.0.1 and the plan needs 46 or later.
@@ -56,7 +72,12 @@ Parked, worth doing only if a real use turns up:
 Housekeeping:
 
 - **`native` is unmaintained** (decided 2026-11-22; README notices on both
-  branches). Fixes are no longer ported to it.
+  branches). Fixes are not ported to it as a rule. The exception: on
+  2026-11-28 and 29, at Steve's request, it got crash fixes for bad
+  arguments and the primitives audit that was then ported to master (tip
+  `597aba85`; no CI runs there, tested on Apple Silicon only). The old
+  C-stack coroutine library's Apple Silicon fixes are on a separate
+  branch, `native-coroutines-arm64`.
 
 ### Recently done
 
