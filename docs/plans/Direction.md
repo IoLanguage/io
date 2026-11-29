@@ -35,13 +35,18 @@ listed first because everything below follows from them.
    closures. Prefer one mechanism that covers several needs to a new
    feature for each. *(Site home page; Guide "Goals": conceptually simple
    and consistent.)*
+
+   Smallness follows from this and is not a rule of its own. The
+   simplicity that matters is in the concepts, not the line count. A
+   layer such as a JIT may add a lot of code in order to map the simple
+   concepts onto the hardware efficiently, and that is acceptable as long
+   as the concepts stay simple. *(Steve, 2026-11-29.)*
 3. **Everything is open at runtime.** All values are objects, all code is
    message trees, and slots, methods, inheritance and code itself can be
    inspected and changed while the program runs. *(Guide "Goals": highly
    dynamic and introspective.)*
-4. **Small and embeddable.** The VM is small enough to understand and to
-   put inside something else, and easy to extend from the host. *(Guide
-   "Goals": easily embedded and extended.)*
+4. **Embeddable.** The VM is easy to put inside something else and to
+   extend from the host. *(Guide "Goals": easily embedded and extended.)*
 5. **Concurrency without ceremony.** Coroutines, actors and futures, so
    any method can wait and code that waits reads like straight-line code.
    *(Guide "Goals": highly concurrent; FAQ.)*
@@ -77,7 +82,7 @@ How choices are made while building it.
 
 ## Goals
 
-1. **Keep the language small and its ideas intact.** The move to
+1. **Keep the language's concepts few and its ideas intact.** The move to
    WebAssembly changes where Io runs, not what Io is. *(Inferred from the
    site and from the migration keeping the language unchanged.)*
 2. **One platform: WebAssembly.** One portable binary, with no
@@ -138,6 +143,7 @@ The repo does not answer these, and the answers would change the roadmap.
 4. **How much should speed drive the work?** The Guide says "fast enough".
    The site's Future Work page plans a much faster VM by one of two
    routes: a pure JavaScript interpreter, or a more optimized WASM VM.
+   Code size alone is not an objection to either (principle 2).
 5. **When does "early access" end?** What would have to be true to drop
    that label from the FAQ and the release notes?
 6. **What is next?** The roadmap has nothing queued. The parked items are
