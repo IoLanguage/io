@@ -130,6 +130,7 @@ IOVM_API IoObject *IoCoroutine_rawRecentInChain(IoCoroutine *self);
 
 IOVM_API IO_METHOD(IoCoroutine, start);
 IOVM_API IoObject *IoCoroutine_rawResume(IoCoroutine *self);
+IOVM_API void IoCoroutine_rawReturnToParent(IoCoroutine *self);
 IOVM_API IO_METHOD(IoCoroutine, resume);
 IOVM_API IO_METHOD(IoCoroutine, isCurrent);
 IOVM_API IO_METHOD(IoCoroutine, currentCoroutine);

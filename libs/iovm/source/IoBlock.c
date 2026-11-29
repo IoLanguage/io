@@ -252,9 +252,20 @@ IoObject *IoBlock_activate(IoBlock *self, IoObject *target, IoObject *locals,
         */
         {
             IoCoroutine *newCoro = IoCoroutine_new(state);
+            IoObject *e;
             IoCoroutine_try(newCoro, blockLocals, blockLocals,
                             selfData->message);
             result = IoCoroutine_rawResult(newCoro);
+
+            // The extra coroutine only supplies more stack. An exception
+            // raised in it belongs to this one: pass it on, as Exception
+            // pass does, or it is lost and the call just returns nil.
+            e = IoCoroutine_rawException(newCoro);
+            if (!ISNIL(e)) {
+                IoCoroutine *current = state->currentCoroutine;
+                IoCoroutine_rawSetException_(current, e);
+                IoCoroutine_rawReturnToParent(current); // does not return
+            }
         }
     } else {
         result = IoMessage_locals_performOn_(selfData->message, blockLocals,
