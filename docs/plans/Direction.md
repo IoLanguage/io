@@ -32,30 +32,43 @@ The question at this layer: what would the ideal programming language be,
 from Steve's perspective? Nothing about implementation, hosts or speed
 belongs here. *(Steve, 2026-11-29.)*
 
-1. **Expressiveness.** One measure of the ideal. It has three parts:
-   - how well the language compresses typical programs;
-   - how quickly features can be added to a program;
-   - how easily one can move from one valuable program to another in the
-     space of possible programs.
+**The aim: expressiveness.** Picture every possible program as a point in
+a space, where the distance between two programs is how much code has to
+change to turn one into the other. A language's primitives set those
+distances. Io's aim is to choose primitives that put the valuable
+programs close together. In practice that means:
 
-   Put another way: choose primitives that bring valuable programs closer
-   to one another in code space. *(Steve, 2026-11-29. The Guide's
-   "Perspective" gives Io's purpose as refocusing attention on
-   expressiveness.)*
+- a typical program is short;
+- adding a feature to a program is a small change;
+- turning one useful program into a related one is a small change.
+
+Expressiveness is one measure of the ideal language, not the only one.
+*(Steve, 2026-11-29, reworded. The Guide's "Perspective" gives Io's
+purpose as refocusing attention on expressiveness.)*
+
+**What follows from the aim.** These are consequences of it, not aims of
+their own. They are in Io because they shorten the distances.
+
+1. **Dynamic and open at runtime.** All values are objects, all code is
+   message trees, and slots, methods, inheritance and code itself can be
+   inspected and changed while the program runs. A program that can
+   examine and change itself can gain a powerful feature with very little
+   code: introspection does the work that would otherwise be written out
+   case by case. *(Steve, 2026-11-29; Guide "Goals": highly dynamic and
+   introspective.)*
 2. **Simplicity through unification.** A few primitives stand in for
    features most languages keep separate: messages for operators, calls,
    assignment and variable access; prototypes for objects, classes,
    namespaces and locals; scopable blocks for functions, methods and
-   closures. Prefer one mechanism that covers several needs to a new
-   feature for each. The simplicity that matters is in the concepts.
-   *(Site home page; Guide "Goals": conceptually simple and consistent.)*
-3. **Everything is open at runtime.** All values are objects, all code is
-   message trees, and slots, methods, inheritance and code itself can be
-   inspected and changed while the program runs. *(Guide "Goals": highly
-   dynamic and introspective.)*
-4. **Concurrency without ceremony.** Coroutines, actors and futures, so
-   any method can wait and code that waits reads like straight-line code.
-   *(Guide "Goals": highly concurrent; FAQ.)*
+   closures. Every distinction a language draws is something two programs
+   can differ by, so fewer and more general primitives leave less to
+   rewrite. The simplicity that matters is in the concepts. *(Site home
+   page; Guide "Goals". That it serves expressiveness is inferred.)*
+3. **Concurrency without ceremony.** Coroutines, actors and futures, so
+   any method can wait. Code that waits and code that doesn't are written
+   the same way, so making something asynchronous does not mean rewriting
+   its callers. *(Guide "Goals"; FAQ. That it serves expressiveness is
+   inferred.)*
 
 ### Layer 2: the implementation
 
@@ -161,11 +174,11 @@ How choices are made while building it.
 
 The repo does not answer these, and the answers would change the roadmap.
 
-1. **What else measures the ideal language?** Expressiveness is "one
-   metric" at layer 1. What are the others, and are items 2 to 4 there
-   measures in their own right or means to expressiveness? And is there a
-   third layer (hosts and platform), or is that part of the
-   implementation?
+1. **What else measures the ideal language?** Expressiveness is one
+   measure at layer 1. What are the others? Are unification and
+   concurrency there as consequences of expressiveness, as the draft
+   assumes, or for reasons of their own? And is there a third layer
+   (hosts and platform), or is that part of the implementation?
 2. **Who is Io for now?** People adding a scripting language to a
    JavaScript application, people studying language design, hosts in
    other languages through the component, or existing Io users moving from
