@@ -55,7 +55,8 @@ libs/iovm/tests/      — C test files
 tools/source/main.c   — REPL / CLI entry point
 browser/              — Browser and Node build: io_browser.c, the JS module (src/), REPL, npm package
 embed/                — The VM as a component with a typed interface (wit/io.wit), its tests, a Python wrapper
-agents/               — Plans and design docs (start with agents/wasm/Plan.md)
+docs/plans/           — Direction.md (goals) and Roadmap.md (status, what is next); start here
+agents/               — Subplans and design docs
 ```
 
 ### Key Source Files
@@ -77,13 +78,15 @@ agents/               — Plans and design docs (start with agents/wasm/Plan.md)
 
 `master` is the only maintained branch: the stackless evaluator (heap-allocated frames instead of C stack recursion) targeting WASM. It gives first-class continuations, portable coroutines, and no setjmp/longjmp, ucontext or fibers. The `native` branch is unmaintained; `stackless`, `continuations` and `wasm` are history.
 
-Plans and design docs are in `agents/`:
-- `wasm/Plan.md` — the overall plan: status of each phase, recommended next steps, recently done. Update it when work lands.
-- `wasm/subplans/Async.md` — the browser scheduler, awaiting JS Promises, time slices and interrupt
-- `wasm/Bridge.md`, `wasm/JS_Module_Refactor.md` — the Io/JS bridge and the JS module
-- `stackless/Eval_Loop_Design.md`, `stackless/Continuations.md` — the eval loop and continuations
-- `wasm/subplans/Component.md` — Io as a component other languages can call (`embed/`): what is built, what is deferred
-- `WASI_ASYNC_PLAN.md` — WASI 0.3 (blocked on the toolchain)
+The plans are in three levels:
+- `docs/plans/Direction.md` — goals, how decisions get made, what is not a goal. Changes rarely.
+- `docs/plans/Roadmap.md` — status of each phase, recommended next steps, recently done. Update it when work lands.
+- Subplans and design docs in `agents/`:
+  - `wasm/subplans/Async.md` — the browser scheduler, awaiting JS Promises, time slices and interrupt
+  - `wasm/Bridge.md`, `wasm/JS_Module_Refactor.md` — the Io/JS bridge and the JS module
+  - `stackless/Eval_Loop_Design.md`, `stackless/Continuations.md` — the eval loop and continuations
+  - `wasm/subplans/Component.md` — Io as a component other languages can call (`embed/`): what is built, what is deferred
+  - `WASI_ASYNC_PLAN.md` — WASI 0.3 (blocked on the toolchain)
 
 ## Important Conventions
 

@@ -11,6 +11,7 @@ on:
       - 'style/**'
       - 'colvmn'
       - 'docs/**'
+      - '!docs/plans/**'
       - 'FAQ/**'
       - 'Timeline/**'
       - 'images/**'

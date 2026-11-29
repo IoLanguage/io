@@ -1,8 +1,16 @@
-# Io Language WASM Migration Plan
+# Io Roadmap
 
-## Strategic Direction
+What is built, what is next, and what was recently done. Update this file
+when work lands.
 
-The goal is to **target WASM as Io's only platform**, eliminating all OS-specific dependencies and multi-platform C code. This dramatically simplifies maintenance and leverages WASM as a universal runtime. The primary target is **WASI** (using Wasmtime with Cranelift JIT) with browser as a secondary target.
+- Why, and where Io is headed: [Direction.md](Direction.md).
+- How individual pieces work: the subplans and design docs in
+  [`agents/`](../../agents/), linked from the table below.
+
+This file began as the WASM migration plan (`agents/wasm/Plan.md` until
+2026-11-29), and the migration is finished (Phases 1 to 3). The original plan follows the status sections. Its "Key
+Architectural Decisions" still hold; the phase descriptions after them
+record what was planned and how it turned out.
 
 ## Status (November 2026)
 
@@ -11,18 +19,18 @@ The goal is to **target WASM as Io's only platform**, eliminating all OS-specifi
 | 1. Minimal WASI build | **Done**, with a Makefile and a native `io2c` instead of the CMake toolchain described below | `Makefile`, `build/bin/io_static` |
 | 2. File I/O via WASI | **Done**: the correctness suite runs under wasmtime (`make check`) | CI |
 | 3. Platform cleanup | **Done**: CMake, `addons/`, `extras/win32vc10/` and the `WIN32`/Symbian code paths are removed (a few comments and `PortableStdint.h` remain) | |
-| 4a–4d. Browser REPL, bridge, callbacks | **Done** | [Bridge.md](Bridge.md) |
-| 4e. Async: Futures, await, implicit forward | **Done** (steps 1–5) | [subplans/Async.md](subplans/Async.md) |
-| 4e. Async: Layer 3, Io scheduler in the JS event loop | **Done** as Phase 4i | [subplans/Async.md](subplans/Async.md) |
-| 4f. BigInt | **Done** | [subplans/BigInt.md](subplans/BigInt.md) |
-| 4g. Rich JS objects | Deferred until a use case needs it | [subplans/Async.md](subplans/Async.md) Step 6 |
-| 4h. JS module and npm package | Module **done** (PR #507), shim removed. npm packaging **done** (PR #508). First version `2026.11.16-alpha` published by hand 2026-11-16; later releases publish from the Release workflow by npm trusted publishing (no token) | [JS_Module_Refactor.md](JS_Module_Refactor.md) |
-| 4i. Browser scheduler | **Done** (November 2026): coroutines, `@` actors, `wait` and concurrent awaits run inside the JS event loop | [subplans/Async.md](subplans/Async.md) "Layer 3 as built" |
-| 4j. Time slices and interrupt | **Done** (2026-11-22, PR #548; background stop 2026-11-23, PR #553): `Io.load({ timeSlice })`, `io.interrupt()`, `io.interruptBackground()`, Stop in the REPL | [subplans/Async.md](subplans/Async.md) "Time slices and interrupt" |
-| 5. Compacting collector | Designed, not started; an optimization | [subplans/CompactingGC.md](subplans/CompactingGC.md) |
+| 4a–4d. Browser REPL, bridge, callbacks | **Done** | [Bridge.md](../../agents/wasm/Bridge.md) |
+| 4e. Async: Futures, await, implicit forward | **Done** (steps 1–5) | [Async.md](../../agents/wasm/subplans/Async.md) |
+| 4e. Async: Layer 3, Io scheduler in the JS event loop | **Done** as Phase 4i | [Async.md](../../agents/wasm/subplans/Async.md) |
+| 4f. BigInt | **Done** | [BigInt.md](../../agents/wasm/subplans/BigInt.md) |
+| 4g. Rich JS objects | Deferred until a use case needs it | [Async.md](../../agents/wasm/subplans/Async.md) Step 6 |
+| 4h. JS module and npm package | Module **done** (PR #507), shim removed. npm packaging **done** (PR #508). First version `2026.11.16-alpha` published by hand 2026-11-16; later releases publish from the Release workflow by npm trusted publishing (no token) | [JS_Module_Refactor.md](../../agents/wasm/JS_Module_Refactor.md) |
+| 4i. Browser scheduler | **Done** (November 2026): coroutines, `@` actors, `wait` and concurrent awaits run inside the JS event loop | [Async.md](../../agents/wasm/subplans/Async.md) "Layer 3 as built" |
+| 4j. Time slices and interrupt | **Done** (2026-11-22, PR #548; background stop 2026-11-23, PR #553): `Io.load({ timeSlice })`, `io.interrupt()`, `io.interruptBackground()`, Stop in the REPL | [Async.md](../../agents/wasm/subplans/Async.md) "Time slices and interrupt" |
+| 5. Compacting collector | Designed, not started; an optimization | [CompactingGC.md](../../agents/wasm/subplans/CompactingGC.md) |
 | 6. Distribution | GitHub Release artifacts **done** (PRs #501, #502); npm in 4h | `.github/workflows/release.yml` |
-| 7. WASI 0.2 component / 0.3 async | 0.2 component build **done**; 0.3 **blocked on toolchain** (wasmtime ≥ 46, wasi-sdk 0.3 async for C) | [../WASI_ASYNC_PLAN.md](../WASI_ASYNC_PLAN.md) |
-| 7b. Io as a component other languages can call | Part 1 **built** (2026-11-28, discussion #559): `io_embed.wasm` exports `iolanguage:io/vm` (`eval`, object handles, slots), tested from a guest component and from Python. Released in `2026.11.28` as new and relatively untested. Io calling other components: no plan yet | [subplans/Component.md](subplans/Component.md), `embed/` |
+| 7. WASI 0.2 component / 0.3 async | 0.2 component build **done**; 0.3 **blocked on toolchain** (wasmtime ≥ 46, wasi-sdk 0.3 async for C) | [WASI_ASYNC_PLAN.md](../../agents/WASI_ASYNC_PLAN.md) |
+| 7b. Io as a component other languages can call | Part 1 **built** (2026-11-28, discussion #559): `io_embed.wasm` exports `iolanguage:io/vm` (`eval`, object handles, slots), tested from a guest component and from Python. Released in `2026.11.28` as new and relatively untested. Io calling other components: no plan yet | [Component.md](../../agents/wasm/subplans/Component.md), `embed/` |
 
 ### Recommended next
 
@@ -47,7 +55,7 @@ Parked, worth doing only if a real use turns up:
   "Recently done"). Deferred until someone needs them: copying a whole
   List or Map in one call (`to-tree` / `from-tree`), callbacks into the
   host, and Io importing other components. See
-  [subplans/Component.md](subplans/Component.md). The interface may still
+  [Component.md](../../agents/wasm/subplans/Component.md). The interface may still
   change with feedback on discussion #559.
 - **Left over from the primitives audit** (see "Recently done"), none
   known to cause a fault:
@@ -158,7 +166,7 @@ Housekeeping:
   the maintainer's request; #404 and #434 closed with replies.
 - **VM bugs found while building the scheduler: all fixed.** Syntax errors
   crashing the VM (#511); the retain-stack growth in loops and coroutines
-  ([../stackless/Debug_Loop_Leak.md](../stackless/Debug_Loop_Leak.md), #513);
+  ([Debug_Loop_Leak.md](../../agents/stackless/Debug_Loop_Leak.md), #513);
   `make` not tracking header dependencies (#515); and backtraces saying
   "nothing on stack" (#516). An exception now records its trace from the
   frame chain when it is raised (`Exception stackTrace`, `stackTraceLines`;
@@ -454,7 +462,7 @@ WASI provides POSIX-like file APIs (`fopen`, `fread`, `opendir`, etc.) through w
 
 JS owns the run loop. Io is a guest. Every entry into Io from JS is a short, synchronous call that returns promptly. Three layers: eval loop yield-to-host, Future type with auto Promise detection, JS-side scheduler driving Io coroutines via `requestIdleCallback`/`requestAnimationFrame`.
 
-**See [subplans/Async.md](subplans/Async.md) for full design.**
+**See [Async.md](../../agents/wasm/subplans/Async.md) for full design.**
 
 **Step 1 COMPLETE**: IoFuture proto + TYPE_FUTURE wire format
 - `io_future.c`/`.h` — Future type with await, isReady, state, label, setLabel, forward, type methods
@@ -485,13 +493,13 @@ JS owns the run loop. Io is a guest. Every entry into Io from JS is a short, syn
 
 - Vendored libtommath v1.3.0, created IoBigInt type, added TYPE_BIGINT (13) to wire format
 - Full arithmetic, comparison, conversion methods; JS BigInt round-trips losslessly
-- See [subplans/BigInt.md](subplans/BigInt.md) for full design
+- See [BigInt.md](../../agents/wasm/subplans/BigInt.md) for full design
 
 #### Phase 4g: Rich JS objects (future, driven by real use cases)
 
 - Formerly Async Step 6 — deferred until needed
 - JsXhrRequest, JsEvent, JsPersistence wrapping platform-specific JS objects
-- See [subplans/Async.md](subplans/Async.md) Step 6 for design
+- See [Async.md](../../agents/wasm/subplans/Async.md) Step 6 for design
 
 **Difficulty**: Medium
 
@@ -501,7 +509,7 @@ JS owns the run loop. Io is a guest. Every entry into Io from JS is a short, syn
 - Node tests (`make check-browser-node`) in CI.
 - `@iolanguage/io` package staged by `make npm-package` and checked by `make check-npm-package`. The Release workflow publishes it on a release tag by npm trusted publishing, with no token. The `iolanguage` npm org exists and `2026.11.16-alpha` was published by hand on 2026-11-16 (a package must exist before a trusted publisher can be added).
 - The pages (`browser/index.html`, `test.html`, `/repl/`) import the module with `<script type="module">`; the `io.js` shim that first kept them working was removed on 2026-11-19.
-- See [JS_Module_Refactor.md](JS_Module_Refactor.md).
+- See [JS_Module_Refactor.md](../../agents/wasm/JS_Module_Refactor.md).
 
 #### Phase 4i: Browser scheduler — COMPLETE
 
@@ -524,7 +532,7 @@ Io coroutines, `@` actors and `wait` run inside the JS event loop. Io never bloc
   - Calls from the JS event loop and Promise settlements left their objects on the main coroutine's retain stack.
 - Tests: `SchedulerTimerTest.io` (3 new), `ClosureTest.io` (7 new), `browser/test/vm.test.mjs` (16 new).
 
-See [subplans/Async.md](subplans/Async.md) "Layer 3 as built".
+See [Async.md](../../agents/wasm/subplans/Async.md) "Layer 3 as built".
 
 **Milestone reached**: `A @work` returns a value in the browser; `wait(1)` doesn't freeze the page; a coroutine parked on `wait` wakes on time with no further evals.
 
@@ -534,7 +542,7 @@ See [subplans/Async.md](subplans/Async.md) "Layer 3 as built".
 
 The current Baker treadmill collector fragments memory over time. A compacting collector would reduce memory usage for long-running browser sessions. Codebase is moderately ready (7/10). Not needed during WASM migration, but avoid making it harder (no new interior pointers, no new global caches).
 
-**See [subplans/CompactingGC.md](subplans/CompactingGC.md) for full design.**
+**See [CompactingGC.md](../../agents/wasm/subplans/CompactingGC.md) for full design.**
 
 ---
 
@@ -546,8 +554,8 @@ The current Baker treadmill collector fragments memory over time. A compacting c
 ### Phase 7: WASI component model
 
 - WASI 0.2 component (`make component`) — **done**; the full suite passes against it.
-- WASI 0.3 native async — **blocked on toolchain**. See [../WASI_ASYNC_PLAN.md](../WASI_ASYNC_PLAN.md) for the plan and the upgrade triggers to re-check.
-- An Io-specific interface, so other components can call Io — **built** (`make embed`, `embed/`). See [subplans/Component.md](subplans/Component.md). Io calling other components needs generated bindings per interface and has no plan yet.
+- WASI 0.3 native async — **blocked on toolchain**. See [WASI_ASYNC_PLAN.md](../../agents/WASI_ASYNC_PLAN.md) for the plan and the upgrade triggers to re-check.
+- An Io-specific interface, so other components can call Io — **built** (`make embed`, `embed/`). See [Component.md](../../agents/wasm/subplans/Component.md). Io calling other components needs generated bindings per interface and has no plan yet.
 
 ---
 
