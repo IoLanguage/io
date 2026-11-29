@@ -896,8 +896,13 @@ IO_METHOD(IoSeq, toBase) {
     char buf[64], *ptr = buf + 64;
     unsigned long long n = 0;
 
+    // Errors don't unwind the C stack: without these returns the code below
+    // divides by a base of zero
+    if (IOSTATE->errorRaised) return IONIL(self);
+
     if (base < 2 || base > 36) {
         IoState_error_(IOSTATE, m, "conversion to base %i not supported", base);
+        return IONIL(self);
     }
 
 #if defined(_MSC_VER) || defined(__MINGW32__)
