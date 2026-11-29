@@ -101,6 +101,9 @@ BASEKIT_API void UArray_unsupported_with_(const UArray *self,
                                           const char *methodName,
                                           const UArray *other);
 BASEKIT_API void UArray_error_(const UArray *self, char *e);
+// The error recorded by the two above, or NULL; see UArray.c
+BASEKIT_API const char *UArray_pendingError(void);
+BASEKIT_API void UArray_clearPendingError(void);
 
 BASEKIT_API UArray *UArray_new(void);
 BASEKIT_API UArray *UArray_newWithData_type_size_copy_(void *data, CTYPE type,
@@ -353,20 +356,29 @@ BASEKIT_API void UArray_sortBy_(UArray *self, UArraySortCallback *cmp);
         break;                                                                 \
     }
 
+/* Each case ends in a break. Without them an operation on one item type       \
+   ran again as every wider one, past the end of the data, and then            \
+   reported itself unsupported. */                                             \
 #define DUARRAY_INTSELF(MACRO, OP, self, other)                                \
     switch (self->itemType) {                                                  \
     case CTYPE_uint8_t:                                                        \
         DUARRAY_INTOTHER(MACRO, OP, uint8_t, self, other);                     \
+        break;                                                                 \
     case CTYPE_uint16_t:                                                       \
         DUARRAY_INTOTHER(MACRO, OP, uint16_t, self, other);                    \
+        break;                                                                 \
     case CTYPE_uint32_t:                                                       \
         DUARRAY_INTOTHER(MACRO, OP, uint32_t, self, other);                    \
+        break;                                                                 \
     case CTYPE_int8_t:                                                         \
         DUARRAY_INTOTHER(MACRO, OP, int8_t, self, other);                      \
+        break;                                                                 \
     case CTYPE_int16_t:                                                        \
         DUARRAY_INTOTHER(MACRO, OP, int16_t, self, other);                     \
+        break;                                                                 \
     case CTYPE_int32_t:                                                        \
-        DUARRAY_INTOTHER(MACRO, OP, uint32_t, self, other);                    \
+        DUARRAY_INTOTHER(MACRO, OP, int32_t, self, other);                     \
+        break;                                                                 \
     default:                                                                   \
         UArray_error_(self, "unsupported array op");                           \
     }

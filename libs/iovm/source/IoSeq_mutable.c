@@ -1284,7 +1284,20 @@ IO_METHOD(IoSeq, set_) {
 Negates the values of the receiver.
 Returns self.
 */
-IoSeqMutateNoArgNoResultOp(negate)
+IoObject *IoSeq_negate(IoSeq *self, IoObject *locals, IoMessage *m) {
+    IO_ASSERT_NOT_SYMBOL(self);
+
+    // UArray_negate ends the process when asked to negate unsigned items
+    if (!UArray_isSignedType(DATA(self))) {
+        IoState_error_(IOSTATE, m,
+                       "negate is not supported for a Sequence of unsigned "
+                       "items");
+        return self;
+    }
+
+    UArray_negate(DATA(self));
+    return self;
+}
 
     /*doc Sequence rangeFill
     Sets the values of the Sequence to their index values.
