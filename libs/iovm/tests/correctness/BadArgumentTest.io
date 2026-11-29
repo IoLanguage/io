@@ -58,3 +58,78 @@ BadArgumentTest := UnitTest clone do(
 		assertEquals(3, l size)
 	)
 )
+
+// Arguments of the right type but a value the primitive cannot use. Each of
+// these crashed, damaged memory or ended the process before.
+BadValueTest := UnitTest clone do(
+	testCompileErrorIsAnException := method(
+		e := try(doString("(1 +"))
+		assertTrue(e error containsSeq("unmatched"))
+		assertRaisesException("(1 +" asMessage)
+		assertRaisesException(Compiler messageForString2("(1 +"))
+		assertRaisesException(doString("a := "))
+	)
+
+	testOutOfRange := method(
+		assertRaisesException("abc" asMutable atPut(-1, 1))
+		assertRaisesException(list(1, 2) preallocateToSize(-1))
+		assertRaisesException(5 asBuffer(100000))
+		assertRaisesException(5 asBuffer(-1))
+		assertRaisesException("abc" asBinaryNumber(100))
+		assertEquals("abcdef", "abcdef" asMutable removeSlice(4, 1))
+		assertRaisesException(list(1, 2, 3) slice(0, 2, 0))
+	)
+
+	testUnpack := method(
+		assertRaisesException("abc def" unpack("abc"))
+		assertEquals(list(100, 97, "hello"), Sequence pack("IC5s", 100, "a", "hello") unpack("IC5s"))
+		assertEquals(list(), "ab" unpack("I"))
+		assertEquals(list("bc"), "abc" unpack(1, "20s"))
+	)
+
+	testArrayOperations := method(
+		s := "abc def" asMutable
+		s logicalOr("abc")
+		assertEquals(7, s size)
+		assertEquals(1, s at(0))
+		assertEquals(100, s at(4))
+		assertRaisesException(Vector clone setSize(3) logicalOr(Vector clone setSize(3)))
+		assertRaisesException("abc" asMutable negate)
+	)
+
+	testWrongKind := method(
+		assertRaisesException(block(x, x) performOn(nil, nil, "notAMessage"))
+		assertRaisesException(message(a) setArguments(list(1)))
+		assertRaisesException("a b" asMutable replaceMap(Map clone atPut("a", 1)))
+	)
+
+	// A bad argument anywhere in the list changes nothing
+	testNothingChanges := method(
+		d := Date clone fromNumber(0)
+		year := d year
+		try(d setYear(nil))
+		assertEquals(year, d year)
+
+		s := "ab" asMutable
+		try(s append(1, nil))
+		assertEquals(2, s size)
+
+		l := list(1, 2, 3)
+		try(l appendSeq(list(4), nil))
+		assertEquals(3, l size)
+
+		f := File with("someName")
+		try(f setPath(nil))
+		assertEquals("someName", f path)
+		try(f open(nil))
+		assertEquals("someName", f path)
+
+		m := message(a(b))
+		try(m setArguments(list(message(c), 1)))
+		assertEquals("a(b)", m code)
+
+		dur := Duration clone fromNumber(100)
+		try(dur setSeconds(nil))
+		assertEquals(100, dur asNumber)
+	)
+)
