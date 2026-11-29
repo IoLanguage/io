@@ -78,7 +78,11 @@ IoMessage *IoMessage_newFromText_labelSymbol_(void *state, const char *text,
     IoLexer_lex(lexer);
 
     msg = IoMessage_newParse(state, lexer);
-    IoMessage_opShuffle_(msg);
+
+    if (!((IoState *)state)->errorRaised) {
+        IoMessage_opShuffle_(msg);
+    }
+
     IoMessage_label_(msg, label);
     IoLexer_free(lexer);
 
@@ -99,9 +103,11 @@ IoMessage *IoMessage_newParse(void *state, IoLexer *lexer) {
         m = IoMessage_newWithName_returnsValue_(state, error, error);
         errorString = IoState_symbolWithCString_(
             (IoState *)state, IoLexer_errorDescription(lexer));
-        IoLexer_free(
-            lexer); // hack for now - the caller should be responsible for this
+        // The caller owns the lexer and frees it. This used to free it here
+        // too, from when IoState_error_ did not return; now it returns, so
+        // the lexer was used after the free and then freed again.
         IoState_error_(state, m, "compile error: %s", CSTRING(errorString));
+        return m;
     }
 
     if (IoLexer_topType(lexer) == TERMINATOR_TOKEN) {

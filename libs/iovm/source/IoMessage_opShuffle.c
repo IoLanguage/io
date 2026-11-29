@@ -209,6 +209,7 @@ void Levels_attachToTopAndPush(Levels *self, IoMessage *msg, int precedence) {
                            "compile error: Overflowed operator stack. Only %d "
                            "levels of operators currently supported.",
                            IO_OP_MAX_LEVEL - 1);
+            return; // the pool is full
         }
 
         level = &self->pool[self->currentLevel++];
@@ -289,6 +290,7 @@ int Levels_levelForOp(Levels *self, char *messageName, IoSymbol *messageSymbol,
                            "compile error: Precedence for operators must be "
                            "between 0 and %d. Precedence was %d.",
                            IO_OP_MAX_LEVEL - 1, precedence);
+            return -1;
         }
 
         return precedence;
@@ -468,6 +470,7 @@ void Levels_attach(Levels *self, IoMessage *msg, List *expressions) {
                 IoState_error_(state, msg,
                                "compile error: %s must be followed by a value.",
                                messageName);
+                return; // there is no value to attach
             }
 
             // setSlot("a") := b c ;  ->  setSlot("a", b c ;) := b c ;
@@ -557,9 +560,12 @@ IoMessage *IoMessage_opShuffle(IoMessage *self, IoObject *locals,
 
         do {
             Levels_attach(levels, n, expressions);
+            // a compile error leaves the levels half built: stop here
+            if (IoObject_state(self)->errorRaised) break;
             List_appendSeq_(expressions, DATA(n)->args);
         } while ((n = DATA(n)->next));
 
+        if (IoObject_state(self)->errorRaised) break;
         Levels_nextMessage(levels);
     }
 

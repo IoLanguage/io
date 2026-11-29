@@ -65,9 +65,11 @@ void IoState_error_(IoState *self, IoMessage *m, const char *format, ...) {
     fflush(stderr);
 #endif
 
-    while (Collector_isPaused(self->collector)) {
-        Collector_popPause(self->collector);
-    }
+    // Collector pauses are left alone. When errors did not return, this
+    // popped them all, because the code that pushed them never got to. Now
+    // the caller returns and pops its own, so popping here too made the
+    // count go negative: an assert, or with NDEBUG a collector that never
+    // runs again. (Same change as on master.)
 
     // Create exception on current coroutine (lightweight — no unwinding).
     // The eval loop handles frame unwinding when it sees errorRaised.
