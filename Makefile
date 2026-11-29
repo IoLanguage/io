@@ -12,6 +12,7 @@
 #   make npm-package    Stage the @iolanguage/io npm package in build/npm/
 #   make check-npm-package  Pack, install and smoke-test the npm package
 #   make component      Build io_component.wasm (WASI 0.2 component, wasm32-wasip2)
+#   make check-sweep    Call every primitive with bad arguments
 #   make check-component  Run the Io test suite against the component
 #   make embed          Build io_embed.wasm (the VM as a component other languages call)
 #   make check-embed    Test it from a guest component (needs wac)
@@ -67,7 +68,7 @@ IO_SOURCES  := $(wildcard libs/iovm/io/*.io)
 
 # --- Targets ---
 
-.PHONY: all test check clean regenerate browser serve check-browser check-browser-node npm-package check-npm-package component check-component embed check-embed check-embed-python embed-bindings
+.PHONY: all test check check-sweep clean regenerate browser serve check-browser check-browser-node npm-package check-npm-package component check-component embed check-embed check-embed-python embed-bindings
 
 all: $(BINDIR)/io_static
 
@@ -93,6 +94,20 @@ check: $(BINDIR)/io_static $(BINDIR)/test_iterative_eval
 		if ! grep -q 'Io> ' build/repl_prompt.out; then \
 		echo "FAIL: the REPL printed no prompt before reading input"; exit 1; fi
 	@echo "REPL prompt check OK"
+
+# Calls every primitive with bad arguments; see the script. Its "." is a
+# folder under build/ that it empties itself, since some primitives create
+# files.
+check-sweep: $(BINDIR)/io_static
+	@mkdir -p $(BUILD)/sweep/work
+	@wasmtime --dir=$(BUILD)/sweep/work::. --dir=libs/iovm/tests/sweep::/sweep $(BINDIR)/io_static \
+		/sweep/BadArgumentSweep.io >$(BUILD)/sweep/out.txt 2>$(BUILD)/sweep/err.txt; \
+		if ! grep -q '^SWEEP DONE' $(BUILD)/sweep/err.txt; then \
+		echo "FAIL: the VM stopped in: $$(grep '^TRY ' $(BUILD)/sweep/err.txt | tail -1 | cut -c5-)"; \
+		grep -v '^TRY ' $(BUILD)/sweep/err.txt | tail -12; exit 1; fi; \
+		if grep '^CHANGED ' $(BUILD)/sweep/err.txt; then \
+		echo "FAIL: a call that raised an exception changed something (above)"; exit 1; fi
+	@echo "bad-argument sweep OK: $$(grep -c '^TRY ' $(BUILD)/sweep/err.txt) primitives"
 
 clean:
 	rm -rf $(BUILD) $(BROWSER_WASM)

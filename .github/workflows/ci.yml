@@ -56,6 +56,10 @@ jobs:
         run: make check
         timeout-minutes: 10
 
+      - name: Call every primitive with bad arguments
+        run: make check-sweep
+        timeout-minutes: 5
+
       - name: Build browser REPL
         run: make -j$(nproc) browser
 
