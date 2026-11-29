@@ -1253,7 +1253,6 @@ IO_METHOD(IoSeq, beforeSeq) {
     */
 
     IoSeq *other = IoMessage_locals_seqArgAt_(m, locals, 0);
-    if (IOSTATE->errorRaised) return IONIL(self);
     long pos;
     if (IOSTATE->errorRaised) return IONIL(self);
 
@@ -1284,7 +1283,6 @@ IO_METHOD(IoSeq, afterSeq) {
     */
 
     IoSeq *other = IoMessage_locals_seqArgAt_(m, locals, 0);
-    if (IOSTATE->errorRaised) return IONIL(self);
     long pos;
     if (IOSTATE->errorRaised) return IONIL(self);
     pos = UArray_find_(DATA(self), DATA(other));

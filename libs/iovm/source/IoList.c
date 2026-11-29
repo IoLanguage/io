@@ -1072,7 +1072,6 @@ IO_METHOD(IoList, rawSortInPlaceWithKeys) {
     */
 
     IoList *keys = IoMessage_locals_listArgAt_(m, locals, 0);
-    if (IOSTATE->errorRaised) return IONIL(self);
     List *items = DATA(self);
     List *keyItems;
     size_t i, n = List_size(items);

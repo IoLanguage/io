@@ -126,7 +126,6 @@ IO_METHOD(IoObject, messageForString2) {
     */
 
     char *text = IoMessage_locals_cStringArgAt_(m, locals, 0);
-    if (IOSTATE->errorRaised) return IONIL(self);
     IoLexer *lexer;
     IoMessage *msg;
 
