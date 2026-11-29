@@ -84,6 +84,10 @@ check: $(BINDIR)/io_static $(BINDIR)/test_iterative_eval
 		status=$$?; if [ $$status -ne 3 ]; then \
 		echo "FAIL: System exit(3) exited with $$status"; exit 1; fi
 	@echo "exit status checks OK"
+	@# Closing or collecting a File for standard error must leave stderr open
+	@wasmtime $(BINDIR)/io_static -e 'File standardError close; 3000 repeat(File standardError); Collector collect; File standardError write("still open\n")' 2>&1 >/dev/null | grep -q 'still open' || \
+		{ echo "FAIL: standard error was closed"; exit 1; }
+	@echo "standard error check OK"
 	@# The REPL must show its prompt before it waits for input (#556)
 	@(sleep 4 | wasmtime $(BINDIR)/io_static >build/repl_prompt.out 2>&1 &); sleep 2.5; \
 		if ! grep -q 'Io> ' build/repl_prompt.out; then \

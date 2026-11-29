@@ -282,7 +282,10 @@ void IoFile_justClose(IoFile *self) {
     FILE *stream = DATA(self)->stream;
 
     if (stream) {
-        if (stream != stdout && stream != stdin) {
+        // The standard streams are not this object's to close. `File
+        // standardError` makes a new File each time, and collecting one
+        // used to close stderr for the whole VM.
+        if (stream != stdout && stream != stdin && stream != stderr) {
             if (DATA(self)->flags == IOFILE_FLAGS_PIPE) {
                 int exitStatus = pclose(stream);
                 IoObject_setSlot_to_(self, IOSYMBOL("exitStatus"),

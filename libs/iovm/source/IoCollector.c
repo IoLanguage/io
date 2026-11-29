@@ -263,6 +263,9 @@ IO_METHOD(IoCollector, checkObjectPointers) {
 IO_METHOD(IoCollector, setAllocsPerSweep) {
     int n = IoMessage_locals_intArgAt_(m, locals, 0);
     if (IOSTATE->errorRaised) return IONIL(self);
+    // With a negative count every allocation starts a collection,
+    // including the ones a collection makes, and it never ends.
+    IOASSERT(n >= 0, "allocsPerSweep must not be negative");
     Collector_setAllocsPerSweep_(IOSTATE->collector, n);
     return self;
 }
