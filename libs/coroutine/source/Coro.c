@@ -65,7 +65,9 @@ typedef struct CallbackBlock {
 #endif
 } CallbackBlock;
 
-#if !defined(__arm64__) && !defined(__aarch64__)
+// Apple Silicon has its own implementation, in Coro_arm64.c. Other arm64
+// systems (Linux) use the ucontext code here.
+#if !(defined(__APPLE__) && (defined(__arm64__) || defined(__aarch64__)))
 Coro *Coro_new(void) {
     Coro *self = (Coro *)io_calloc(1, sizeof(Coro));
     self->requestedStackSize = CORO_DEFAULT_STACK_SIZE;

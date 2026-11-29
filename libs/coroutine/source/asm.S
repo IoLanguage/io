@@ -268,6 +268,9 @@ SET:
 #endif
 
 #ifdef NEEDARM64CONTEXT
+.text
+.p2align 2
+
 .globl coro_arm64_getcontext
 coro_arm64_getcontext:
     // x0 contains the context pointer
@@ -302,4 +305,13 @@ coro_arm64_setcontext:
     ldp d14, d15, [x0, #152]
     mov x0, #1
     ret
+
+/* Where a new coroutine starts, on its own stack: Coro_setup put the start
+   function in x19 and its argument in x20. The function must not return. */
+.globl coro_arm64_start
+coro_arm64_start:
+    mov x0, x20
+    blr x19
+    bl coro_arm64_returned
+    brk #1
 #endif
