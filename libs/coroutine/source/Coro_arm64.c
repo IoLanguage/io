@@ -1,8 +1,16 @@
 #if defined(__arm64__) || defined(__aarch64__)
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+// Coro.h asks for _XOPEN_SOURCE, which hides pthread_get_stackaddr_np
+#define _DARWIN_C_SOURCE 1
+#endif
 #include "Coro.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
+#if defined(__APPLE__)
+#include <pthread.h>
+#endif
 
 // External functions implemented in asm.S
 extern int coro_arm64_getcontext(void *context) __asm("coro_arm64_getcontext");
@@ -92,27 +100,43 @@ void Coro_setup(Coro *self, void *arg) {
     context->fp_lr[1] = (unsigned long)Coro_StartWithArg;
 }
 
-int Coro_stackSpaceAlmostGone(Coro *self) {
-    arm64_context_t *context = (arm64_context_t *)&self->env;
-    unsigned long sp = context->sp;
-    unsigned long stack_base = (unsigned long)self->stack;
-    
-    // Check if we have less than 1KB of stack space left
-    return (sp - stack_base) < 1024;
+// The stack pointer now, not the one saved at the last switch: these are
+// asked about the coroutine that is running, and its saved context is stale
+// (or, before its first switch, empty).
+#if defined(__GNUC__)
+static uintptr_t Coro_currentStackPointer(void) __attribute__((noinline));
+#endif
+
+static uintptr_t Coro_currentStackPointer(void) {
+    volatile unsigned char here;
+    return (uintptr_t)&here;
+}
+
+// The lowest address of the stack the coroutine runs on. The main coroutine
+// runs on the thread's own stack and has none of its own.
+static uintptr_t Coro_stackBase(Coro *self) {
+    if (self->stack) {
+        return (uintptr_t)self->stack;
+    }
+#if defined(__APPLE__)
+    {
+        pthread_t thread = pthread_self();
+        return (uintptr_t)pthread_get_stackaddr_np(thread) -
+               pthread_get_stacksize_np(thread);
+    }
+#else
+    return 0; // unknown: report plenty, as Coro.c does for the main coroutine
+#endif
 }
 
 size_t Coro_bytesLeftOnStack(Coro *self) {
-    arm64_context_t *context = (arm64_context_t *)&self->env;
-    unsigned long sp = context->sp;
-    unsigned long stack_base = (unsigned long)self->stack;
-    
-    // Return number of bytes between stack pointer and stack base
-    if (sp > stack_base) {
-        return sp - stack_base;
-    }
-    
-    // Fallback if stack info not available
-    return 1024 * 1024;
+    uintptr_t sp = Coro_currentStackPointer();
+    uintptr_t base = Coro_stackBase(self);
+    return sp > base ? (size_t)(sp - base) : 0;
+}
+
+int Coro_stackSpaceAlmostGone(Coro *self) {
+    return Coro_bytesLeftOnStack(self) < CORO_STACK_SIZE_MIN;
 }
 
 void Coro_startCoro_(Coro *self, Coro *other, void *context, CoroStartCallback *callback) {
