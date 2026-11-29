@@ -178,6 +178,7 @@ IO_METHOD(IoObject, shellExecute) {
     displayFlag = IoMessage_argCount(m) > 4
                       ? IoMessage_locals_intArgAt_(m, locals, 4)
                       : SW_SHOWNORMAL;
+    if (IOSTATE->errorRaised) return IONIL(self);
 
     result = (int64_t)ShellExecute(NULL, operation, file, parameters, directory,
                                    displayFlag);
@@ -230,6 +231,7 @@ control to the calling program (if any).
 
     if (IoMessage_argCount(m)) {
         returnCode = IoMessage_locals_intArgAt_(m, locals, 0);
+        if (IOSTATE->errorRaised) return IONIL(self);
     }
 
     IoState_exit(IOSTATE, returnCode);
@@ -243,6 +245,7 @@ IO_METHOD(IoObject, getEnvironmentVariable) {
     */
 
     IoSymbol *key = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     char *s = getenv(CSTRING(key));
 
     if (!s) {
@@ -258,6 +261,7 @@ IO_METHOD(IoObject, system) {
     */
 
     IoSymbol *s = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
 
     char *buf = NULL;
     int result = 0;
@@ -301,6 +305,7 @@ IO_METHOD(IoObject, setEnvironmentVariable) {
     // setenv() takes different args in different implementations
     IoSymbol *key = IoMessage_locals_symbolArgAt_(m, locals, 0);
     IoSymbol *value = IoMessage_locals_symbolArgAt_(m, locals, 1);
+    if (IOSTATE->errorRaised) return IONIL(self);
     setenv(CSTRING(key), CSTRING(value), 1);
     return self;
 }
@@ -456,6 +461,7 @@ IO_METHOD(IoObject, sleep) {
     */
 
     double seconds = IoMessage_locals_doubleArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     unsigned int microseconds = (seconds * 1000000);
     while (microseconds > 999999) {
         usleep(999999);
@@ -479,6 +485,7 @@ IO_METHOD(IoObject, setMaxRecycledObjects) {
     */
 
     size_t max = IoMessage_locals_sizetArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IOSTATE->maxRecycledObjects = max;
     return self;
 }

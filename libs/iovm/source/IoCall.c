@@ -161,6 +161,7 @@ IO_METHOD(IoCall, evalArgAt) {
     */
 
     int n = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoCallData *data = DATA(self);
     return IoMessage_locals_valueArgAt_(data->message, data->sender, n);
 }

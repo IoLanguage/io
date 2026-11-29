@@ -150,12 +150,15 @@ IoDate *IoDate_fromSerialization(IoDate *self, IoObject *locals, IoMessage *m) {
     */
 
     IoSeq *serializationSeq = IoMessage_locals_seqArgAt_(m, locals, 0);
-    UArray *serialization = UArray_clone(IoSeq_rawUArray(serializationSeq));
+    UArray *serialization;
+
+    if (IOSTATE->errorRaised) return self;
+    serialization = UArray_clone(IoSeq_rawUArray(serializationSeq));
 
     UArray_setItemType_(serialization, CTYPE_int32_t);
     if (UArray_size(serialization) != 4) {
         IoState_error_(
-            IOSTATE, self,
+            IOSTATE, m,
             "Expected a serialization sequence comprising 4 int32 items.");
         UArray_free(serialization);
         return self;
@@ -183,6 +186,7 @@ IO_METHOD(IoDate, copy) {
     */
 
     IoDate *date = IoMessage_locals_dateArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
 
     Date_copy_(DATA(self), DATA(date));
     return self;
@@ -228,7 +232,9 @@ IO_METHOD(IoDate, setYear) {
     Sets the year of the receiver.
     */
 
-    Date_setYear_(DATA(self), IoMessage_locals_intArgAt_(m, locals, 0));
+    int value = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    Date_setYear_(DATA(self), value);
     return self;
 }
 
@@ -246,6 +252,7 @@ IO_METHOD(IoDate, setMonth) {
     */
 
     int v = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IOASSERT(v >= 1 && v <= 12, "month must be within range 1-12");
     Date_setMonth_(DATA(self), v - 1);
     return self;
@@ -265,6 +272,7 @@ IO_METHOD(IoDate, setDay) {
     */
 
     int v = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     int month = Date_month(DATA(self)) + 1;
 
     IOASSERT(v >= 1 && v <= 31, "day must be within range 1-31");
@@ -300,6 +308,7 @@ IO_METHOD(IoDate, setHour) {
     */
 
     int v = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IOASSERT(v >= 0 && v <= 23, "hour must be within range 0-23");
     Date_setHour_(DATA(self), v);
     IoObject_isDirty_(self, 1);
@@ -320,6 +329,7 @@ IO_METHOD(IoDate, setMinute) {
     */
 
     int v = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IOASSERT(v >= 0 && v <= 59, "minute must be within range 0-59");
     Date_setMinute_(DATA(self), v);
     IoObject_isDirty_(self, 1);
@@ -341,6 +351,7 @@ IO_METHOD(IoDate, setSecond) {
     */
 
     int v = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IOASSERT(v >= 0 && v <= 59, "second must be within range 0-59");
     Date_setSecond_(DATA(self), v);
     IoObject_isDirty_(self, 1);
@@ -394,6 +405,7 @@ IO_METHOD(IoDate, setGmtOffset) {
 
     struct timezone tz = Date_timeZone(DATA(self));
     tz.tz_minuteswest = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     Date_setTimeZone_(DATA(self), tz);
     IoObject_isDirty_(self, 1);
     return self;
@@ -440,6 +452,7 @@ IO_METHOD(IoDate, convertToZone) {
     struct timezone tz;
 
     int mw = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     int dst = IoMessage_locals_boolArgAt_(m, locals, 1);
 
     tz.tz_minuteswest = mw;
@@ -499,6 +512,7 @@ IO_METHOD(IoDate, isValidTime) {
     int hour = IoMessage_locals_intArgAt_(m, locals, 0);
     int min = IoMessage_locals_intArgAt_(m, locals, 1);
     int sec = IoMessage_locals_intArgAt_(m, locals, 2);
+    if (IOSTATE->errorRaised) return IONIL(self);
 
     if (hour < 0)
         hour += 24;
@@ -518,6 +532,7 @@ IO_METHOD(IoDate, secondsSince_) {
     */
 
     IoDate *date = IoMessage_locals_dateArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     return IONUMBER(Date_secondsSince_(DATA(self), DATA(date)));
 }
 
@@ -589,6 +604,7 @@ null string if no time zone can be obtained
 
     if (IoMessage_argCount(m) == 1) {
         format = CSTRING(IoMessage_locals_symbolArgAt_(m, locals, 0));
+        if (IOSTATE->errorRaised) return IONIL(self);
     } else {
         IoObject *f = IoObject_getSlot_(self, IOSYMBOL("format"));
         if (ISSEQ(f)) {
@@ -626,7 +642,9 @@ IO_METHOD(IoDate, fromNumber) {
     Sets the receiver to be aNumber seconds since 1970.
     */
 
-    Date_fromSeconds_(DATA(self), IoMessage_locals_doubleArgAt_(m, locals, 0));
+    double value = IoMessage_locals_doubleArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    Date_fromSeconds_(DATA(self), value);
     IoObject_isDirty_(self, 1);
     return self;
 }
@@ -643,6 +661,7 @@ IO_METHOD(IoDate, fromString) {
     {
         IoSymbol *date_input = IoMessage_locals_seqArgAt_(m, locals, 0);
         IoSymbol *format = IoMessage_locals_seqArgAt_(m, locals, 1);
+        if (IOSTATE->errorRaised) return IONIL(self);
         Date_fromString_format_(DATA(self), CSTRING(date_input),
                                 CSTRING(format));
     }
@@ -680,6 +699,7 @@ IO_METHOD(IoDate, subtractInPlace) {
     */
 
     IoDuration *d = IoMessage_locals_durationArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     Date_subtractDuration_(DATA(self), IoDuration_duration(d));
     IoObject_isDirty_(self, 1);
     return self;
@@ -691,6 +711,7 @@ IO_METHOD(IoDate, addInPlace) {
     */
 
     IoDuration *d = IoMessage_locals_durationArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     Date_addDuration_(DATA(self), IoDuration_duration(d));
     IoObject_isDirty_(self, 1);
     return self;

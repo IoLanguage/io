@@ -39,7 +39,10 @@ IO_METHOD(IoSeq, with) {
 
     for (n = 0; n < argCount; n++) {
         IoSeq *v = IoMessage_locals_seqArgAt_(m, locals, n);
-        if (IOSTATE->errorRaised) return IONIL(self);
+        if (IOSTATE->errorRaised) {
+            UArray_free(ba);
+            return IONIL(self);
+        }
         UArray_append_(ba, DATA(v));
     }
 
@@ -175,14 +178,23 @@ IO_METHOD(IoSeq, asBinaryNumber) {
     double d = 0;
 
     if (!ISNIL(byteCount)) {
+        IOASSERT(ISNUMBER(byteCount), "the byte count must be a Number");
         bc = IoNumber_asInt(byteCount);
     }
 
-    if (max < bc) {
+    if (bc < 0 || bc > (int)sizeof(double)) {
+        IoState_error_(IOSTATE, m,
+                       "byte count must be between 0 and %i, not %i",
+                       (int)sizeof(double), bc);
+        return IONIL(self);
+    }
+
+    if (max < (size_t)bc) {
         IoState_error_(
             IOSTATE, m,
             "requested first %i bytes, but Sequence only contains %i bytes", bc,
-            max);
+            (int)max);
+        return IONIL(self);
     }
 
     memcpy(&d, UArray_bytes(DATA(self)), bc);
@@ -363,6 +375,7 @@ IO_METHOD(IoSeq, at) {
     */
 
     size_t i = IoMessage_locals_sizetArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     UArray *a = DATA(self);
 
     // IOASSERT((i < UArray_size(DATA(self))), "index out of bounds");
@@ -470,6 +483,7 @@ IO_METHOD(IoSeq, between) {
         IoState_error_(IOSTATE, m,
                        "Nil or Sequence argument required for arg 0, not a %s",
                        IoObject_name((IoObject *)fromSeq));
+        return IONIL(self);
     }
 
     toSeq = (IoSeq *)IoMessage_locals_valueArgAt_(m, locals, 1);
@@ -486,6 +500,7 @@ IO_METHOD(IoSeq, between) {
         IoState_error_(IOSTATE, m,
                        "Nil or Sequence argument required for arg 1, not a %s",
                        IoObject_name((IoObject *)toSeq));
+        return IONIL(self);
     }
 
     {
@@ -516,6 +531,7 @@ IO_METHOD(IoSeq, findSeqs) {
 
     if (IoMessage_argCount(m) > 1) {
         f = IoMessage_locals_longArgAt_(m, locals, 1);
+        if (IOSTATE->errorRaised) return IONIL(self);
     }
 
     {
@@ -558,6 +574,7 @@ IO_METHOD(IoSeq, findSeq) {
     */
 
     IoSeq *otherSequence = IoMessage_locals_seqArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     long f = 0;
     long index;
 
@@ -582,6 +599,7 @@ IO_METHOD(IoSeq, reverseFindSeq) {
     */
 
     IoSeq *other = IoMessage_locals_seqArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     long from = UArray_size(DATA(self));
     long index;
 
@@ -838,6 +856,7 @@ IO_METHOD(IoSeq, splitAt) {
     */
 
     size_t index = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoList *splitSeqs = IoList_new(IOSTATE);
     index = UArray_wrapPos_(DATA(self), index);
 
@@ -862,6 +881,7 @@ IO_METHOD(IoSeq, fromBase) {
     */
 
     int base = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     char *s = CSTRING(self);
     unsigned long r;
     char *tail;
@@ -1021,6 +1041,8 @@ IO_METHOD(IoSeq, asMessage) {
     else
         label = IOSYMBOL("[asMessage]");
 
+    if (IOSTATE->errorRaised) return IONIL(self);
+
     return IoMessage_newFromText_labelSymbol_(IOSTATE, CSTRING(self), label);
 }
 
@@ -1157,6 +1179,7 @@ IO_METHOD(IoSeq, beforeSeq) {
     */
 
     IoSeq *other = IoMessage_locals_seqArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     long pos;
     if (IOSTATE->errorRaised) return IONIL(self);
 
@@ -1187,6 +1210,7 @@ IO_METHOD(IoSeq, afterSeq) {
     */
 
     IoSeq *other = IoMessage_locals_seqArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     long pos;
     if (IOSTATE->errorRaised) return IONIL(self);
     pos = UArray_find_(DATA(self), DATA(other));
@@ -1250,6 +1274,7 @@ IO_METHOD(IoSeq, asBase64) {
 
     if (IoMessage_argCount(m) > 0) {
         charsPerLine = IoMessage_locals_intArgAt_(m, locals, 0);
+        if (IOSTATE->errorRaised) return IONIL(self);
     }
 
     return IoSeq_newWithUArray_copy_(
@@ -1434,11 +1459,13 @@ IO_METHOD(IoSeq, withStruct) {
     List *members = IoList_rawList(membersList);
     int memberIndex;
     size_t maxSize = List_size(members) * 8;
-    IoSeq *s = IoSeq_newWithData_length_(
-        IOSTATE, (unsigned char *)malloc(maxSize), maxSize);
+    // IoSeq_newWithData_length_ copies, so the zeroed buffer is ours to free
+    unsigned char *zeros = (unsigned char *)io_calloc(1, maxSize + 1);
+    IoSeq *s = IoSeq_newWithData_length_(IOSTATE, zeros, maxSize);
     unsigned char *data = IoSeq_rawBytes(s);
     size_t offset = 0;
 
+    io_free(zeros);
     IOASSERT(List_size(members) % 2 == 0, "members list must be even number");
 
     for (memberIndex = 0;
@@ -1613,6 +1640,7 @@ IO_METHOD(IoSeq, pack) {
     */
 
     char *strFmt = IoMessage_locals_cStringArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     size_t strFmtLen = strlen(strFmt);
     int argCount = IoMessage_argCount(m);
     int isBigEndian = 0;
@@ -1706,6 +1734,11 @@ IO_METHOD(IoSeq, pack) {
                 break;
             }
 
+            if (IOSTATE->errorRaised) {
+                UArray_free(ua);
+                return IONIL(self);
+            }
+
             {
                 long inc = doBigEndian ? -1 : 1;
                 long pos = doBigEndian ? size - 1 : 0;
@@ -1745,6 +1778,12 @@ break;*/
         size_t inc = isBigEndian ? -1 : 1;                                     \
         size_t pos = isBigEndian ? seqPos + sizeof(type) - 1 : seqPos;         \
         size_t j;                                                              \
+                                                                               \
+        /* not enough bytes left for one of these: stop, leaving toObj NULL */ \
+        if (seqPos + sizeof(type) > selfUArraySize) {                          \
+            seqPos = selfUArraySize;                                           \
+            break;                                                             \
+        }                                                                      \
                                                                                \
         for (j = 0; j < sizeof(type); j++, pos += inc)                         \
             dest[j] = selfUArray[pos];                                         \
@@ -1792,9 +1831,11 @@ IO_METHOD(IoSeq, unpack) {
 
     if (IoMessage_argCount(m) == 1) {
         strFmt = IoMessage_locals_cStringArgAt_(m, locals, 0);
+        if (IOSTATE->errorRaised) return IONIL(self);
     } else {
         seqPos = IoMessage_locals_intArgAt_(m, locals, 0);
         strFmt = IoMessage_locals_cStringArgAt_(m, locals, 1);
+        if (IOSTATE->errorRaised) return IONIL(self);
     }
 
     strFmtLen = strlen(strFmt);
@@ -1811,7 +1852,7 @@ IO_METHOD(IoSeq, unpack) {
         count = count > 1 ? count : 1;
 
         for (; count > 0; count--) {
-            IoObject *v;
+            IoObject *v = NULL;
 
             switch (strFmt[i]) {
                 SEQ_UNPACK_VALUE_ASSIGN_LOOP('b', char, val, v)
@@ -1829,32 +1870,41 @@ IO_METHOD(IoSeq, unpack) {
 
             case 's': // string
             {
+                // Never read past the end of the receiver. (This used to
+                // copy through a pointer taken before the buffer was sized.)
+                size_t available = selfUArraySize - seqPos;
                 UArray *ua = UArray_new();
-                char *uap = (char *)ua->data;
                 UArray_setItemType_(ua, CTYPE_uint8_t);
                 UArray_setEncoding_(ua, CENCODING_ASCII);
 
                 if (count == 1) {
-                    // while(c = UArray_longAt_(selfUArray, seqPos ++)) {
-                    //	UArray_appendLong_(ua, c);
-                    //}
-                    count = strlen(&selfUArray[seqPos]);
-                    UArray_setSize_(ua, count);
-                    strcpy(uap, &selfUArray[seqPos]);
-                } else {
-                    // for( ; count > 0 ; count --) {
-                    //	UArray_appendLong_(ua, UArray_longAt_(selfUArray, seqPos
-                    //++));
-                    //}
-                    UArray_setSize_(ua, count);
-                    memcpy(uap, &selfUArray[seqPos], count);
+                    // a C string: up to the next zero byte, or the end
+                    count = 0;
+                    while (count < available && selfUArray[seqPos + count] != 0)
+                        count++;
+                } else if (count > available) {
+                    count = available;
                 }
+
+                UArray_setSize_(ua, count);
+                if (count) memcpy(ua->data, &selfUArray[seqPos], count);
                 seqPos += count;
                 count = 1;
                 v = IoSeq_newWithUArray_copy_(IOSTATE, ua, 0);
                 break;
             }
+
+            default: {
+                // v would be whatever was on the stack, and went into the list
+                char unknown[2] = {strFmt[i], 0};
+                IoState_error_(IOSTATE, m,
+                               "unknown character '%s' in the unpack format",
+                               unknown);
+                return IONIL(self);
             }
+            }
+
+            if (!v) break; // ran out of bytes
 
             IoList_rawAppend_(values, v);
         }

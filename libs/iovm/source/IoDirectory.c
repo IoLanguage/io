@@ -258,7 +258,9 @@ IO_METHOD(IoDirectory, setPath) {
     Sets the directory path. Returns self.
     */
 
-    DATA(self)->path = IOREF(IoMessage_locals_symbolArgAt_(m, locals, 0));
+    IoSymbol *path = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    DATA(self)->path = IOREF(path);
 
     /*
     {
@@ -322,6 +324,7 @@ IO_METHOD(IoDirectory, exists) {
 
     if (IoMessage_argCount(m) > 0) {
         path = IoMessage_locals_symbolArgAt_(m, locals, 0);
+        if (IOSTATE->errorRaised) return IONIL(self);
     }
 
 #if !defined(_WIN32) || defined(__CYGWIN__)
@@ -400,6 +403,7 @@ IO_METHOD(IoDirectory, at) {
     */
 
     IoSymbol *name = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     return IoDirectory_justAt(self, name);
     /*
     IoObject *item = IoDirectory_justAt(self, name);
@@ -461,6 +465,7 @@ IO_METHOD(IoDirectory, createSubdirectory) {
 
     IoState *state = IOSTATE;
     IoSymbol *subfolderName = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoObject *currentItem = IoDirectory_justAt(self, subfolderName);
 
     if (ISDIRECTORY(currentItem)) {
@@ -573,6 +578,7 @@ IO_METHOD(IoDirectory, setCurrentWorkingDirectory) {
     */
 
     IoSymbol *path = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
 
     if (chdir(UTF8CSTRING(path)) == -1) {
         return IOFAILURE(self);

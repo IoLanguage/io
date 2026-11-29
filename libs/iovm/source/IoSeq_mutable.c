@@ -55,6 +55,7 @@ IO_METHOD(IoSeq, setItemType) {
     IO_ASSERT_NOT_SYMBOL(self);
 
     typeName = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     itemType = CTYPE_forName(CSTRING(typeName));
 
     IOASSERT(itemType != -1, "invalid item type name");
@@ -73,6 +74,7 @@ IO_METHOD(IoSeq, convertToItemType) {
     types. Returns self.
     */
     IoSymbol *typeName = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     CTYPE itemType = CTYPE_forName(CSTRING(typeName));
 
     IO_ASSERT_NOT_SYMBOL(self);
@@ -105,6 +107,7 @@ IO_METHOD(IoSeq, setEncoding) {
     IO_ASSERT_NOT_SYMBOL(self);
 
     encodingName = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     encoding = CENCODING_forName(CSTRING(encodingName));
 
     IOASSERT(encoding != -1, "invalid encoding name");
@@ -157,15 +160,28 @@ IO_METHOD(IoSeq, append) {
     */
 
     int i;
+    int argCount = IoMessage_argCount(m);
+    double *values;
 
     IO_ASSERT_NOT_SYMBOL(self);
-    IOASSERT(IoMessage_argCount(m), "requires at least one argument");
+    IOASSERT(argCount, "requires at least one argument");
 
-    for (i = 0; i < IoMessage_argCount(m); i++) {
-        UArray_appendDouble_(DATA(self),
-                             IoMessage_locals_doubleArgAt_(m, locals, i));
+    // Check every argument before appending any of them
+    values = (double *)io_calloc(argCount, sizeof(double));
+
+    for (i = 0; i < argCount; i++) {
+        values[i] = IoMessage_locals_doubleArgAt_(m, locals, i);
+        if (IOSTATE->errorRaised) {
+            io_free(values);
+            return IONIL(self);
+        }
     }
 
+    for (i = 0; i < argCount; i++) {
+        UArray_appendDouble_(DATA(self), values[i]);
+    }
+
+    io_free(values);
     return self;
 }
 
@@ -237,6 +253,7 @@ IO_METHOD(IoSeq, removeAt) {
     */
 
     long i = IoMessage_locals_longArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     UArray *a = DATA(self);
     IoObject *result;
 
@@ -273,6 +290,9 @@ IO_METHOD(IoSeq, removeSlice) {
 
     start = UArray_wrapPos_(DATA(self), start);
     end = UArray_wrapPos_(DATA(self), end);
+
+    // an end before the start is an empty slice, not a huge unsigned count
+    if (end < start) return self;
 
     UArray_removeRange(DATA(self), start, end - start + 1);
     return self;
@@ -315,6 +335,7 @@ IO_METHOD(IoSeq, setSize) {
     */
 
     size_t len = IoMessage_locals_sizetArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IO_ASSERT_NOT_SYMBOL(self);
     UArray_setSize_(DATA(self), len);
     return self;
@@ -340,6 +361,7 @@ IO_METHOD(IoSeq, preallocateToSize) {
     */
 
     size_t newSize = IoMessage_locals_sizetArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IO_ASSERT_NOT_SYMBOL(self);
     UArray_sizeTo_(DATA(self), newSize);
     return self;
@@ -412,17 +434,22 @@ IO_METHOD(IoSeq, atPut) {
     self.
     */
 
-    size_t i = IoMessage_locals_longArgAt_(m, locals, 0);
+    long index = IoMessage_locals_longArgAt_(m, locals, 0);
     if (IOSTATE->errorRaised) return IONIL(self);
+    size_t i = (size_t)index;
     UArray *a = DATA(self);
 
     IO_ASSERT_NOT_SYMBOL(self);
+    // as a size_t a negative index is past any end, and the write went there
+    IOASSERT(index >= 0, "index must not be negative");
 
     if (UArray_isFloatType(a)) {
         double v = IoMessage_locals_doubleArgAt_(m, locals, 1);
+        if (IOSTATE->errorRaised) return IONIL(self);
         UArray_at_putDouble_(a, i, v);
     } else {
         long v = IoMessage_locals_longArgAt_(m, locals, 1);
+        if (IOSTATE->errorRaised) return IONIL(self);
         UArray_at_putLong_(a, i, v);
     }
 
@@ -563,17 +590,21 @@ IO_METHOD(IoSeq, replaceMap) {
     IO_ASSERT_NOT_SYMBOL(self);
 
     PHASH_FOREACH(IoMap_rawHash(map), k, v, {
-        IoSymbol *subSeq = k;
         IoSymbol *otherSeq = v;
 
-        if (ISSEQ(otherSeq)) {
-            UArray_replace_with_(ba, DATA(subSeq), DATA(otherSeq));
-        } else {
+        if (!ISSEQ(otherSeq)) {
             IoState_error_(IOSTATE, m,
                            "argument 0 to method '%s' must be a Map with "
                            "Sequence values, not '%s'",
                            CSTRING(IoMessage_name(m)), IoObject_name(otherSeq));
+            return IONIL(self);
         }
+    });
+
+    PHASH_FOREACH(IoMap_rawHash(map), k, v, {
+        IoSymbol *subSeq = k;
+        IoSymbol *otherSeq = v;
+        UArray_replace_with_(ba, DATA(subSeq), DATA(otherSeq));
     });
 
     return self;
@@ -880,6 +911,7 @@ IO_METHOD(IoSeq, addEquals) {
             float offset = IoMessage_locals_floatArgAt_(m, locals, 1);
             float xscale = IoMessage_locals_floatArgAt_(m, locals, 2);
             float yscale = IoMessage_locals_floatArgAt_(m, locals, 3);
+            if (IOSTATE->errorRaised) return IONIL(self);
             UArray_addEqualsOffsetXScaleYScale(DATA(self), DATA(other), offset,
                                                xscale, yscale);
         } else {
@@ -1063,6 +1095,7 @@ IO_METHOD(IoSeq, setItemsToLong_) {
     */
 
     long v = IoMessage_locals_longArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IO_ASSERT_NOT_SYMBOL(self);
     UArray_setItemsToLong_(DATA(self), v);
     return self;
@@ -1075,6 +1108,7 @@ IO_METHOD(IoSeq, setItemsToDouble_) {
     */
 
     double v = IoMessage_locals_doubleArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IO_ASSERT_NOT_SYMBOL(self);
     UArray_setItemsToLong_(DATA(self), v);
     return self;
@@ -1086,14 +1120,28 @@ IO_METHOD(IoSeq, set_) {
     arguments. Unset values will remain unchanged. Returns self.
     */
 
-    double i, max = IoMessage_argCount(m);
+    int i, max = IoMessage_argCount(m);
+    double *values;
     IO_ASSERT_NOT_SYMBOL(self);
 
+    if (max == 0) return self;
+
+    // Check every argument before setting any of them
+    values = (double *)io_calloc(max, sizeof(double));
+
     for (i = 0; i < max; i++) {
-        double v = IoMessage_locals_doubleArgAt_(m, locals, i);
-        UArray_at_putDouble_(DATA(self), i, v);
+        values[i] = IoMessage_locals_doubleArgAt_(m, locals, i);
+        if (IOSTATE->errorRaised) {
+            io_free(values);
+            return IONIL(self);
+        }
     }
 
+    for (i = 0; i < max; i++) {
+        UArray_at_putDouble_(DATA(self), i, values[i]);
+    }
+
+    io_free(values);
     return self;
 }
 

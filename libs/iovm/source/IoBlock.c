@@ -376,6 +376,7 @@ IO_METHOD(IoBlock, code_) {
     */
 
     IoSymbol *string = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     char *s = CSTRING(string);
     IoMessage *newM =
         IoMessage_newFromText_label_(IOSTATE, s, "[IoBlock_code_]");
@@ -404,6 +405,7 @@ IO_METHOD(IoBlock, setMessage) {
     */
 
     IoMessage *message = IoMessage_locals_messageArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     DATA(self)->message = IOREF(message);
     return self;
 }
@@ -501,6 +503,8 @@ IO_METHOD(IoBlock, performOn) {
     if (argCount > 3) {
         bContext = IoMessage_locals_valueArgAt_(m, locals, 3);
     }
+
+    IOASSERT(ISMESSAGE(bMessage), "the message argument must be a Message");
 
     return IoBlock_activate(self, bTarget, bLocals, bMessage, bContext);
 }

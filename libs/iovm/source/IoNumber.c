@@ -350,6 +350,7 @@ IO_METHOD(IoNumber, add_) {
     */
 
     IoNumber *other = IoMessage_locals_numberArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     return IONUMBER(DATA(self) + DATA(other));
 }
 
@@ -359,6 +360,7 @@ IO_METHOD(IoNumber, subtract) {
     */
 
     IoNumber *other = IoMessage_locals_numberArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     return IONUMBER(DATA(self) - DATA(other));
 }
 
@@ -368,6 +370,7 @@ IO_METHOD(IoNumber, divide) {
     */
 
     IoNumber *other = IoMessage_locals_numberArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     return IONUMBER(DATA(self) / DATA(other));
 }
 
@@ -377,6 +380,7 @@ IO_METHOD(IoNumber, multiply) {
     */
 
     IoNumber *other = IoMessage_locals_numberArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     return IONUMBER(DATA(self) * DATA(other));
 }
 
@@ -495,8 +499,14 @@ IO_METHOD(IoNumber, asBuffer) {
     int bc = sizeof(double);
 
     if (!ISNIL(byteCount)) {
+        IOASSERT(ISNUMBER(byteCount), "the byte count must be a Number");
         bc = DATA(byteCount);
     }
+
+    // the bytes are read from the receiver's own double: no more than it has
+    IOASSERT(bc >= 0 && bc <= (int)sizeof(double),
+             "the byte count must be between 0 and the size of a double");
+
     return IoSeq_newWithData_length_(IOSTATE, (unsigned char *)&(DATA(self)),
                                      bc);
 }
@@ -593,6 +603,7 @@ IO_METHOD(IoNumber, atan2) {
     */
 
     IoNumber *other = IoMessage_locals_numberArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     return IONUMBER(atan2(DATA(self), DATA(other)));
 }
 
@@ -661,6 +672,7 @@ IO_METHOD(IoNumber, log) {
     float base;
     if (IoMessage_argCount(m) > 0) {
         base = DATA(IoMessage_locals_numberArgAt_(m, locals, 0));
+        if (IOSTATE->errorRaised) return IONIL(self);
     } else {
         base = (float)M_E;
     }
@@ -689,6 +701,7 @@ IO_METHOD(IoNumber, max) {
     */
 
     IoNumber *other = IoMessage_locals_numberArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     return (DATA(self) > DATA(other)) ? (IoObject *)self : (IoObject *)other;
 }
 
@@ -698,6 +711,7 @@ IO_METHOD(IoNumber, min) {
     */
 
     IoNumber *other = IoMessage_locals_numberArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     return (DATA(self) < DATA(other)) ? (IoObject *)self : (IoObject *)other;
 }
 
@@ -711,6 +725,7 @@ IO_METHOD(IoNumber, mod) {
     */
 
     IoNumber *other = IoMessage_locals_numberArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     return IONUMBER(fmod(DATA(self), DATA(other)));
 }
 
@@ -735,6 +750,7 @@ IO_METHOD(IoNumber, pow) {
     */
 
     IoNumber *other = IoMessage_locals_numberArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     return IONUMBER(pow(DATA(self), DATA(other)));
 }
 
@@ -836,6 +852,7 @@ IO_METHOD(IoNumber, bitwiseAnd) {
     */
 
     long other = IoMessage_locals_longArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     return IONUMBER(((long)DATA(self) & other));
 }
 
@@ -849,6 +866,7 @@ IO_METHOD(IoNumber, bitwiseOr) {
     */
 
     long other = IoMessage_locals_longArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     long n = DATA(self);
     long r = n | other;
     return IONUMBER(r);
@@ -865,6 +883,7 @@ IO_METHOD(IoNumber, bitwiseXor) {
     */
 
     long other = IoMessage_locals_longArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     long r = (double)((long)DATA(self) ^ other);
     return IONUMBER(r);
 }
@@ -886,6 +905,7 @@ IO_METHOD(IoNumber, bitShiftLeft) {
     */
 
     long other = IoMessage_locals_longArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     long r = (double)((long)DATA(self) << other);
     return IONUMBER(r);
 }
@@ -897,6 +917,7 @@ IO_METHOD(IoNumber, bitShiftRight) {
     */
 
     long other = IoMessage_locals_longArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     long r = (double)((long)DATA(self) >> (long)other);
     return IONUMBER(r);
 }
@@ -1109,6 +1130,7 @@ IO_METHOD(IoNumber, at) {
     */
 
     int i = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     long l = (long)DATA(self);
 
     IOASSERT((i >= 0) && (i < sizeof(double) * 8), "index out of bit bounds");

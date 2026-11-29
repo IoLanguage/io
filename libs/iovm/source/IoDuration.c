@@ -133,7 +133,9 @@ IO_METHOD(IoDuration, setYears) {
     Sets the year of the receiver. Returns self.
     */
 
-    Duration_setYears_(DATA(self), IoMessage_locals_doubleArgAt_(m, locals, 0));
+    double value = IoMessage_locals_doubleArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    Duration_setYears_(DATA(self), value);
     return self;
 }
 
@@ -152,7 +154,9 @@ IO_METHOD(IoDuration, setDays) {
     Sets the day of the receiver. Returns self.
     */
 
-    Duration_setDays_(DATA(self), IoMessage_locals_doubleArgAt_(m, locals, 0));
+    double value = IoMessage_locals_doubleArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    Duration_setDays_(DATA(self), value);
     return self;
 }
 
@@ -171,7 +175,9 @@ IO_METHOD(IoDuration, setHours) {
     Sets the hour of the receiver. Returns self.
     */
 
-    Duration_setHours_(DATA(self), IoMessage_locals_doubleArgAt_(m, locals, 0));
+    double value = IoMessage_locals_doubleArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    Duration_setHours_(DATA(self), value);
     return self;
 }
 
@@ -190,8 +196,9 @@ IO_METHOD(IoDuration, setMinutes) {
     Sets the minute of the receiver. Returns self.
     */
 
-    Duration_setMinutes_(DATA(self),
-                         IoMessage_locals_doubleArgAt_(m, locals, 0));
+    double value = IoMessage_locals_doubleArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    Duration_setMinutes_(DATA(self), value);
     return self;
 }
 
@@ -211,8 +218,9 @@ IO_METHOD(IoDuration, setSeconds) {
     Sets the second of the receiver. Return self.
     */
 
-    Duration_setSeconds_(DATA(self),
-                         IoMessage_locals_doubleArgAt_(m, locals, 0));
+    double value = IoMessage_locals_doubleArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    Duration_setSeconds_(DATA(self), value);
     return self;
 }
 
@@ -238,6 +246,7 @@ IO_METHOD(IoDuration, asString) {
 
     if (IoMessage_argCount(m) == 1) {
         format = CSTRING(IoMessage_locals_symbolArgAt_(m, locals, 0));
+        if (IOSTATE->errorRaised) return IONIL(self);
     }
 
     ba = Duration_asUArrayWithFormat_(DATA(self), format);
@@ -272,8 +281,9 @@ IO_METHOD(IoDuration, fromNumber) {
     aNumber(same format number as returned by Duration asNumber). Returns self.
     */
 
-    Duration_fromSeconds_(DATA(self),
-                          IoMessage_locals_doubleArgAt_(m, locals, 0));
+    double value = IoMessage_locals_doubleArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    Duration_fromSeconds_(DATA(self), value);
     return self;
 }
 
@@ -285,6 +295,7 @@ IO_METHOD(IoDuration, add) {
     */
 
     IoDuration *d = IoMessage_locals_durationArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     Duration_add_(DATA(self), DATA(d));
     return self;
 }
@@ -295,6 +306,7 @@ IO_METHOD(IoDuration, subtract) {
     */
 
     IoDuration *d = IoMessage_locals_durationArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     Duration_subtract_(DATA(self), DATA(d));
     return self;
 }

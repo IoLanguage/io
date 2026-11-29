@@ -82,8 +82,9 @@ IoDynLib *IoDynLib_setPath(IoDynLib *self, IoObject *locals, IoMessage *m) {
     Sets the path to the dynamic library. Returns self.
     */
 
-    DynLib_setPath_(DATA(self),
-                    CSTRING(IoMessage_locals_symbolArgAt_(m, locals, 0)));
+    IoSymbol *path = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return self;
+    DynLib_setPath_(DATA(self), CSTRING(path));
     return self;
 }
 
@@ -101,8 +102,9 @@ IoDynLib *IoDynLib_setInitFuncName(IoDynLib *self, IoObject *locals,
     Sets the initialization function name for the dynamic library. Returns self.
     */
 
-    DynLib_setInitFuncName_(
-        DATA(self), CSTRING(IoMessage_locals_symbolArgAt_(m, locals, 0)));
+    IoSymbol *name = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return self;
+    DynLib_setInitFuncName_(DATA(self), CSTRING(name));
     return self;
 }
 
@@ -121,8 +123,9 @@ IoDynLib *IoDynLib_setFreeFuncName(IoDynLib *self, IoObject *locals,
     Sets the io_free function name. Returns self.
     */
 
-    DynLib_setFreeFuncName_(
-        DATA(self), CSTRING(IoMessage_locals_symbolArgAt_(m, locals, 0)));
+    IoSymbol *name = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return self;
+    DynLib_setFreeFuncName_(DATA(self), CSTRING(name));
     return self;
 }
 
@@ -143,6 +146,7 @@ IoDynLib *IoDynLib_open(IoDynLib *self, IoObject *locals, IoMessage *m) {
 
     if (IoMessage_argCount(m)) {
         IoDynLib_setPath(self, locals, m);
+        if (IOSTATE->errorRaised) return self;
     }
 
     DynLib_open(DATA(self));
