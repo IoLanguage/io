@@ -843,7 +843,13 @@ IO_METHOD(IoFile, readToBufferLength) {
     IoSeq *buffer = IoMessage_locals_mutableSeqArgAt_(m, locals, 0);
     size_t length = IoMessage_locals_longArgAt_(m, locals, 1);
     UArray *ba = IoSeq_rawUArray(buffer);
-    size_t itemsRead =
+    size_t itemsRead;
+
+    // A file that is not open has no stream to read from
+    IoFile_assertOpen(self, locals, m);
+    if (IOSTATE->errorRaised) return IONIL(self);
+
+    itemsRead =
         UArray_readNumberOfItems_fromCStream_(ba, length, DATA(self)->stream);
     return IONUMBER(itemsRead);
 }
