@@ -6,8 +6,7 @@ This file should change rarely.
 It is the top of three levels. Each level works out the one above it in
 more detail, and where two disagree the higher one decides.
 
-1. **Direction** (this file): goals, how decisions get made, what is not a
-   goal.
+1. **Direction** (this file): principles, goals, what is not a goal.
 2. **[Roadmap.md](Roadmap.md)**, beneath it: what is built, what is next,
    what was recently done.
 3. **Subplans and design docs** in [`agents/`](../../agents/), beneath the

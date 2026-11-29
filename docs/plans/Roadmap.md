@@ -6,8 +6,8 @@ when work lands.
 It is the middle of three levels. Each level works out the one above it in
 more detail, and where two disagree the higher one decides.
 
-- **Above it: [Direction.md](Direction.md).** Goals, how decisions get
-  made, what is not a goal. Everything in the roadmap should serve it.
+- **Above it: [Direction.md](Direction.md).** Principles, goals, what is
+  not a goal. Everything in the roadmap should serve it.
 - **Below it: the subplans and design docs** in
   [`agents/`](../../agents/), linked from the table below. Each covers how
   one piece of the roadmap works or will be built.

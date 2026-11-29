@@ -55,7 +55,7 @@ libs/iovm/tests/      — C test files
 tools/source/main.c   — REPL / CLI entry point
 browser/              — Browser and Node build: io_browser.c, the JS module (src/), REPL, npm package
 embed/                — The VM as a component with a typed interface (wit/io.wit), its tests, a Python wrapper
-docs/plans/           — Direction.md (goals) and Roadmap.md (status, what is next); start here
+docs/plans/           — Direction.md (principles, goals) and Roadmap.md (status, what is next); start here
 agents/               — Subplans and design docs
 ```
 
@@ -79,7 +79,7 @@ agents/               — Subplans and design docs
 `master` is the only maintained branch: the stackless evaluator (heap-allocated frames instead of C stack recursion) targeting WASM. It gives first-class continuations, portable coroutines, and no setjmp/longjmp, ucontext or fibers. The `native` branch is unmaintained; `stackless`, `continuations` and `wasm` are history.
 
 The plans are in three levels:
-- `docs/plans/Direction.md` — goals, how decisions get made, what is not a goal. Changes rarely.
+- `docs/plans/Direction.md` — principles, goals, what is not a goal. Changes rarely.
 - `docs/plans/Roadmap.md` — status of each phase, recommended next steps, recently done. Update it when work lands.
 - Subplans and design docs in `agents/`:
   - `wasm/subplans/Async.md` — the browser scheduler, awaiting JS Promises, time slices and interrupt
@@ -89,7 +89,7 @@ The plans are in three levels:
   - `WASI_ASYNC_PLAN.md` — WASI 0.3 (blocked on the toolchain)
 
 Each level takes its direction from the levels above it. When writing or updating a plan, read every level above it first, from the top down:
-- Before changing the Roadmap (choosing what is next, parking or reordering work), read `Direction.md`, and make sure the change serves its goals and doesn't pursue something it lists as not a goal.
+- Before changing the Roadmap (choosing what is next, parking or reordering work), read `Direction.md`, and make sure the change follows its principles, serves its goals and doesn't pursue something it lists as not a goal.
 - Before writing or changing a subplan or design doc, read `Direction.md`, then the Roadmap, and make sure the change fits both.
 - If a lower level disagrees with a higher one, the higher one decides: fix the lower document. If the work shows the higher one is wrong or silent, say so and ask; don't settle it in the lower document. `Direction.md` is Steve's to set, so propose changes to it and don't make them unasked.
 
