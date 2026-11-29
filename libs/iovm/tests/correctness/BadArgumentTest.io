@@ -70,6 +70,45 @@ BadValueTest := UnitTest clone do(
 		assertRaisesException(doString("a := "))
 	)
 
+	// Errors found by the operator shuffle, after parsing
+	testOperatorShuffleErrors := method(
+		assertRaisesException(doString("b := 1; a :=; c := 2"))
+		assertRaisesException(doString("a(1) :="))
+		// `a(1) := b` has no slot name; this used to read through a null one
+		assertRaisesException(doString("a(1) := 2"))
+
+		// each `+` waits for its right side, so each takes a level; this
+		// used to take exponential time once the error was raised
+		src := "1"
+		40 repeat(src = src .. " +")
+		e := try(doString(src .. " 1"))
+		assertTrue(e error containsSeq("Overflowed operator stack"))
+
+		OperatorTable assignOperators atPut("<~", 5)
+		e1 := try(doString("a <~ 2"))
+		e2 := try(doString("a(1) <~ 2"))
+		OperatorTable assignOperators removeAt("<~")
+		assertTrue(e1 error containsSeq("is not a symbol"))
+		assertTrue(e2 error containsSeq("is not a symbol"))
+		assertEquals(7, doString("1 + 2 * 3"))
+	)
+
+	// A negative count made every allocation start a collection, without end
+	testCollectorSettings := method(
+		before := Collector allocsPerSweep
+		assertRaisesException(Collector setAllocsPerSweep(-1))
+		assertEquals(before, Collector allocsPerSweep)
+	)
+
+	// Closing or collecting a File for standard error used to close stderr
+	testStandardErrorStaysOpen := method(
+		File standardError close
+		3000 repeat(File standardError)
+		Collector collect
+		assertEquals(nil, try(File standardError write("") flush))
+		assertTrue(File standardError isOpen)
+	)
+
 	testOutOfRange := method(
 		assertRaisesException("abc" asMutable atPut(-1, 1))
 		assertRaisesException(list(1, 2) preallocateToSize(-1))

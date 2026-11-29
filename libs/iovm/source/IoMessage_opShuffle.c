@@ -317,8 +317,9 @@ IoSymbol *Levels_nameForAssignOperator(Levels *self, IoState *state,
     const char *operatorString = CSTRING(operator);
 
     if (value != NULL && ISSYMBOL(value)) {
-        if (strcmp(operatorString, ":=") == 0 &&
-            isupper(CSTRING(slotName)[0])) {
+        // slotName is NULL for `a(1) := b`, which has no slot name
+        if (slotName && strcmp(operatorString, ":=") == 0 &&
+            isupper((unsigned char)CSTRING(slotName)[0])) {
             return state->setSlotWithTypeSymbol;
         } else {
             return value;
@@ -375,6 +376,18 @@ void Levels_attach(Levels *self, IoMessage *msg, List *expressions) {
             setSlotName = Levels_nameForAssignOperator(
                 self, state, messageSymbol, NULL, msg);
 
+            if (setSlotName == NULL) {
+                return; // the assign operator's entry was not a symbol
+            }
+
+            if (DATA(msg)->next == NULL ||
+                IoMessage_rawIsEOL(DATA(msg)->next)) {
+                IoState_error_(state, msg,
+                               "compile error: %s must be followed by a value.",
+                               messageName);
+                return; // there is no value to copy below
+            }
+
             IoMessage *slotNameMessageCopy = IoMessage_deepCopyOf_(attaching);
             IoMessage_rawSetNext_(slotNameMessageCopy, NULL);
 
@@ -426,6 +439,10 @@ void Levels_attach(Levels *self, IoMessage *msg, List *expressions) {
 
             setSlotName = Levels_nameForAssignOperator(
                 self, state, messageSymbol, slotName, msg);
+        }
+
+        if (setSlotName == NULL) {
+            return; // the assign operator's entry was not a symbol
         }
 
         // a("a") := b ;  ->  setSlot("a") := b ;
@@ -560,13 +577,16 @@ IoMessage *IoMessage_opShuffle(IoMessage *self, IoObject *locals,
 
         do {
             Levels_attach(levels, n, expressions);
-            // a compile error leaves the levels half built: stop here
-            if (IoObject_state(self)->errorRaised) break;
+            if (IoObject_state(self)->errorRaised) break; // compile error
             List_appendSeq_(expressions, DATA(n)->args);
         } while ((n = DATA(n)->next));
 
-        if (IoObject_state(self)->errorRaised) break;
+        // Also after a compile error: finishing the open levels cuts each
+        // operator's `next` link, so no message is left reachable both as
+        // an argument and as a successor. Code that walks the tree (to set
+        // its label, say) would otherwise visit it exponentially often.
         Levels_nextMessage(levels);
+        if (IoObject_state(self)->errorRaised) break;
     }
 
     List_free(expressions);
