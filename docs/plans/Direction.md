@@ -23,36 +23,58 @@ more detail, and where two disagree the higher one decides.
 What Io holds to. Goals and plans are judged against these, and they are
 listed first because everything below follows from them.
 
-### The language
+They come in layers. A lower layer serves the one above it and never
+changes it.
 
-1. **Expressiveness first.** Io exists to explore expressive power:
-   highly dynamic features, runtime flexibility, and simple syntax and
-   semantics. It does not trade these for speed. *(Guide, "Perspective".)*
+### Layer 1: the language
+
+The question at this layer: what would the ideal programming language be,
+from Steve's perspective? Nothing about implementation, hosts or speed
+belongs here. *(Steve, 2026-11-29.)*
+
+1. **Expressiveness.** One measure of the ideal. It has three parts:
+   - how well the language compresses typical programs;
+   - how quickly features can be added to a program;
+   - how easily one can move from one valuable program to another in the
+     space of possible programs.
+
+   Put another way: choose primitives that bring valuable programs closer
+   to one another in code space. *(Steve, 2026-11-29. The Guide's
+   "Perspective" gives Io's purpose as refocusing attention on
+   expressiveness.)*
 2. **Simplicity through unification.** A few primitives stand in for
    features most languages keep separate: messages for operators, calls,
    assignment and variable access; prototypes for objects, classes,
    namespaces and locals; scopable blocks for functions, methods and
    closures. Prefer one mechanism that covers several needs to a new
-   feature for each. *(Site home page; Guide "Goals": conceptually simple
-   and consistent.)*
-
-   Smallness follows from this and is not a rule of its own. The
-   simplicity that matters is in the concepts, not the line count. A
-   layer such as a JIT may add a lot of code in order to map the simple
-   concepts onto the hardware efficiently, and that is acceptable as long
-   as the concepts stay simple. *(Steve, 2026-11-29.)*
+   feature for each. The simplicity that matters is in the concepts.
+   *(Site home page; Guide "Goals": conceptually simple and consistent.)*
 3. **Everything is open at runtime.** All values are objects, all code is
    message trees, and slots, methods, inheritance and code itself can be
    inspected and changed while the program runs. *(Guide "Goals": highly
    dynamic and introspective.)*
-4. **Embeddable.** The VM is easy to put inside something else and to
-   extend from the host. *(Guide "Goals": easily embedded and extended.)*
-5. **Concurrency without ceremony.** Coroutines, actors and futures, so
+4. **Concurrency without ceremony.** Coroutines, actors and futures, so
    any method can wait and code that waits reads like straight-line code.
    *(Guide "Goals": highly concurrent; FAQ.)*
-6. **Practical.** Fast enough, and under a BSD license that restricts
-   nobody. It is not trying to compete on ecosystem size. *(Guide
-   "Goals"; FAQ.)*
+
+### Layer 2: the implementation
+
+How the language's concepts are projected onto real machines. It is
+judged by how well it serves layer 1, and it may not change layer 1 to
+make its own job easier.
+
+1. **Performance belongs here.** Speed comes from the implementation
+   doing more work, not from the language giving up expressiveness.
+   *(Steve, 2026-11-29.)*
+2. **Code size is not the measure.** A small implementation follows
+   naturally from simple concepts, but it is not a rule. A layer such as
+   a JIT may add a lot of code in order to map the simple concepts onto
+   the hardware efficiently. *(Steve, 2026-11-29.)*
+3. **Embeddable.** The VM is easy to put inside something else and to
+   extend from the host. *(Guide "Goals": easily embedded and extended.)*
+4. **Practical.** Fast enough today, and under a BSD license that
+   restricts nobody. It is not trying to compete on ecosystem size.
+   *(Guide "Goals"; FAQ.)*
 
 ### The work
 
@@ -119,9 +141,9 @@ How choices are made while building it.
    production-ready?"; the goal of getting past that is inferred.)*
 
 9. **Performance, eventually.** A much faster Io is wanted, not just
-   tolerated, though it is not the next thing. It must come from the
-   implementation doing more work, not from the language giving up
-   expressiveness (principles 1 and 2). *(Steve, 2026-11-29.)*
+   tolerated, though it is not the next thing. It is a layer 2 goal: the
+   implementation gets faster and the language stays as it is. *(Steve,
+   2026-11-29.)*
 
 ## Not goals
 
@@ -139,6 +161,11 @@ How choices are made while building it.
 
 The repo does not answer these, and the answers would change the roadmap.
 
+0. **What else measures the ideal language?** Expressiveness is "one
+   metric" at layer 1. What are the others, and are items 2 to 4 there
+   measures in their own right or means to expressiveness? And is there a
+   third layer (hosts and platform), or is that part of the
+   implementation?
 1. **Who is Io for now?** People adding a scripting language to a
    JavaScript application, people studying language design, hosts in
    other languages through the component, or existing Io users moving from
