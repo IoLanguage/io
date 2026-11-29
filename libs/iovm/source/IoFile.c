@@ -891,6 +891,7 @@ UArray *IoFile_readUArrayOfLength_(IoFile *self, IoObject *locals,
         UArray_free(ba);
         IoState_error_(IOSTATE, m, "error reading file '%s'",
                        UTF8CSTRING(DATA(self)->path));
+        return NULL; // ba is freed
     }
 
     if (!UArray_size(ba)) {
@@ -908,11 +909,16 @@ IO_METHOD(IoFile, readToBufferLength) {
     */
 
     IoSeq *buffer = IoMessage_locals_mutableSeqArgAt_(m, locals, 0);
-    size_t length = IoMessage_locals_longArgAt_(m, locals, 1);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    long length = IoMessage_locals_longArgAt_(m, locals, 1);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    IOASSERT(length >= 0, "length must not be negative");
+    IoFile_assertOpen(self, locals, m);
+    if (IOSTATE->errorRaised) return IONIL(self);
     UArray *ba = IoSeq_rawUArray(buffer);
     IoFile_flushOutputBeforeReading(self);
-    size_t itemsRead =
-        UArray_readNumberOfItems_fromCStream_(ba, length, DATA(self)->stream);
+    size_t itemsRead = UArray_readNumberOfItems_fromCStream_(
+        ba, (size_t)length, DATA(self)->stream);
     return IONUMBER(itemsRead);
 }
 

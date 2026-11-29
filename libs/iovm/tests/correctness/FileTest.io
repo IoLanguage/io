@@ -25,5 +25,24 @@ FileTest := UnitTest clone do(
 		)
 	)
 
+	testReadToBufferLengthChecksItsArguments := method(
+		// reading from a file that is not open used to read through a null stream
+		file := File with("Not-#3xistingF1l3-readToBuffer")
+		buffer := Sequence clone
+		assertTrue(try(file readToBufferLength(buffer, 10)) error containsSeq("not yet open"))
+		assertTrue(try(file readToBufferLength(nil, 10)) error containsSeq("must be a"))
+		assertTrue(try(file readToBufferLength(buffer, nil)) error containsSeq("must be a"))
+		assertEquals(0, buffer size)
+
+		path := "/tmp/io-FileTest-readToBuffer.txt"
+		File with(path) setContents("hello world")
+		file := File with(path) openForReading
+		assertTrue(try(file readToBufferLength(buffer, -1)) error containsSeq("negative"))
+		assertEquals(5, file readToBufferLength(buffer, 5))
+		assertEquals("hello", buffer asString)
+		file close
+		File with(path) remove
+	)
+
 	nil
 )

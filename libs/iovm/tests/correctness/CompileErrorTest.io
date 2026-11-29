@@ -35,6 +35,37 @@ CompileErrorTest := UnitTest clone do(
 		assertEquals(14, doString("list(1, 2, 3) map(x, x * x) sum"))
 	)
 
+	// Errors found by the operator shuffle, after parsing. Each of these used
+	// to carry on past the error and read or write out of bounds.
+
+	testAssignWithoutValueRaises := method(
+		list("a :=", "b := 1; a :=; c := 2", "a = ", "a ::=") foreach(src,
+			assertTrue(compileError(src) containsSeq("must be followed by a value"))
+		)
+		assertEquals(3, doString("x := 1; x + 2"))
+	)
+
+	testTooManyPendingOperatorsRaises := method(
+		// each `+` waits for its right side, so each takes a level
+		src := "1"
+		40 repeat(src = src .. " +")
+		err := compileError(src .. " 1")
+		assertTrue(err beginsWithSeq("compile error: Overflowed operator stack"))
+		assertEquals(7, doString("1 + 2 * 3"))
+	)
+
+	testBadOperatorTableEntriesRaise := method(
+		OperatorTable operators atPut("tooLoose", 99)
+		OperatorTable assignOperators atPut("<~", 5)
+		e1 := compileError("1 tooLoose 2")
+		e2 := compileError("a <~ 2")
+		OperatorTable operators removeAt("tooLoose")
+		OperatorTable assignOperators removeAt("<~")
+		assertTrue(e1 containsSeq("Precedence for operators must be between"))
+		assertTrue(e2 containsSeq("is not a symbol"))
+		assertEquals(7, doString("1 + 2 * 3"))
+	)
+
 	testValidSourceStillCompiles := method(
 		assertEquals(3, doString("1 + 2"))
 		assertEquals(nil, compileError("x := (1 + 2) * 3"))

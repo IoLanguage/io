@@ -277,6 +277,7 @@ void Levels_attachToTopAndPush(Levels *self, IoMessage *msg, int precedence) {
                            "compile error: Overflowed operator stack. Only %d "
                            "levels of operators currently supported.",
                            IO_OP_MAX_LEVEL - 1);
+            return; // the pool is full
         }
 
         level = &self->pool[self->currentLevel++];
@@ -387,6 +388,7 @@ int Levels_levelForOp(Levels *self, char *messageName, IoSymbol *messageSymbol,
                            "compile error: Precedence for operators must be "
                            "between 0 and %d. Precedence was %d.",
                            IO_OP_MAX_LEVEL - 1, precedence);
+            return -1;
         }
 
         return precedence;
@@ -425,8 +427,9 @@ IoSymbol *Levels_nameForAssignOperator(Levels *self, IoState *state,
     const char *operatorString = CSTRING(operator);
 
     if (value != NULL && ISSYMBOL(value)) {
-        if (strcmp(operatorString, ":=") == 0 &&
-            isupper(CSTRING(slotName)[0])) {
+        // slotName is NULL for `a(1) := b`, which has no slot name
+        if (slotName && strcmp(operatorString, ":=") == 0 &&
+            isupper((unsigned char)CSTRING(slotName)[0])) {
             return state->setSlotWithTypeSymbol;
         } else {
             return value;
@@ -629,6 +632,10 @@ void Levels_attach(Levels *self, IoMessage *msg, List *expressions) {
                 self, state, messageSymbol, slotName, msg);
         }
 
+        if (setSlotName == NULL) {
+            return; // the assign operator's entry was not a symbol
+        }
+
         // a("a") := b ;  ->  setSlot("a") := b ;
         DATA(attaching)->name = IoObject_addingRef_(attaching, setSlotName);
 
@@ -671,6 +678,7 @@ void Levels_attach(Levels *self, IoMessage *msg, List *expressions) {
                 IoState_error_(state, msg,
                                "compile error: %s must be followed by a value.",
                                messageName);
+                return; // there is no value to attach
             }
 
             // setSlot("a") := b c ;  ->  setSlot("a", b c ;) := b c ;
@@ -840,10 +848,16 @@ IoMessage *IoMessage_opShuffle(IoMessage *self, IoObject *locals,
 
         do {
             Levels_attach(levels, n, expressions);
+            if (IOSTATE->errorRaised) break; // compile error
             List_appendSeq_(expressions, DATA(n)->args);
         } while ((n = DATA(n)->next));
 
+        // Also after a compile error: finishing the open levels cuts each
+        // operator's `next` link, so no message is left reachable both as
+        // an argument and as a successor. Code that walks the tree (to set
+        // its label, say) would otherwise visit it exponentially often.
         Levels_nextMessage(levels);
+        if (IOSTATE->errorRaised) break;
     }
 
     List_free(expressions);
