@@ -60,7 +60,7 @@ Housekeeping:
 
 ### Recently done
 
-- **Primitives audited for bad arguments** (not yet released): every
+- **Primitives audited for bad arguments** (released `2026.11.30`): every
   typed argument fetch is followed by a return when the argument was
   wrong, setters and multi-argument primitives check before they change
   anything, the array library raises exceptions where it used to end the
@@ -75,8 +75,8 @@ Housekeeping:
   `BigInt` is registered only by the embed component, so the sweep
   (which runs `io_static`) doesn't reach it; its primitives were read by
   hand and already return on a bad argument.
-- **Compile errors from the operator shuffle stop the shuffle** (not yet
-  released): `a :=` with no value, a run of more than 31 pending
+- **Compile errors from the operator shuffle stop the shuffle** (released
+  `2026.11.30`): `a :=` with no value, a run of more than 31 pending
   operators, and a bad `OperatorTable` entry each raised the error and
   then carried on, reading a null message or writing past the level pool
   (a wasm trap). `File readToBufferLength` now checks its arguments and
