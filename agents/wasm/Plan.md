@@ -60,6 +60,13 @@ Housekeeping:
 
 ### Recently done
 
+- **Compile errors from the operator shuffle stop the shuffle** (not yet
+  released): `a :=` with no value, a run of more than 31 pending
+  operators, and a bad `OperatorTable` entry each raised the error and
+  then carried on, reading a null message or writing past the level pool
+  (a wasm trap). `File readToBufferLength` now checks its arguments and
+  that the file is open. Found by auditing the `native` branch's
+  primitives; the same audit of `master` is next.
 - **Released `2026.11.29`**: the embed component flushes standard output
   before each call returns (what Io printed was lost when the host's
   stdout was not a terminal), and the Python wrapper releases a handle
