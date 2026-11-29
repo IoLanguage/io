@@ -19,54 +19,41 @@ more detail, and where two disagree the higher one decides.
 > work, not something Steve has said, and need his confirmation or
 > correction. The open questions at the end are his to answer.
 
-## What Io is
+## Principles
 
-A small, dynamic, prototype-based language whose guiding principle is
-simplicity and power through conceptual unification: a few primitives
-(messages, prototypes, scopable blocks) stand in for features most
-languages keep separate. *(Site home page.)*
+What Io holds to. Goals and plans are judged against these, and they are
+listed first because everything below follows from them.
 
-It is for people who value expressiveness, simplicity and runtime
-flexibility over a large standard library or raw speed. It is not trying to
-compete with JavaScript or Python on ecosystem size. *(FAQ.)*
+### The language
 
-## Goals
+1. **Expressiveness first.** Io exists to explore expressive power:
+   highly dynamic features, runtime flexibility, and simple syntax and
+   semantics. It does not trade these for speed. *(Guide, "Perspective".)*
+2. **Simplicity through unification.** A few primitives stand in for
+   features most languages keep separate: messages for operators, calls,
+   assignment and variable access; prototypes for objects, classes,
+   namespaces and locals; scopable blocks for functions, methods and
+   closures. Prefer one mechanism that covers several needs to a new
+   feature for each. *(Site home page; Guide "Goals": conceptually simple
+   and consistent.)*
+3. **Everything is open at runtime.** All values are objects, all code is
+   message trees, and slots, methods, inheritance and code itself can be
+   inspected and changed while the program runs. *(Guide "Goals": highly
+   dynamic and introspective.)*
+4. **Small and embeddable.** The VM is small enough to understand and to
+   put inside something else, and easy to extend from the host. *(Guide
+   "Goals": easily embedded and extended.)*
+5. **Concurrency without ceremony.** Coroutines, actors and futures, so
+   any method can wait and code that waits reads like straight-line code.
+   *(Guide "Goals": highly concurrent; FAQ.)*
+6. **Practical.** Fast enough, and under a BSD license that restricts
+   nobody. It is not trying to compete on ecosystem size or raw
+   throughput. *(Guide "Goals"; FAQ.)*
 
-1. **Keep the language small and its ideas intact.** The move to
-   WebAssembly changes where Io runs, not what Io is. *(Inferred from the
-   site and from the migration keeping the language unchanged.)*
-2. **One platform: WebAssembly.** One portable binary, with no
-   OS-specific code, build matrix, assembly or native addons to maintain.
-   *(The migration plan's strategic paragraph; README "Platform"; FAQ.)*
-3. **A stackless evaluator as the foundation.** Frames live on the heap,
-   which gives first-class continuations, portable coroutines and
-   exception unwinding with no `setjmp`/`longjmp`. New evaluator work
-   builds on this and does not reintroduce C-stack recursion.
-   *(CLAUDE.md; FAQ.)*
-4. **Run wherever WebAssembly runs, on the host's terms.** The command
-   line under a WASI runtime, JavaScript hosts (browsers and Node, through
-   the npm package), and other languages (through the component in
-   `embed/`). In a JavaScript host Io never blocks the event loop:
-   coroutines, actors and waits run inside it. *(Roadmap phases 4, 6 and
-   7; `browser/README.md`.)*
-5. **Reach the host through bridges, not addons.** What native addons used
-   to provide now comes from the host: Io calls JavaScript and JavaScript
-   calls Io, the same way everywhere that host runs. *(FAQ; README.)*
-6. **A VM that does not crash.** Bad source or bad arguments raise an Io
-   exception. They do not trap, exit the process or corrupt memory.
-   *(Inferred from the November 2026 work: syntax errors, the primitives
-   audit, `make check-sweep`.)*
-7. **Earn trust in the new target.** The WASM build and the evaluator
-   under it are early access until they have more mileage. *(FAQ "Is Io
-   production-ready?"; the goal of getting past that is inferred.)*
+### The work
 
-## Perspectives
+How choices are made while building it.
 
-How choices have been made so far. Useful when a new question comes up
-that the roadmap doesn't answer.
-
-- **Unify before adding.** Prefer one mechanism that covers several needs
-  to a new feature for each. *(Site home page.)*
 - **Don't break what running code expects.** A convenience must not change
   the meaning of a correct program. Example: background code that never
   waits is reported, and stopping it is left to an explicit call, because
@@ -89,6 +76,40 @@ that the roadmap doesn't answer.
   type system is a poor fit for a dynamic prototype-based object model.
   *(Roadmap, "Key Architectural Decisions".)*
 
+## Goals
+
+1. **Keep the language small and its ideas intact.** The move to
+   WebAssembly changes where Io runs, not what Io is. *(Inferred from the
+   site and from the migration keeping the language unchanged.)*
+2. **One platform: WebAssembly.** One portable binary, with no
+   OS-specific code, build matrix, assembly or native addons to maintain.
+   The Guide's "multi-platform" goal is now met by the WASM runtimes, not
+   by Io's own code. *(The migration plan's strategic paragraph; README
+   "Platform"; FAQ.)*
+3. **JavaScript hosts come first.** Browsers and Node, through the JS
+   module and the npm package, are the primary target, and design choices
+   favour them. The WASI command line and the component for other
+   languages (`embed/`) are kept working. *(Steve, 2026-11-29. The
+   migration plan had named the WASI command line as primary.)*
+4. **A good guest in its host.** In a JavaScript host Io never blocks the
+   event loop: coroutines, actors and waits run inside it. *(Roadmap
+   phase 4; `browser/README.md`.)*
+5. **A stackless evaluator as the foundation.** Frames live on the heap,
+   which gives first-class continuations, portable coroutines and
+   exception unwinding with no `setjmp`/`longjmp`. New evaluator work
+   builds on this and does not reintroduce C-stack recursion.
+   *(CLAUDE.md; FAQ.)*
+6. **Reach the host through bridges, not addons.** What native addons used
+   to provide now comes from the host: Io calls JavaScript and JavaScript
+   calls Io, the same way everywhere that host runs. *(FAQ; README.)*
+7. **A VM that does not crash.** Bad source or bad arguments raise an Io
+   exception. They do not trap, exit the process or corrupt memory.
+   *(Inferred from the November 2026 work: syntax errors, the primitives
+   audit, `make check-sweep`.)*
+8. **Earn trust in the new target.** The WASM build and the evaluator
+   under it are early access until they have more mileage. *(FAQ "Is Io
+   production-ready?"; the goal of getting past that is inferred.)*
+
 ## Not goals
 
 - **Native builds and other platforms.** The `native` branch is
@@ -104,18 +125,21 @@ that the roadmap doesn't answer.
 
 The repo does not answer these, and the answers would change the roadmap.
 
-1. **Which host comes first?** The migration plan named WASI on the
-   command line as the primary target and the browser as secondary. Most
-   of the work in November 2026 went to the JavaScript side (module, npm
-   package, scheduler, time slices). Is JavaScript now the primary target?
-2. **Who is Io for now?** People adding a scripting language to a
+1. **Who is Io for now?** People adding a scripting language to a
    JavaScript application, people studying language design, hosts in
    other languages through the component, or existing Io users moving from
    the native build?
-3. **What replaces the old addons?** Sockets, databases, graphics and the
-   rest came from native addons. Is the answer always "the host provides
-   it through a bridge", or should some of it return as Io libraries?
-4. **When does "early access" end?** What would have to be true to drop
+2. **Ideas or practical use, when they conflict?** The Guide gives Io's
+   purpose as exploring expressiveness and also lists "practical" as a
+   goal. Which gives way?
+3. **What replaces the old addons?** The Guide's goals include
+   "comprehensive standard packages in distro", which native addons
+   provided (sockets, databases, graphics). Is the answer always "the host
+   provides it through a bridge", or should some return as Io libraries?
+4. **How much should speed drive the work?** The Guide says "fast enough".
+   The site's Future Work page plans a much faster VM by one of two
+   routes: a pure JavaScript interpreter, or a more optimized WASM VM.
+5. **When does "early access" end?** What would have to be true to drop
    that label from the FAQ and the release notes?
-5. **What is next?** The roadmap has nothing queued. The parked items are
+6. **What is next?** The roadmap has nothing queued. The parked items are
    all waiting for a use to turn up.
