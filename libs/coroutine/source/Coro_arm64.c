@@ -25,7 +25,15 @@ typedef struct {
     unsigned long x27_x28[2];  // x27, x28
     unsigned long fp_lr[2];    // x29 (fp), x30 (lr)
     unsigned long sp;          // stack pointer
+    // d8-d15: the low halves of v8-v15 are callee-saved too. Without them a
+    // double the compiler keeps in one across a call that switches
+    // coroutines (a loop counter, say) comes back as another coroutine's.
+    unsigned long d8_d15[8];
 } arm64_context_t;
+
+// The context lives in Coro's env field
+typedef char arm64_context_fits_in_env[
+    (sizeof(arm64_context_t) <= sizeof(((Coro *)0)->env)) ? 1 : -1];
 
 typedef struct CallbackBlock {
     void *context;
