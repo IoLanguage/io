@@ -13,9 +13,10 @@ more detail, and where two disagree the higher one decides.
   one piece of the roadmap works or will be built.
 
 This file began as the WASM migration plan (`agents/wasm/Plan.md` until
-2026-11-29), and the migration is finished (Phases 1 to 3). The original plan follows the status sections. Its "Key
-Architectural Decisions" still hold; the phase descriptions after them
-record what was planned and how it turned out.
+2026-11-29), and the migration is finished (Phases 1 to 3). The original
+plan follows the status sections. Its "Key Architectural Decisions" still
+hold; the phase descriptions after them record what was planned and how it
+turned out.
 
 ## Status (November 2026)
 
