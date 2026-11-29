@@ -531,6 +531,13 @@ void IoMessage_assertArgCount_receiver_(IoMessage *self, int n,
     }
 }
 
+// Raising an error does not unwind the C stack: the helper returns, and so
+// does the CFunction that called it, before the eval loop sees the error.
+// Most CFunctions use the argument straight away without checking
+// errorRaised, so after reporting a wrongly typed argument the typed
+// helpers below hand back a harmless value of the type that was asked for
+// (zero, an empty Sequence, a new Date...), never the wrong object or nil.
+// The CFunction then finishes on that value and its result is discarded.
 void IoMessage_locals_numberArgAt_errorForType_(IoMessage *self,
                                                 IoObject *locals, int n,
                                                 const char *typeName) {
@@ -546,7 +553,7 @@ IoObject *IoMessage_locals_numberArgAt_(IoMessage *self, IoObject *locals,
 
     if (!ISNUMBER(v)) {
         IoMessage_locals_numberArgAt_errorForType_(self, locals, n, "Number");
-        return IOSTATE->ioNil;  // Return early after error
+        return IONUMBER(0); // see errorForType_
     }
 
     return v;
@@ -598,7 +605,7 @@ IoObject *IoMessage_locals_seqArgAt_(IoMessage *self, IoObject *locals, int n) {
 
     if (!ISSEQ(v)) {
         IoMessage_locals_numberArgAt_errorForType_(self, locals, n, "Sequence");
-        return IOSTATE->ioNil;  // Return early after error
+        return IOSYMBOL(""); // see errorForType_
     }
 
     return v;
@@ -616,7 +623,7 @@ IoObject *IoMessage_locals_symbolArgAt_(IoMessage *self, IoObject *locals,
 
     if (!ISSEQ(v)) {
         IoMessage_locals_numberArgAt_errorForType_(self, locals, n, "Sequence");
-        return IOSTATE->ioNil;  // Return early after error
+        return IOSYMBOL(""); // see errorForType_
     }
 
     return IoSeq_rawAsSymbol(v);
@@ -629,7 +636,7 @@ IoObject *IoMessage_locals_mutableSeqArgAt_(IoMessage *self, IoObject *locals,
     if (!ISMUTABLESEQ(v)) {
         IoMessage_locals_numberArgAt_errorForType_(self, locals, n,
                                                    "mutable Sequence");
-        return IOSTATE->ioNil;  // Return early after error
+        return IoSeq_new(IOSTATE); // see errorForType_
     }
 
     return v;
@@ -650,7 +657,7 @@ IoObject *IoMessage_locals_dateArgAt_(IoMessage *self, IoObject *locals,
     IoObject *v = IoMessage_locals_valueArgAt_(self, locals, n);
     if (!ISDATE(v)) {
         IoMessage_locals_numberArgAt_errorForType_(self, locals, n, "Date");
-        return IOSTATE->ioNil;  // Return early after error
+        return IoDate_new(IOSTATE); // see errorForType_
     }
     return v;
 }
@@ -660,7 +667,7 @@ IoObject *IoMessage_locals_messageArgAt_(IoMessage *self, IoObject *locals,
     IoObject *v = IoMessage_locals_valueArgAt_(self, locals, n);
     if (!ISMESSAGE(v)) {
         IoMessage_locals_numberArgAt_errorForType_(self, locals, n, "Message");
-        return IOSTATE->ioNil;  // Return early after error
+        return IOSTATE->nilMessage; // see errorForType_
     }
     return v;
 }
@@ -670,7 +677,7 @@ IoObject *IoMessage_locals_listArgAt_(IoMessage *self, IoObject *locals,
     IoObject *v = IoMessage_locals_valueArgAt_(self, locals, n);
     if (!ISLIST(v)) {
         IoMessage_locals_numberArgAt_errorForType_(self, locals, n, "List");
-        return IOSTATE->ioNil;  // Return early after error
+        return IoList_new(IOSTATE); // see errorForType_
     }
     return v;
 }
@@ -679,7 +686,7 @@ IoObject *IoMessage_locals_mapArgAt_(IoMessage *self, IoObject *locals, int n) {
     IoObject *v = IoMessage_locals_valueArgAt_(self, locals, n);
     if (!ISMAP(v)) {
         IoMessage_locals_numberArgAt_errorForType_(self, locals, n, "Map");
-        return IOSTATE->ioNil;  // Return early after error
+        return IoMap_new(IOSTATE); // see errorForType_
     }
     return v;
 }

@@ -13,7 +13,14 @@ void *IoMessage_locals_vectorArgAt_(IoMessage *self, void *locals, int n) {
     IoObject *v = IoMessage_locals_valueArgAt_(self, locals, n);
 
     if (!ISVECTOR(v)) {
+        IoSeq *zeros;
         IoMessage_locals_numberArgAt_errorForType_(self, locals, n, "Vector");
+        // see errorForType_ in IoMessage.c: four float32 zeros to carry on with
+        zeros = IoSeq_new(IOSTATE);
+        UArray_setItemType_(IoSeq_rawUArray(zeros), CTYPE_float32_t);
+        UArray_setEncoding_(IoSeq_rawUArray(zeros), CENCODING_NUMBER);
+        UArray_setSize_(IoSeq_rawUArray(zeros), 4);
+        return zeros;
     }
 
     return v;
