@@ -51,8 +51,8 @@ listed first because everything below follows from them.
    any method can wait and code that waits reads like straight-line code.
    *(Guide "Goals": highly concurrent; FAQ.)*
 6. **Practical.** Fast enough, and under a BSD license that restricts
-   nobody. It is not trying to compete on ecosystem size or raw
-   throughput. *(Guide "Goals"; FAQ.)*
+   nobody. It is not trying to compete on ecosystem size. *(Guide
+   "Goals"; FAQ.)*
 
 ### The work
 
@@ -76,6 +76,10 @@ How choices are made while building it.
 - **Release small and often.** Versions are dates, and a release follows
   the work it contains by hours or days. *(Inferred from the November
   2026 releases.)*
+- **AI changes what is practical.** Work that was too complex for a
+  project with few people, such as a JIT, can now be developed with few
+  resources. Complexity of implementation is less of a reason to rule
+  something out than it used to be. *(Steve, 2026-11-29.)*
 - **Keep what works.** The existing incremental collector stays; WASM GC's
   type system is a poor fit for a dynamic prototype-based object model.
   *(Roadmap, "Key Architectural Decisions".)*
@@ -114,6 +118,11 @@ How choices are made while building it.
    under it are early access until they have more mileage. *(FAQ "Is Io
    production-ready?"; the goal of getting past that is inferred.)*
 
+9. **Performance, eventually.** A much faster Io is wanted, not just
+   tolerated, though it is not the next thing. It must come from the
+   implementation doing more work, not from the language giving up
+   expressiveness (principles 1 and 2). *(Steve, 2026-11-29.)*
+
 ## Not goals
 
 - **Native builds and other platforms.** The `native` branch is
@@ -121,7 +130,8 @@ How choices are made while building it.
   2026-11-22; README.)*
 - **Dynamically loaded native addons, and the Eerie package manager.**
   *(README.)*
-- **Ecosystem size or raw throughput as a measure of success.** *(FAQ.)*
+- **Ecosystem size as a measure of success, or speed bought by giving up
+  expressiveness.** *(FAQ; Guide, "Perspective".)*
 - **OS threads.** Concurrency is coroutines, actors and futures.
   *(Site home page; that threads stay out is inferred.)*
 
@@ -140,10 +150,10 @@ The repo does not answer these, and the answers would change the roadmap.
    "comprehensive standard packages in distro", which native addons
    provided (sockets, databases, graphics). Is the answer always "the host
    provides it through a bridge", or should some return as Io libraries?
-4. **How much should speed drive the work?** The Guide says "fast enough".
-   The site's Future Work page plans a much faster VM by one of two
-   routes: a pure JavaScript interpreter, or a more optimized WASM VM.
-   Code size alone is not an objection to either (principle 2).
+4. **Which route to a faster Io, and when?** Performance is an eventual
+   goal (goal 9). The site's Future Work page describes two routes: a
+   pure JavaScript interpreter, or a more optimized WASM VM. Neither is
+   chosen, and nothing says what should come before it.
 5. **When does "early access" end?** What would have to be true to drop
    that label from the FAQ and the release notes?
 6. **What is next?** The roadmap has nothing queued. The parked items are
