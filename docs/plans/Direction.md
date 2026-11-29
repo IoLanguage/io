@@ -161,27 +161,27 @@ How choices are made while building it.
 
 The repo does not answer these, and the answers would change the roadmap.
 
-0. **What else measures the ideal language?** Expressiveness is "one
+1. **What else measures the ideal language?** Expressiveness is "one
    metric" at layer 1. What are the others, and are items 2 to 4 there
    measures in their own right or means to expressiveness? And is there a
    third layer (hosts and platform), or is that part of the
    implementation?
-1. **Who is Io for now?** People adding a scripting language to a
+2. **Who is Io for now?** People adding a scripting language to a
    JavaScript application, people studying language design, hosts in
    other languages through the component, or existing Io users moving from
    the native build?
-2. **Ideas or practical use, when they conflict?** The Guide gives Io's
+3. **Ideas or practical use, when they conflict?** The Guide gives Io's
    purpose as exploring expressiveness and also lists "practical" as a
    goal. Which gives way?
-3. **What replaces the old addons?** The Guide's goals include
+4. **What replaces the old addons?** The Guide's goals include
    "comprehensive standard packages in distro", which native addons
    provided (sockets, databases, graphics). Is the answer always "the host
    provides it through a bridge", or should some return as Io libraries?
-4. **Which route to a faster Io, and when?** Performance is an eventual
+5. **Which route to a faster Io, and when?** Performance is an eventual
    goal (goal 9). The site's Future Work page describes two routes: a
    pure JavaScript interpreter, or a more optimized WASM VM. Neither is
    chosen, and nothing says what should come before it.
-5. **When does "early access" end?** What would have to be true to drop
+6. **When does "early access" end?** What would have to be true to drop
    that label from the FAQ and the release notes?
-6. **What is next?** The roadmap has nothing queued. The parked items are
+7. **What is next?** The roadmap has nothing queued. The parked items are
    all waiting for a use to turn up.
