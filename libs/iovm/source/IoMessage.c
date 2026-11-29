@@ -529,7 +529,9 @@ IO_METHOD(IoMessage, setLineNumber) {
     Sets the line number of the message. Returns self.
     */
 
-    DATA(self)->lineNumber = IoMessage_locals_intArgAt_(m, locals, 0);
+    int lineNumber = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    DATA(self)->lineNumber = lineNumber;
     return self;
 }
 
@@ -567,7 +569,9 @@ IO_METHOD(IoMessage, setLabel) {
     Sets the label of the message and its children. Returns self.
     */
 
-    IoMessage_label_(self, IoMessage_locals_symbolArgAt_(m, locals, 0));
+    IoSymbol *value = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    IoMessage_label_(self, value);
     return self;
 }
 
@@ -698,6 +702,15 @@ Shared error reporter for the typed-arg accessors below. Raises
 "argument N to method 'foo' must be a <typeName>, not a '<actual>'".
 Called from every IoMessage_locals_<type>ArgAt_ helper on a type
 mismatch.
+
+Raising an error does not unwind the C stack: the helper returns, and so
+does the CFunction that called it, before the eval loop sees the error.
+A CFunction should check errorRaised after a typed fetch and return. As
+a second line of defence, after reporting a wrongly typed argument the
+typed helpers hand back a harmless value of the type that was asked for
+(zero, an empty Sequence, a new Date...), never the wrong object or nil,
+so a CFunction that carries on finishes on that value and its result is
+discarded.
 */
 void IoMessage_locals_numberArgAt_errorForType_(IoMessage *self,
                                                 IoObject *locals, int n,
@@ -710,9 +723,8 @@ void IoMessage_locals_numberArgAt_errorForType_(IoMessage *self,
 
 /*cdoc Message IoMessage_locals_numberArgAt_(self, locals, n)
 Evaluates arg n in `locals` and requires the result be an IoNumber.
-On mismatch, raises via the shared error helper and returns ioNil so
-the caller can early-exit without longjmp. All typed-arg accessors
-below follow the same pattern.
+On mismatch, raises via the shared error helper and returns the Number
+0 (see above). All typed-arg accessors below follow the same pattern.
 */
 IoObject *IoMessage_locals_numberArgAt_(IoMessage *self, IoObject *locals,
                                         int n) {
@@ -720,7 +732,7 @@ IoObject *IoMessage_locals_numberArgAt_(IoMessage *self, IoObject *locals,
 
     if (!ISNUMBER(v)) {
         IoMessage_locals_numberArgAt_errorForType_(self, locals, n, "Number");
-        return IOSTATE->ioNil;  // Return early after error
+        return IONUMBER(0); // see errorForType_
     }
 
     return v;
@@ -788,7 +800,7 @@ IoObject *IoMessage_locals_seqArgAt_(IoMessage *self, IoObject *locals, int n) {
 
     if (!ISSEQ(v)) {
         IoMessage_locals_numberArgAt_errorForType_(self, locals, n, "Sequence");
-        return IOSTATE->ioNil;  // Return early after error
+        return IOSYMBOL(""); // see errorForType_
     }
 
     return v;
@@ -811,7 +823,7 @@ IoObject *IoMessage_locals_symbolArgAt_(IoMessage *self, IoObject *locals,
 
     if (!ISSEQ(v)) {
         IoMessage_locals_numberArgAt_errorForType_(self, locals, n, "Sequence");
-        return IOSTATE->ioNil;  // Return early after error
+        return IOSYMBOL(""); // see errorForType_
     }
 
     return IoSeq_rawAsSymbol(v);
@@ -824,7 +836,7 @@ IoObject *IoMessage_locals_mutableSeqArgAt_(IoMessage *self, IoObject *locals,
     if (!ISMUTABLESEQ(v)) {
         IoMessage_locals_numberArgAt_errorForType_(self, locals, n,
                                                    "mutable Sequence");
-        return IOSTATE->ioNil;  // Return early after error
+        return IoSeq_new(IOSTATE); // see errorForType_
     }
 
     return v;
@@ -845,7 +857,7 @@ IoObject *IoMessage_locals_dateArgAt_(IoMessage *self, IoObject *locals,
     IoObject *v = IoMessage_locals_valueArgAt_(self, locals, n);
     if (!ISDATE(v)) {
         IoMessage_locals_numberArgAt_errorForType_(self, locals, n, "Date");
-        return IOSTATE->ioNil;  // Return early after error
+        return IoDate_new(IOSTATE); // see errorForType_
     }
     return v;
 }
@@ -855,7 +867,7 @@ IoObject *IoMessage_locals_messageArgAt_(IoMessage *self, IoObject *locals,
     IoObject *v = IoMessage_locals_valueArgAt_(self, locals, n);
     if (!ISMESSAGE(v)) {
         IoMessage_locals_numberArgAt_errorForType_(self, locals, n, "Message");
-        return IOSTATE->ioNil;  // Return early after error
+        return IOSTATE->nilMessage; // see errorForType_
     }
     return v;
 }
@@ -865,7 +877,7 @@ IoObject *IoMessage_locals_listArgAt_(IoMessage *self, IoObject *locals,
     IoObject *v = IoMessage_locals_valueArgAt_(self, locals, n);
     if (!ISLIST(v)) {
         IoMessage_locals_numberArgAt_errorForType_(self, locals, n, "List");
-        return IOSTATE->ioNil;  // Return early after error
+        return IoList_new(IOSTATE); // see errorForType_
     }
     return v;
 }
@@ -874,7 +886,7 @@ IoObject *IoMessage_locals_mapArgAt_(IoMessage *self, IoObject *locals, int n) {
     IoObject *v = IoMessage_locals_valueArgAt_(self, locals, n);
     if (!ISMAP(v)) {
         IoMessage_locals_numberArgAt_errorForType_(self, locals, n, "Map");
-        return IOSTATE->ioNil;  // Return early after error
+        return IoMap_new(IOSTATE); // see errorForType_
     }
     return v;
 }
@@ -999,7 +1011,9 @@ IO_METHOD(IoMessage, protoSetName) {
     /*doc Message setName(aString)
     Sets the name of the receiver. Returns self.
     */
-    IoMessage_rawSetName_(self, IoMessage_locals_symbolArgAt_(m, locals, 0));
+    IoSymbol *value = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    IoMessage_rawSetName_(self, value);
     // IoMessage_cacheIfPossible(self);
     return self;
 }
@@ -1218,6 +1232,7 @@ IO_METHOD(IoMessage, argAt) {
     */
 
     int index = IoNumber_asInt(IoMessage_locals_numberArgAt_(m, locals, 0));
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoObject *v = List_at_(DATA(self)->args, index);
     return v ? v : IONIL(self);
 }
@@ -1244,8 +1259,6 @@ IO_METHOD(IoMessage, setArguments) {
     if (IOSTATE->errorRaised) return IONIL(self);
     List *newArgs = IoList_rawList(ioList);
 
-    List_removeAll(DATA(self)->args);
-
     LIST_FOREACH(
         newArgs, i, argMessage,
 
@@ -1253,8 +1266,13 @@ IO_METHOD(IoMessage, setArguments) {
             IoState_error_(
                 IOSTATE, m,
                 "arguments_() takes a list containing only Message objects");
-        }
+            return IONIL(self);
+        });
 
+    List_removeAll(DATA(self)->args);
+
+    LIST_FOREACH(
+        newArgs, i, argMessage,
         List_append_(DATA(self)->args, IOREF((IoMessage *)argMessage)););
 
     return self;
@@ -1273,6 +1291,7 @@ IO_METHOD(IoMessage, appendArg) {
     */
 
     IoMessage *msg = IoMessage_locals_messageArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoMessage_addArg_(self, msg);
     return self;
 }
@@ -1308,10 +1327,12 @@ IO_METHOD(IoMessage, fromString) {
     */
 
     IoSymbol *string = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoSymbol *label = DATA(m)->label;
 
     if (IoMessage_argCount(m) > 1) {
         label = IoMessage_locals_symbolArgAt_(m, locals, 1);
+        if (IOSTATE->errorRaised) return IONIL(self);
     }
 
     return IoMessage_newFromSeq_labelSymbol_lazy_(IOSTATE, string, label, 0);

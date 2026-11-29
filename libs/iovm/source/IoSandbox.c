@@ -168,7 +168,9 @@ IO_METHOD(IoSandbox, setMessageCount) {
     */
 
     IoState *boxState = IoSandbox_boxState(self);
-    boxState->messageCountLimit = IoMessage_locals_intArgAt_(m, locals, 0);
+    int limit = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    boxState->messageCountLimit = limit;
     return self;
 }
 
@@ -189,7 +191,9 @@ IO_METHOD(IoSandbox, setTimeLimit) {
     */
 
     IoState *boxState = IoSandbox_boxState(self);
-    boxState->timeLimit = IoMessage_locals_doubleArgAt_(m, locals, 0);
+    double limit = IoMessage_locals_doubleArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    boxState->timeLimit = limit;
     return self;
 }
 
@@ -205,6 +209,7 @@ IO_METHOD(IoSandbox, doSandboxString) {
 
     IoState *boxState = IoSandbox_boxState(self);
     char *s = IoMessage_locals_cStringArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
 
     IoObject *result = IoState_doSandboxCString_(boxState, s);
 

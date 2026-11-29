@@ -282,7 +282,10 @@ void IoFile_justClose(IoFile *self) {
     FILE *stream = DATA(self)->stream;
 
     if (stream) {
-        if (stream != stdout && stream != stdin) {
+        // The standard streams are not this object's to close. `File
+        // standardError` makes a new File each time, and collecting one
+        // used to close stderr for the whole VM.
+        if (stream != stdout && stream != stdin && stream != stderr) {
             if (DATA(self)->flags == IOFILE_FLAGS_PIPE) {
                 int exitStatus = pclose(stream);
                 IoObject_setSlot_to_(self, IOSYMBOL("exitStatus"),
@@ -389,7 +392,9 @@ IO_METHOD(IoFile, setPath) {
     The default path is an empty string. Returns self.
     */
 
-    DATA(self)->path = IOREF(IoMessage_locals_symbolArgAt_(m, locals, 0));
+    IoSymbol *path = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    DATA(self)->path = IOREF(path);
     return self;
 }
 
@@ -452,6 +457,12 @@ IO_METHOD(IoFile, openForReading) {
     open(optionalPathString).
     */
 
+    if (IoMessage_argCount(m) > 0) {
+        // open() takes the path; make sure it is one before changing the mode
+        IoMessage_locals_symbolArgAt_(m, locals, 0);
+        if (IOSTATE->errorRaised) return IONIL(self);
+    }
+
     DATA(self)->mode = IOREF(IOSYMBOL("r"));
     return IoFile_open(self, locals, m);
 }
@@ -464,6 +475,12 @@ IO_METHOD(IoFile, openForUpdating) {
     before opening a new one.
     */
 
+    if (IoMessage_argCount(m) > 0) {
+        // open() takes the path; make sure it is one before changing the mode
+        IoMessage_locals_symbolArgAt_(m, locals, 0);
+        if (IOSTATE->errorRaised) return IONIL(self);
+    }
+
     DATA(self)->mode = IOREF(IOSYMBOL("r+"));
     return IoFile_open(self, locals, m);
 }
@@ -473,6 +490,12 @@ IO_METHOD(IoFile, openForAppending) {
     Sets the file mode to append (writing to the end of the file)
     and calls open(optionalPathString).
     */
+
+    if (IoMessage_argCount(m) > 0) {
+        // open() takes the path; make sure it is one before changing the mode
+        IoMessage_locals_symbolArgAt_(m, locals, 0);
+        if (IOSTATE->errorRaised) return IONIL(self);
+    }
 
     DATA(self)->mode = IOREF(IOSYMBOL("a+"));
     return IoFile_open(self, locals, m);
@@ -487,11 +510,13 @@ IO_METHOD(IoFile, open) {
 
     char *mode = CSTRING(DATA(self)->mode);
 
-    DATA(self)->flags = IOFILE_FLAGS_NONE;
-
     if (IoMessage_argCount(m) > 0) {
-        DATA(self)->path = IOREF(IoMessage_locals_symbolArgAt_(m, locals, 0));
+        IoSymbol *path = IoMessage_locals_symbolArgAt_(m, locals, 0);
+        if (IOSTATE->errorRaised) return IONIL(self);
+        DATA(self)->path = IOREF(path);
     }
+
+    DATA(self)->flags = IOFILE_FLAGS_NONE;
 
     if (!DATA(self)->stream) {
         if (!IoFile_justExists(self) && strcmp(mode, "r") != 0) {
@@ -568,11 +593,13 @@ IO_METHOD(IoFile, popen) {
     to reflect the status or cause of the child processes' termination.
     */
 
-    DATA(self)->flags = IOFILE_FLAGS_PIPE;
-
     if (IoMessage_argCount(m) > 0) {
-        DATA(self)->path = IOREF(IoMessage_locals_symbolArgAt_(m, locals, 0));
+        IoSymbol *path = IoMessage_locals_symbolArgAt_(m, locals, 0);
+        if (IOSTATE->errorRaised) return IONIL(self);
+        DATA(self)->path = IOREF(path);
     }
+
+    DATA(self)->flags = IOFILE_FLAGS_PIPE;
 
     if (DATA(self)->stream) {
         IoFile_justClose(self);
@@ -688,6 +715,7 @@ IO_METHOD(IoFile, exists) {
 
     if (IoMessage_argCount(m) > 0) {
         path = IoMessage_locals_symbolArgAt_(m, locals, 0);
+        if (IOSTATE->errorRaised) return IONIL(self);
     } else {
         path = DATA(self)->path;
     }
@@ -724,6 +752,7 @@ IO_METHOD(IoFile, truncateToSize) {
     */
 
     long newSize = IoMessage_locals_longArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     truncate(UTF8CSTRING(DATA(self)->path), newSize);
     return self;
 }
@@ -737,6 +766,7 @@ IO_METHOD(IoFile, moveTo_) {
     */
 
     IoSymbol *newPath = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     const char *fromPath = UTF8CSTRING(DATA(self)->path);
     const char *toPath = UTF8CSTRING(newPath);
 
@@ -761,22 +791,39 @@ IO_METHOD(IoFile, write) {
     */
 
     int i;
+    int argCount = IoMessage_argCount(m);
+    IoSymbol **strings;
 
     IoFile_assertOpen(self, locals, m);
     if (IOSTATE->errorRaised) return IONIL(self);
     IoFile_assertWrite(self, locals, m);
     if (IOSTATE->errorRaised) return IONIL(self);
 
-    for (i = 0; i < IoMessage_argCount(m); i++) {
-        IoSymbol *string = IoMessage_locals_seqArgAt_(m, locals, i);
-        UArray_writeToCStream_(IoSeq_rawUArray(string), DATA(self)->stream);
+    if (argCount == 0) return self;
+
+    // Check every argument before writing any of them
+    strings = (IoSymbol **)io_calloc(argCount, sizeof(IoSymbol *));
+
+    for (i = 0; i < argCount; i++) {
+        strings[i] = IoMessage_locals_seqArgAt_(m, locals, i);
+        if (IOSTATE->errorRaised) {
+            io_free(strings);
+            return IONIL(self);
+        }
+    }
+
+    for (i = 0; i < argCount; i++) {
+        UArray_writeToCStream_(IoSeq_rawUArray(strings[i]),
+                               DATA(self)->stream);
 
         if (ferror(DATA(self)->stream) != 0) {
             IoState_error_(IOSTATE, m, "error writing to file '%s'",
                            UTF8CSTRING(DATA(self)->path));
+            break;
         }
     }
 
+    io_free(strings);
     return self;
 }
 
@@ -876,14 +923,14 @@ from "error", which IoState_error_ converts to an Io exception.
 UArray *IoFile_readUArrayOfLength_(IoFile *self, IoObject *locals,
                                    IoMessage *m) {
     size_t length = IoMessage_locals_sizetArgAt_(m, locals, 0);
-    UArray *ba = UArray_new();
+    UArray *ba;
+
+    if (IOSTATE->errorRaised) return NULL;
     IoFile_assertOpen(self, locals, m);
-    if (IOSTATE->errorRaised) {
-        UArray_free(ba);
-        return NULL;
-    }
+    if (IOSTATE->errorRaised) return NULL;
     IoFile_flushOutputBeforeReading(self);
 
+    ba = UArray_new();
     UArray_readNumberOfItems_fromCStream_(ba, length, DATA(self)->stream);
 
     if (ferror(DATA(self)->stream) != 0) {
@@ -974,6 +1021,7 @@ IO_METHOD(IoFile, position_) {
     */
 
     long pos = IoMessage_locals_longArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoFile_assertOpen(self, locals, m);
     if (IOSTATE->errorRaised) return IONIL(self);
 
@@ -1108,6 +1156,7 @@ IO_METHOD(IoFile, atPut) {
     */
 
     int c = IoMessage_locals_intArgAt_(m, locals, 1);
+    if (IOSTATE->errorRaised) return IONIL(self);
 
     IoFile_assertOpen(self, locals, m);
     if (IOSTATE->errorRaised) return IONIL(self);
@@ -1117,7 +1166,8 @@ IO_METHOD(IoFile, atPut) {
 
     if (fputc(c, DATA(self)->stream) == EOF) {
         int pos = IoMessage_locals_intArgAt_(
-            m, locals, 0); // BUG - this may not be the same when evaled
+            m, locals, 0);
+        if (IOSTATE->errorRaised) return IONIL(self); // BUG - this may not be the same when evaled
         IoState_error_(IOSTATE, m, "error writing to position %i in file '%s'",
                        pos, UTF8CSTRING(DATA(self)->path));
     }

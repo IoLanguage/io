@@ -307,6 +307,7 @@ size_t UArray_bitCount(UArray *self) {
             ((TYPE1 *)self->data)[i] =                                         \
                 ((TYPE1 *)self->data)[i] OP2(TYPE1)((TYPE2 *)other->data)[i];  \
         }                                                                      \
+        return; /* done: what follows the switch reports "unsupported" */      \
     }
 
 void UArray_logicalOr_(UArray *self, const UArray *other) {
@@ -688,8 +689,7 @@ void UArray_addEqualsOffsetXScaleYScale(UArray *self, UArray *other,
 
         UArray_changed(self);
     } else {
-        printf(
-            "UArray_addEqualsOffsetXScaleYScale called on non float array\n");
-        exit(-1);
+        UArray_error_(
+            self, "UArray_addEqualsOffsetXScaleYScale called on non float array");
     }
 }

@@ -273,6 +273,7 @@ IO_METHOD(IoMap, hasKey) {
     */
 
     IoSymbol *k = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     return IOBOOL(self, PHash_at_(DATA(self), k) != NULL);
 }
 
@@ -282,6 +283,7 @@ IO_METHOD(IoMap, removeAt) {
     */
 
     IoSymbol *k = IoMessage_locals_symbolArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     PHash_removeKey_(DATA(self), k);
     return self;
 }

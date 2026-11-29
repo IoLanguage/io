@@ -261,6 +261,16 @@ IoObject *IoCFunction_activate(IoCFunction *self, IoObject *target,
     // IoState_pushRetainPool(state);
     result = (*(IoUserFunction *)(selfData->func))(target, locals, m);
     // IoState_popRetainPoolExceptFor_(state, result);
+
+    // An array operation the primitive asked for could not be done
+    if (UArray_pendingError()) {
+        if (!IOSTATE->errorRaised) {
+            IoState_error_(IOSTATE, m, "%s", UArray_pendingError());
+        }
+        UArray_clearPendingError();
+        return IOSTATE->ioNil;
+    }
+
     return result;
 }
 

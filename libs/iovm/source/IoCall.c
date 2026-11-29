@@ -218,6 +218,7 @@ IO_METHOD(IoCall, evalArgAt) {
     */
 
     int n = IoMessage_locals_intArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
     IoCallData *data = DATA(self);
     IoMessage *arg = (IoMessage *)List_at_(IOMESSAGEDATA(data->message)->args, n);
 

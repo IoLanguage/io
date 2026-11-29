@@ -1,6 +1,6 @@
 # Io — Full Documentation
 
-Site build: Io · 2026-11-28 · d135b28a
+Site build: Io · 2026-11-29 · b242230a
 
 Io is a dynamic, prototype-based language built on a few simple ideas taken from Smalltalk (all values are objects), Self (prototypes, not classes), NewtonScript (differential inheritance), Act1 (actors and futures for concurrency), Lisp (code is a runtime-inspectable message tree), and Lua (small and embeddable).
 
@@ -7253,6 +7253,17 @@ Source: /Release%20Notes/
 Notable changes in Io over the past twelve months.
 
 Io uses date-based versioning. This page collects the notable changes of the last twelve months — a period in which the VM was rewritten around a stackless evaluator and re-targeted from native binaries to WebAssembly. Entries marked *tagged* correspond to release tags in the [repository](https://github.com/IoLanguage/io); the rest are development milestones on the road between them. For the longer arc, see the [Timeline](../Timeline/index.html).
+
+## 2026.11.30 — Primitives reject bad arguments
+
+*Tagged `2026.11.30`.* An audit of every primitive (the methods implemented in C) for what it does when given a bad argument. Raising an error in this VM does not unwind the C stack, so a primitive has to notice the error and return; many carried on with a value of the wrong type.
+
+- **A primitive given a bad argument does nothing else** — each one now returns as soon as an argument turns out to be the wrong type. Setters used to store a placeholder first (`Date setYear(nil)` set the year to 0 and then raised), and primitives taking several arguments acted on the good ones before reaching the bad one (`File write`, `Sequence append`, `List appendSeq`, `Message setArguments`). They now check everything before changing anything.
+- **Compile errors found after parsing no longer trap** — `a :=` with no value, a line with more than 31 operators each waiting for a right side, and a bad `OperatorTable` entry raised a compile error and then read or wrote out of bounds, which ended the VM. They now raise and stop.
+- **Array operations raise an exception** where they used to end the process: `negate` on unsigned items, or arithmetic between item types that aren’t paired. `logicalOr` and `logicalAnd`, which never worked, now do.
+- **Out-of-range values raise** where they read or wrote past the data: `Sequence atPut` with a negative index, `removeSlice` with the end before the start, `Sequence unpack` with an unknown format character, `Number asBuffer` with a large byte count, `List preallocateToSize` with a negative size, `File readToBufferLength` on a file that isn’t open, `Collector setAllocsPerSweep` with a negative count.
+- **Standard error stays open** — collecting or closing a `File standardError` object closed stderr for the whole VM, and every later write to it failed.
+- **`make check-sweep`** calls every primitive (about 1,900) with fourteen kinds of bad argument list, and fails if the VM stops or if a call that raised an exception changed its receiver. CI runs it.
 
 ## 2026.11.29 — Output from an embedded Io reaches the host
 
