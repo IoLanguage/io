@@ -3,9 +3,14 @@
 What is built, what is next, and what was recently done. Update this file
 when work lands.
 
-- Why, and where Io is headed: [Direction.md](Direction.md).
-- How individual pieces work: the subplans and design docs in
-  [`agents/`](../../agents/), linked from the table below.
+It is the middle of three levels. Each level works out the one above it in
+more detail, and where two disagree the higher one decides.
+
+- **Above it: [Direction.md](Direction.md).** Goals, how decisions get
+  made, what is not a goal. Everything in the roadmap should serve it.
+- **Below it: the subplans and design docs** in
+  [`agents/`](../../agents/), linked from the table below. Each covers how
+  one piece of the roadmap works or will be built.
 
 This file began as the WASM migration plan (`agents/wasm/Plan.md` until
 2026-11-29), and the migration is finished (Phases 1 to 3). The original plan follows the status sections. Its "Key

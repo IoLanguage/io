@@ -1,9 +1,17 @@
 # Io Direction
 
 Why Io is being worked on, where it is headed, and how decisions get made.
-This file should change rarely. What is built and what is next is in
-[Roadmap.md](Roadmap.md); how individual pieces work is in the subplans and
-design docs in [`agents/`](../../agents/).
+This file should change rarely.
+
+It is the top of three levels. Each level works out the one above it in
+more detail, and where two disagree the higher one decides.
+
+1. **Direction** (this file): goals, how decisions get made, what is not a
+   goal.
+2. **[Roadmap.md](Roadmap.md)**, beneath it: what is built, what is next,
+   what was recently done.
+3. **Subplans and design docs** in [`agents/`](../../agents/), beneath the
+   roadmap: how one piece of it works or will be built.
 
 > **Draft, 2026-11-29.** Written by Claude from what the repo and the site
 > already say and from decisions Steve made during November 2026. Each item
