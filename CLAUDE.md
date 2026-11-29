@@ -88,9 +88,9 @@ The plans are in three levels:
   - `wasm/subplans/Component.md` — Io as a component other languages can call (`embed/`): what is built, what is deferred
   - `WASI_ASYNC_PLAN.md` — WASI 0.3 (blocked on the toolchain)
 
-Each level takes its direction from the one above it. When writing or updating a plan, read the level above first:
+Each level takes its direction from the levels above it. When writing or updating a plan, read every level above it first, from the top down:
 - Before changing the Roadmap (choosing what is next, parking or reordering work), read `Direction.md`, and make sure the change serves its goals and doesn't pursue something it lists as not a goal.
-- Before writing or changing a subplan or design doc, read the Roadmap entry it belongs to, and `Direction.md` for the reasons behind it.
+- Before writing or changing a subplan or design doc, read `Direction.md`, then the Roadmap, and make sure the change fits both.
 - If a lower level disagrees with a higher one, the higher one decides: fix the lower document. If the work shows the higher one is wrong or silent, say so and ask; don't settle it in the lower document. `Direction.md` is Steve's to set, so propose changes to it and don't make them unasked.
 
 ## Important Conventions
