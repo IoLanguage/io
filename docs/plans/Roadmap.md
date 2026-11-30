@@ -100,6 +100,18 @@ intentions, recorded so that nearer work doesn't close them off.
   yet: what a protocol is, how an object states that it accepts one, and
   when the check runs are all open.
 
+  A possible first step (Steve, 2026-11-29): checks inside setters, in
+  the style of [strvct.net](https://strvct.net). There a slot is
+  described by an object that carries its declared type, the setter
+  generated for the slot checks each new value against it, and the same
+  declaration is read at runtime for other purposes (choosing an input
+  control, generating a JSON schema). Its protocols are named sets of
+  methods that a class states it adopts. In Io the natural place is the
+  setter that `::=` (`newSlot`) generates: the slot gets a declared
+  protocol, the generated setter checks it, and the declaration stays
+  readable. As a suggestion, plain `:=` and `=` would stay unchecked, so
+  no existing program changes meaning.
+
 Housekeeping:
 
 - **`native` is unmaintained** (decided 2026-11-22; README notices on both
