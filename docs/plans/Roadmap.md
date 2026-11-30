@@ -164,6 +164,31 @@ intentions, recorded so that nearer work doesn't close them off.
     must be copied or passed as references across one. And whether
     spaces share one WebAssembly memory, as `Sandbox` does, or are
     separate WebAssembly instances created by the host.
+  How it might look in a program (Steve, 2026-11-29): a prototype marks
+  itself as running in its own instance by default. Creating one
+  locally makes a separate instance and leaves a transparent proxy in
+  the space that created it. The typical users are subsystems that are
+  usually singletons: one for the user interface, one for the model,
+  perhaps one for persistence, and others for code that is not known to
+  be safe. Claude's notes, not agreed:
+  - It serves the aim: putting a subsystem in its own space is one mark
+    on a prototype, and its callers do not change.
+  - It shows what capabilities buy. Each space is handed only the host
+    access its job needs: the interface gets the page, persistence gets
+    storage, and the model and untrusted code get nothing.
+  - A message through the proxy looks like an ordinary call but waits
+    on another instance. The stackless evaluator already lets any call
+    wait, so this needs no new mechanism. Other coroutines in the
+    calling space run meanwhile, as with any wait.
+  - The interface and the model talk constantly, so that edge is the
+    costly one and wants batched messages. Persistence and untrusted
+    code have narrow edges and would be easier to do first.
+  - Singletons that live as long as the app avoid the hard problem of
+    collecting garbage across spaces. Short-lived marked objects would
+    not.
+  - Open: where the marked prototype's code lives. Simplest is that it
+    is loaded only in its own space and every other space sees only the
+    proxy.
   - A space would also be the natural unit for a memory limit (issue
     #353), for saving (transparent persistence) and, later, for running
     in parallel.
