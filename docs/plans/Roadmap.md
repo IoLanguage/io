@@ -135,6 +135,28 @@ intentions, recorded so that nearer work doesn't close them off.
   reach what it was not given. Today any Io code can reach `Lobby`, read
   and replace any slot, and evaluate strings. The existing `Sandbox` is
   a separate VM, which is isolation, not capabilities.
+
+  A possible first step (Steve, 2026-11-29): capabilities at the actor
+  level. An actor owns the objects in its space, and might be its own
+  Io instance. Claude's notes, not agreed:
+  - This settles the tension above. Inside a space everything stays
+    open; the limit applies only at its edge, where other spaces hold
+    references they were given and can do nothing but send messages.
+  - Much of the machinery exists: `Sandbox` is already a second Io
+    instance, a page can load several VMs, and the JS bridge and the
+    embed component already keep handle tables for objects referred to
+    from outside. Futures already stand in for results that arrive
+    later.
+  - Cost today (measured 2026-11-29, `io_static` under wasmtime on
+    Apple Silicon): a new instance takes about 13 ms and 2.4 MB, where
+    sending `@` to an object in the same heap takes about 18
+    microseconds. So an instance per actor would end "thousands of
+    actors" unless instance creation gets far cheaper, or spaces and
+    actors are two things: a space as the unit of ownership, holding
+    many lightweight actors.
+  - A space would also be the natural unit for a memory limit (issue
+    #353), for saving (transparent persistence) and, later, for running
+    in parallel.
 - **Protocol-based type checking** (Steve, 2026-11-29). Optional
   checking with no classes or type hierarchy behind it: a slot declares
   the protocols it expects, and the check is whether the object says it
