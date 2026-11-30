@@ -292,6 +292,24 @@ intentions, recorded so that nearer work doesn't close them off.
     message, so the hook does not see them; and Io passes arguments
     unevaluated, so a receiver holds the sender's locals
     (`call sender`), which belong to the sender's owner.
+  Protocols on the lists (Steve, 2026-11-29): an entry on the
+  receiver's allow list could declare which protocol that sender is
+  allowed, and that test is quick. Claude's notes, not agreed:
+  - This answers the all-or-nothing problem better than a set of
+    message names that always ask. The interface is allowed the
+    model's protocol; `setSlot` and the like are not in it, so going
+    around methods is refused without a rule of its own.
+  - It gives protocols a second use beside type checking (see
+    "Protocol-based type checking" below): one concept, used for what
+    a slot accepts and for what a sender may send.
+  - The test is a lookup of the message name, an interned symbol, in
+    the protocol's table, about the cost of one slot lookup.
+  - To settle: an entry is on the owner, but the owner holds many
+    kinds of object. Matching on the message name alone is quick and
+    coarse (`setTitle` is allowed on every object). Matching also on
+    whether the receiver adopts the protocol is exact and costs more.
+  - A protocol could also say which of its messages are read-only,
+    which would put the kind of send in the protocol.
   Kinds of send (Steve, 2026-11-29): a send could be read-only or
   mutation-allowed. A read-only send sets a trigger, so that the first
   attempt in the same coroutine to change a mutation-protected slot
