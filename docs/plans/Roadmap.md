@@ -199,9 +199,22 @@ intentions, recorded so that nearer work doesn't close them off.
     pointer, nothing is copied, one collector frees cycles that cross
     edges, and an owner costs an integer, not megabytes.
   - It is weaker against code that is not trusted. All owners share one
-    heap and one VM, so a fault in the VM crosses every edge, a memory
-    limit per owner cannot be enforced, and owners cannot run in
-    parallel. A separate instance still suits that case.
+    heap and one VM, so a fault in the VM crosses every edge, and
+    owners cannot run in parallel. A separate instance still suits
+    that case.
+  - A memory limit per owner can be kept by counting (Steve,
+    2026-11-29, correcting an earlier note here that said it could
+    not): add to the owner's count on each allocation and subtract on
+    each free. A Sandbox needs the same counting today, since it is a
+    second `IoState` in the same process and memory (issue #353), so
+    this is not a point in favour of separate instances. What has to
+    be decided: who is charged when one owner's request makes another
+    allocate, or when one owner's reference keeps another's object
+    alive; and what happens at the limit. If going over the limit ends
+    the owner, its objects can be freed even though others still point
+    to them, because the check on each send can refuse a dead owner's
+    objects. Allocation today is plain `malloc` with no owner passed
+    in and no size at `free`, so both would have to be added.
   - The check on sends is not enough alone. Primitives reach into
     their arguments directly, so the check also has to sit where
     arguments are fetched (the typed helpers in `IoMessage.c`), and
