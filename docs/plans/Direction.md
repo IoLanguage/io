@@ -29,8 +29,8 @@ changes it.
 ### Layer 1: the language
 
 The question at this layer: what would the ideal programming language be,
-from Steve's perspective? Nothing about implementation, hosts or speed
-belongs here. *(Steve, 2026-11-29.)*
+from Steve's perspective? Hosts and implementations belong to the layers
+below. *(Steve, 2026-11-29.)*
 
 **The aim: expressiveness.** Picture every possible program as a point in
 a space, where the distance between two programs is how much code has to
@@ -42,9 +42,37 @@ programs close together. In practice that means:
 - adding a feature to a program is a small change;
 - turning one useful program into a related one is a small change.
 
-Expressiveness is one measure of the ideal language, not the only one.
-*(Steve, 2026-11-29, reworded. The Guide's "Perspective" gives Io's
-purpose as refocusing attention on expressiveness.)*
+This is the foremost measure of the language. The same holds for
+mathematics, where a good definition is one that makes the important
+theorems short and puts related results a small step apart. *(Steve,
+2026-11-29, reworded. The Guide's "Perspective" gives Io's purpose as
+refocusing attention on expressiveness.)*
+
+**Four conditions on the aim.** Short programs alone can be had by
+cheating. These keep the measure honest. *(Agreed with Steve, 2026-11-29.
+The first three were suggested by Claude and the fourth is Steve's.)*
+
+1. **Count the language, not just the programs.** A language with a
+   built-in for every program compresses perfectly and is worthless. What
+   is measured is the size of the concepts plus the size of the programs
+   written in them. So the primitives must be few and general: messages
+   for operators, calls, assignment and variable access; prototypes for
+   objects, classes, namespaces and locals; scopable blocks for
+   functions, methods and closures. Prefer one mechanism that covers
+   several needs to a new feature for each.
+2. **Count the reader, not just the writer.** Code that is short to write
+   but slow to unpack has not shortened anything. The distance that
+   matters includes how much someone must hold in their head to
+   understand a piece of code.
+3. **Wrong programs must not pass for right ones.** Bringing valuable
+   programs close together also brings broken ones close. A mistake
+   should show itself early and plainly.
+4. **It must be able to run.** One can imagine languages that are more
+   expressive on paper because they assume impractical or impossible
+   machines, such as one that searches all possible programs. The
+   primitives must be ones a real machine can execute at a practical
+   cost. This layer requires that the language can be made fast; making
+   it fast is layer 2's job.
 
 **What follows from the aim.** These are consequences of it, not aims of
 their own. They are in Io because they shorten the distances.
@@ -56,15 +84,7 @@ their own. They are in Io because they shorten the distances.
    code: introspection does the work that would otherwise be written out
    case by case. *(Steve, 2026-11-29; Guide "Goals": highly dynamic and
    introspective.)*
-2. **Simplicity through unification.** A few primitives stand in for
-   features most languages keep separate: messages for operators, calls,
-   assignment and variable access; prototypes for objects, classes,
-   namespaces and locals; scopable blocks for functions, methods and
-   closures. Every distinction a language draws is something two programs
-   can differ by, so fewer and more general primitives leave less to
-   rewrite. The simplicity that matters is in the concepts. *(Site home
-   page; Guide "Goals". That it serves expressiveness is inferred.)*
-3. **Concurrency without ceremony.** Coroutines, actors and futures, so
+2. **Concurrency without ceremony.** Coroutines, actors and futures, so
    any method can wait. Code that waits and code that doesn't are written
    the same way, so making something asynchronous does not mean rewriting
    its callers. *(Guide "Goals"; FAQ. That it serves expressiveness is
@@ -76,9 +96,10 @@ How the language's concepts are projected onto real machines. It is
 judged by how well it serves layer 1, and it may not change layer 1 to
 make its own job easier.
 
-1. **Performance belongs here.** Speed comes from the implementation
-   doing more work, not from the language giving up expressiveness.
-   *(Steve, 2026-11-29.)*
+1. **Performance is delivered here.** Layer 1 requires only that the
+   language can be made fast (its fourth condition). Actual speed comes
+   from the implementation doing more work, not from the language giving
+   up expressiveness. *(Steve, 2026-11-29.)*
 2. **Code size is not the measure.** A small implementation follows
    naturally from simple concepts, but it is not a rule. A layer such as
    a JIT may add a lot of code in order to map the simple concepts onto
@@ -174,11 +195,9 @@ How choices are made while building it.
 
 The repo does not answer these, and the answers would change the roadmap.
 
-1. **What else measures the ideal language?** Expressiveness is one
-   measure at layer 1. What are the others? Are unification and
-   concurrency there as consequences of expressiveness, as the draft
-   assumes, or for reasons of their own? And is there a third layer
-   (hosts and platform), or is that part of the implementation?
+1. **Is there a third layer?** Hosts and platform (WebAssembly,
+   JavaScript) are not part of the language. Are they a layer of their
+   own below the implementation, or part of it?
 2. **Who is Io for now?** People adding a scripting language to a
    JavaScript application, people studying language design, hosts in
    other languages through the component, or existing Io users moving from
