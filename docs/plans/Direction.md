@@ -152,7 +152,9 @@ How choices are made while building it.
 ## Goals
 
 1. **Keep the language's concepts few and its ideas intact.** The move to
-   WebAssembly changes where Io runs, not what Io is. *(Inferred from the
+   WebAssembly changes where Io runs, not what Io is. The language can
+   still grow, but a new concept has to pay for itself under layer 1's
+   first condition; goal 10 names the ones intended. *(Inferred from the
    site and from the migration keeping the language unchanged.)*
 2. **One platform: WebAssembly.** One portable binary, with no
    OS-specific code, build matrix, assembly or native addons to maintain.
@@ -187,6 +189,22 @@ How choices are made while building it.
    tolerated, though it is not the next thing. It is a layer 2 goal: the
    implementation gets faster and the language stays as it is. *(Steve,
    2026-11-29.)*
+10. **Fold in ideas from strvct at the language level, eventually.**
+    [strvct](https://strvct.net) is Steve's application framework. Its
+    "First Principles" page makes this document's argument one level up:
+    state each fact about a domain once, and derive storage, screens and
+    schemas from it while the program runs. Two of its ideas are meant
+    to become part of Io itself, not a library on top of it:
+    - **Slot annotations.** A slot carries declarations about itself,
+      such as what it accepts and whether it is saved, which stay
+      readable at runtime so that features can be derived from them.
+    - **Transparent persistence.** Objects are saved and restored
+      without the program containing code to do it.
+
+    This is a layer 1 goal: it changes the language, and it serves the
+    aim directly, since what is derived from a declaration does not have
+    to be written. *(Steve, 2026-11-29. The details are in the roadmap
+    under "Wanted eventually".)*
 
 ## Not goals
 

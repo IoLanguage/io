@@ -90,6 +90,22 @@ intentions, recorded so that nearer work doesn't close them off.
   faster and the language stays as it is. Two routes are described on the
   site's Future Work "Performance" page, a pure JavaScript interpreter
   and a more optimized WASM VM; neither is chosen.
+- **Ideas from strvct at the language level** (Direction, goal 10;
+  Steve, 2026-11-29). Three related pieces, none designed yet. The
+  descriptions of how each might look in Io are sketches.
+  - **Slot annotations.** In strvct a slot is described by an object
+    that states its type, whether it is saved, whether it can be edited
+    and whether views follow it, and storage, screens and schemas are
+    derived from those statements at runtime. In Io a slot is a name and
+    a value with nothing attached, so this needs somewhere for a slot's
+    declarations to live and a way to read them.
+  - **Protocol-based type checking** (the next entry) is one kind of
+    annotation: what a slot accepts.
+  - **Transparent persistence.** Objects are saved and restored without
+    the program containing code to do it: the VM, or a library working
+    from the annotations, tracks what changed and stores it. The
+    browser build has no file system, so where the data lives depends on
+    the host.
 - **Protocol-based type checking** (Steve, 2026-11-29). Optional
   checking with no classes or type hierarchy behind it: a slot declares
   the protocols it expects, and the check is whether the object says it
