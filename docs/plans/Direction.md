@@ -48,9 +48,10 @@ theorems short and puts related results a small step apart. *(Steve,
 2026-11-29, reworded. The Guide's "Perspective" gives Io's purpose as
 refocusing attention on expressiveness.)*
 
-**Four conditions on the aim.** Short programs alone can be had by
-cheating. These keep the measure honest. *(Agreed with Steve, 2026-11-29.
-The first three were suggested by Claude and the fourth is Steve's.)*
+**Three conditions on the aim.** Short programs alone can be had by
+cheating. Each of these closes one way of cheating the measure. *(Agreed
+with Steve, 2026-11-29. The first two were suggested by Claude and the
+third is Steve's.)*
 
 1. **Count the language, not just the programs.** A language with a
    built-in for every program compresses perfectly and is worthless. What
@@ -64,15 +65,20 @@ The first three were suggested by Claude and the fourth is Steve's.)*
    but slow to unpack has not shortened anything. The distance that
    matters includes how much someone must hold in their head to
    understand a piece of code.
-3. **Wrong programs must not pass for right ones.** Bringing valuable
-   programs close together also brings broken ones close. A mistake
-   should show itself early and plainly.
-4. **It must be able to run.** One can imagine languages that are more
+3. **It must be able to run.** One can imagine languages that are more
    expressive on paper because they assume impractical or impossible
    machines, such as one that searches all possible programs. The
    primitives must be ones a real machine can execute at a practical
    cost. This layer requires that the language can be made fast; making
    it fast is layer 2's job.
+
+Considered and left out (2026-11-29): "wrong programs must not pass for
+right ones." The language has no definition of right and wrong, since a
+program's intent lies outside it, and it was not clear what the condition
+would cost in expressiveness. Unlike the three above, it does not close a
+loophole in the measure; it is a separate value. What a program declares
+about itself can still be checked (see protocol-based type checking in
+the roadmap), and the VM not crashing is a goal for the implementation.
 
 **What follows from the aim.** These are consequences of it, not aims of
 their own. They are in Io because they shorten the distances.
@@ -97,7 +103,7 @@ judged by how well it serves layer 1, and it may not change layer 1 to
 make its own job easier.
 
 1. **Performance is delivered here.** Layer 1 requires only that the
-   language can be made fast (its fourth condition). Actual speed comes
+   language can be made fast (its third condition). Actual speed comes
    from the implementation doing more work, not from the language giving
    up expressiveness. *(Steve, 2026-11-29.)*
 2. **Code size is not the measure.** A small implementation follows
