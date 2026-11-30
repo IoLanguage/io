@@ -83,6 +83,23 @@ Parked, worth doing only if a real use turns up:
   deferred. Phase 7 (WASI 0.3): blocked on the toolchain; the local
   wasmtime is still 42.0.1 and the plan needs 46 or later.
 
+Wanted eventually. Not scheduled and not waiting on a user: these are
+intentions, recorded so that nearer work doesn't close them off.
+
+- **A much faster Io** (Direction, goal 9). The implementation gets
+  faster and the language stays as it is. Two routes are described on the
+  site's Future Work "Performance" page, a pure JavaScript interpreter
+  and a more optimized WASM VM; neither is chosen.
+- **Protocol-based type checking** (Steve, 2026-11-29). Optional
+  checking with no classes or type hierarchy behind it: a slot declares
+  the protocols it expects, and the check is whether the object says it
+  accepts them. The declarations are not thrown away once checked. They
+  stay on the objects at runtime, where introspection can read them,
+  because that is what makes them useful for building further features
+  (Direction, layer 1: dynamic and open at runtime). Nothing is designed
+  yet: what a protocol is, how an object states that it accepts one, and
+  when the check runs are all open.
+
 Housekeeping:
 
 - **`native` is unmaintained** (decided 2026-11-22; README notices on both
