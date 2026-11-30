@@ -99,6 +99,14 @@ intentions, recorded so that nearer work doesn't close them off.
     derived from those statements at runtime. In Io a slot is a name and
     a value with nothing attached, so this needs somewhere for a slot's
     declarations to live and a way to read them.
+    A constraint (Steve, 2026-11-29): no infinite regress of objects
+    made of slots that are themselves objects made of slots. A candidate
+    that avoids it (Claude's suggestion, not agreed): slots stay plain
+    name and value pairs, and a slot's declarations are an ordinary
+    object kept beside it in the object that defines the slot, inherited
+    like anything else. Only slots that declare something have one, and
+    its own slots declare nothing, so the chain ends after one step.
+    Plain slot access does not look at it.
   - **Protocol-based type checking** (the next entry) is one kind of
     annotation: what a slot accepts.
   - **Transparent persistence.** Objects are saved and restored without
