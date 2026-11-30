@@ -310,6 +310,25 @@ intentions, recorded so that nearer work doesn't close them off.
     whether the receiver adopts the protocol is exact and costs more.
   - A protocol could also say which of its messages are read-only,
     which would put the kind of send in the protocol.
+  Declaring at more than one level (Steve, 2026-11-29): this could be
+  declared and filtered at different levels. A protocol might declare
+  a capability category, and the owner might declare which protocols
+  or which categories are available, and to whom. Claude's notes, not
+  agreed:
+  - The split puts each decision with whoever knows it. A protocol's
+    author knows what its messages do; whoever assembles the owners
+    knows who is trusted.
+  - A category need not be a new concept. If a protocol is an object,
+    a category can be a protocol that other protocols have as a
+    proto, and granting it covers every protocol beneath it.
+  - Read-only could be one such category, and the only one the VM
+    knows about, because it is also enforced beneath the send.
+  - Granting by category reaches protocols added later without anyone
+    deciding again. Granting by protocol does not. That is the
+    convenience and the risk.
+  - The levels are for declaring. The check on each send should stay
+    one lookup, in a table per sender built from the declarations and
+    rebuilt when they change.
   Kinds of send (Steve, 2026-11-29): a send could be read-only or
   mutation-allowed. A read-only send sets a trigger, so that the first
   attempt in the same coroutine to change a mutation-protected slot
