@@ -75,8 +75,11 @@ third is Steve's.)*
 Considered and left out (2026-11-29): "wrong programs must not pass for
 right ones." The language has no definition of right and wrong, since a
 program's intent lies outside it, and it was not clear what the condition
-would cost in expressiveness. Unlike the three above, it does not close a
-loophole in the measure; it is a separate value. What a program declares
+would cost in expressiveness. Correct is also not the same as valuable,
+and the aim is about valuable programs: a program with a bug in it is
+technically wrong, and can still be worth more than a bug-free program
+that does something less valuable. Unlike the three above, the condition
+does not close a loophole in the measure; it is a separate value. What a program declares
 about itself can still be checked (see protocol-based type checking in
 the roadmap), and the VM not crashing is a goal for the implementation.
 
