@@ -255,6 +255,29 @@ intentions, recorded so that nearer work doesn't close them off.
   - Io has no "end of an event loop" in the language today. The JS
     host has one (when Io returns to JS); the CLI would need an
     equivalent.
+  How the check would work (Steve, 2026-11-29): when an object gets a
+  message and the sender's owner is not the receiver's owner, the
+  message is routed to a special message on the receiver's owner. The
+  owner chooses what to do with it and implements its own policies.
+  Claude's notes, not agreed:
+  - This is better than a fixed rule in the VM. The VM supplies one
+    mechanism and the policies are Io programs, much as `forward`
+    works for one object. The rule above (send freely, only the owner
+    goes around methods) becomes one policy among several.
+  - Policies it would cover: refusing sends to an owner that has
+    ended; logging or counting; making the shared prototypes
+    read-only, as the policy of the owner that holds `Object` and
+    `List`; queueing the message to run later, which is an actor; and
+    passing the message to a separate instance, which would put both
+    ways of building this behind one hook.
+  - Cost: a send inside one owner pays one compare. A send across
+    owners would run Io code, and the interface and model talk
+    constantly. An owner with no policy of its own, or one of a few
+    built-in ones, could be handled in C. To be measured.
+  - Still to settle: primitives that reach into an argument send no
+    message, so the hook does not see them; and Io passes arguments
+    unevaluated, so a receiver holds the sender's locals
+    (`call sender`), which belong to the sender's owner.
 
   - A space would also be the natural unit for a memory limit (issue
     #353), for saving (transparent persistence) and, later, for running
