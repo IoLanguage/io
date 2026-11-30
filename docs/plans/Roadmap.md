@@ -150,10 +150,16 @@ intentions, recorded so that nearer work doesn't close them off.
   - Cost today (measured 2026-11-29, `io_static` under wasmtime on
     Apple Silicon): a new instance takes about 13 ms and 2.4 MB, where
     sending `@` to an object in the same heap takes about 18
-    microseconds. So an instance per actor would end "thousands of
-    actors" unless instance creation gets far cheaper, or spaces and
-    actors are two things: a space as the unit of ownership, holding
-    many lightweight actors.
+    microseconds.
+  - Steve expects a typical app to have a handful of actors, or dozens
+    for a complex one (2026-11-29). At that scale an instance per actor
+    is affordable as it stands: thirty of them is about 70 MB and under
+    half a second of start-up. Coroutines inside a space stay as cheap
+    and as numerous as now.
+  - That makes "actor" mean something coarser than it does in Io today,
+    where any object sent `@` is one. Open: whether `@` to an object in
+    the same space keeps its present meaning, and whether a send looks
+    the same when the receiver is in another space.
   - A space would also be the natural unit for a memory limit (issue
     #353), for saving (transparent persistence) and, later, for running
     in parallel.
