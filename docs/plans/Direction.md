@@ -205,9 +205,21 @@ How choices are made while building it.
     aim directly, since what is derived from a declaration does not have
     to be written. *(Steve, 2026-11-29. The details are in the roadmap
     under "Wanted eventually".)*
-11. **Security and capabilities, eventually.** Stated as a goal but not
-    yet thought through. How it fits with a language in which everything
-    is open at runtime is unresolved. *(Steve, 2026-11-29.)*
+11. **Security and capabilities, eventually.** Steve sees a security
+    system as far more valuable for correctness than a type system.
+    *(Steve, 2026-11-29.)*
+
+    The case for that view, as Claude reads it: limiting what each part
+    of a program can reach limits what any mistake in that part can
+    affect, and it needs no definition of what the program was meant to
+    do, which is what sank the "wrong programs" condition in layer 1. It
+    also serves the second condition there: to understand a piece of
+    code, a reader need only consider what it was handed. A type check
+    catches one kind of mistake; a limit on reach contains all kinds.
+
+    Not yet thought through. Two things are unresolved: how it fits with
+    a language in which everything is open at runtime, and what it costs
+    in program length when access has to be handed over explicitly.
 
 ## Not goals
 

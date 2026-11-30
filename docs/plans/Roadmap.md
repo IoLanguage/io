@@ -127,7 +127,8 @@ intentions, recorded so that nearer work doesn't close them off.
     browser build has no file system, so where the data lives depends on
     the host.
 - **Security and capabilities** (Steve, 2026-11-29; "I haven't given it
-  a lot of thought"). Might build on annotations held at a low level,
+  a lot of thought"). He ranks it well above type checking for
+  correctness (Direction, goal 11). Might build on annotations held at a low level,
   where a program cannot rewrite them the way it can an ordinary slot.
   The tension to resolve (Claude's note): layer 1 makes everything open
   at runtime, and capability security depends on code being unable to
