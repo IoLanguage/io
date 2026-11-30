@@ -228,6 +228,33 @@ intentions, recorded so that nearer work doesn't close them off.
     program need not know which one is underneath.
   - With owners this cheap, an owner and a lightweight actor may be
     the same thing.
+  The pattern to support, from strvct (Steve, 2026-11-29): the model is
+  the core and posts notifications, which the interface and storage
+  observe. The interface also holds references to model objects and
+  sends them mutating messages when needed. Storage saves the dirty
+  objects in one transaction at the end of an event loop, and loads
+  objects on request through the transparent persistence hooks.
+  Claude's notes, not agreed:
+  - This fits owner marks and not separate instances. The interface
+    holds references to many model objects, not to one object standing
+    for the model, and loading on request has to finish inside the
+    send that asked for it.
+  - A rule that fits it: holding a reference lets you send messages;
+    only the owner's code may go around an object's methods
+    (`setSlot`, `updateSlot`, `removeSlot`, changing protos from
+    outside). Saving depends on this, since a change that skips the
+    setter skips the notification and is never saved.
+  - Storage needs nothing beyond messages. In strvct an object writes
+    its own record (`recordForStore`) and loads itself from one
+    (`loadFromRecord`), so the store handles only records, which are
+    plain data that is passed and not owned.
+  - A new object would belong to the owner of the code that makes it,
+    and code runs as the owner of the object receiving the message.
+    Then an observer's work is the observer's, and an object the store
+    asks a model prototype to make is the model's.
+  - Io has no "end of an event loop" in the language today. The JS
+    host has one (when Io returns to JS); the CLI would need an
+    equivalent.
 
   - A space would also be the natural unit for a memory limit (issue
     #353), for saving (transparent persistence) and, later, for running
