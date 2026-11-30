@@ -205,6 +205,9 @@ How choices are made while building it.
     aim directly, since what is derived from a declaration does not have
     to be written. *(Steve, 2026-11-29. The details are in the roadmap
     under "Wanted eventually".)*
+11. **Security and capabilities, eventually.** Stated as a goal but not
+    yet thought through. How it fits with a language in which everything
+    is open at runtime is unresolved. *(Steve, 2026-11-29.)*
 
 ## Not goals
 

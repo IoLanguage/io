@@ -100,13 +100,25 @@ intentions, recorded so that nearer work doesn't close them off.
     a value with nothing attached, so this needs somewhere for a slot's
     declarations to live and a way to read them.
     A constraint (Steve, 2026-11-29): no infinite regress of objects
-    made of slots that are themselves objects made of slots. A candidate
-    that avoids it (Claude's suggestion, not agreed): slots stay plain
-    name and value pairs, and a slot's declarations are an ordinary
-    object kept beside it in the object that defines the slot, inherited
-    like anything else. Only slots that declare something have one, and
-    its own slots declare nothing, so the chain ends after one step.
-    Plain slot access does not look at it.
+    made of slots that are themselves objects made of slots.
+
+    Steve's leaning (2026-11-29, not settled): annotations are sparse,
+    so only a slot that declares something has any, and they live in a
+    low-level structure of their own with a parallel inheritance that is
+    also differential. He is unsure whether strvct's model (slot objects
+    kept on the prototype) is better. Strvct had no access to its
+    runtime, so its model was shaped by what JavaScript allows; Io has
+    no such limit. A low-level home may also suit security (below).
+
+    Claude's notes on that, not agreed:
+    - If the inheritance is differential field by field, the structure
+      behaves like an Io object whose proto is the same slot's
+      annotations in the proto. It could be exactly that: an ordinary
+      object in a low-level place. Then there is a new place to look
+      but no new inheritance rule.
+    - With access to the runtime, checks need not be limited to
+      generated setters. `setSlot` and `updateSlot` could consult the
+      annotations, and slots that declare nothing would behave as now.
   - **Protocol-based type checking** (the next entry) is one kind of
     annotation: what a slot accepts.
   - **Transparent persistence.** Objects are saved and restored without
@@ -114,6 +126,14 @@ intentions, recorded so that nearer work doesn't close them off.
     from the annotations, tracks what changed and stores it. The
     browser build has no file system, so where the data lives depends on
     the host.
+- **Security and capabilities** (Steve, 2026-11-29; "I haven't given it
+  a lot of thought"). Might build on annotations held at a low level,
+  where a program cannot rewrite them the way it can an ordinary slot.
+  The tension to resolve (Claude's note): layer 1 makes everything open
+  at runtime, and capability security depends on code being unable to
+  reach what it was not given. Today any Io code can reach `Lobby`, read
+  and replace any slot, and evaluate strings. The existing `Sandbox` is
+  a separate VM, which is isolation, not capabilities.
 - **Protocol-based type checking** (Steve, 2026-11-29). Optional
   checking with no classes or type hierarchy behind it: a slot declares
   the protocols it expects, and the check is whether the object says it
