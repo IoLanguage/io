@@ -270,10 +270,24 @@ intentions, recorded so that nearer work doesn't close them off.
     `List`; queueing the message to run later, which is an actor; and
     passing the message to a separate instance, which would put both
     ways of building this behind one hook.
-  - Cost: a send inside one owner pays one compare. A send across
-    owners would run Io code, and the interface and model talk
-    constantly. An owner with no policy of its own, or one of a few
-    built-in ones, could be handled in C. To be measured.
+  - Cost (Steve, 2026-11-29): an owner that does not implement the
+    special message refuses with an exception, quickly. An owner
+    could also set low-level policy options on itself, such as an
+    allow list and a deny list of senders. Io code would then run
+    only for a sender on neither list, and one run could decide which
+    list that sender goes on. Claude's notes, not agreed: a send
+    inside one owner pays one compare, and a send across owners pays
+    a compare and a table lookup once the sender is listed. Refusing
+    by default is the safe default, and a program with one owner is
+    unchanged. A list keyed by sender is all or nothing for that
+    sender, so the interface could not be allowed to send to the
+    model yet barred from `setSlot`; the lists may need a third
+    verdict or a set of message names that always ask. An owner's
+    number must not be reused while it is on another owner's list.
+    The lists decide by who is sending, and holding a reference is
+    still needed to send at all, so this is a mix of access lists and
+    capabilities; a trusted owner can be talked into sending on
+    another's behalf.
   - Still to settle: primitives that reach into an argument send no
     message, so the hook does not see them; and Io passes arguments
     unevaluated, so a receiver holds the sender's locals
