@@ -292,6 +292,37 @@ intentions, recorded so that nearer work doesn't close them off.
     message, so the hook does not see them; and Io passes arguments
     unevaluated, so a receiver holds the sender's locals
     (`call sender`), which belong to the sender's owner.
+  Kinds of send (Steve, 2026-11-29): a send could be read-only or
+  mutation-allowed. A read-only send sets a trigger, so that the first
+  attempt in the same coroutine to change a mutation-protected slot
+  raises an exception. Which slots are protected is a choice: telemetry
+  and caching might not count as mutation in some cases. This gets
+  hairy with more complex interactions, such as calls that start async
+  calls, and notifications. Claude's notes, not agreed:
+  - The EVM's `STATICCALL` is a precedent: every call beneath it is
+    read-only too, and any change of state fails the call.
+  - "Read-only" could be a third verdict on an owner's lists (refuse,
+    read-only, allow, ask), which needs no new syntax and answers the
+    all-or-nothing problem above for senders that only read.
+  - Whether a slot is protected is a slot annotation. Loading an
+    object on request during a read is the plain case of a change
+    that should not count.
+  - Async: the simplest rule to state is that read-only spreads.
+    Anything a read-only send starts, in this coroutine or a new one,
+    is read-only. The flag lives on the coroutine and is copied to
+    what it starts.
+  - Notifications may mostly settle themselves: they are posted
+    because something changed, and a read-only send changes nothing
+    that is protected.
+  - Mutation in Io is not only slot writes. `List append`, `Map atPut`
+    and the mutable Sequence methods change an object's data and
+    write no slot, so a trigger on slots would miss them. Sequence
+    already has a check of this kind for symbols
+    (`IO_ASSERT_NOT_SYMBOL`, 58 uses in `IoSeq_mutable.c`); List and
+    Map have none.
+  - A read often builds its result, which means setting slots on new
+    objects. Objects made during the send have to be exempt somehow.
+    Locals are written on every call and must be exempt too.
 
   - A space would also be the natural unit for a memory limit (issue
     #353), for saving (transparent persistence) and, later, for running
