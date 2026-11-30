@@ -215,6 +215,21 @@ intentions, recorded so that nearer work doesn't close them off.
     to them, because the check on each send can refuse a dead owner's
     objects. Allocation today is plain `malloc` with no owner passed
     in and no size at `free`, so both would have to be added.
+  - On who is charged, Steve's point (2026-11-29): it is tricky,
+    because one side has to be trusted not to allocate
+    inappropriately. Claude's notes, not agreed: whichever rule is
+    chosen, it decides which side must be trusted. If the owner whose
+    code allocates pays, a caller can run up a service's bill. If the
+    caller pays, a service can run up the caller's. The simplest rule
+    is that the owner mark is also the bill: an object is charged to
+    the owner it belongs to, and moving ownership moves the charge.
+    Code that is not trusted then pays for everything it creates, and
+    it can make others allocate only through the references it was
+    handed, so whoever hands out a reference bounds what it can ask
+    for. KeyKOS "space banks" are the precedent for the other rule:
+    the caller passes the service something to allocate from and can
+    take it all back. A first version could count per owner and report
+    it without enforcing any limit.
   - The check on sends is not enough alone. Primitives reach into
     their arguments directly, so the check also has to sit where
     arguments are fetched (the typed helpers in `IoMessage.c`), and
