@@ -202,34 +202,21 @@ intentions, recorded so that nearer work doesn't close them off.
     heap and one VM, so a fault in the VM crosses every edge, and
     owners cannot run in parallel. A separate instance still suits
     that case.
-  - A memory limit per owner can be kept by counting (Steve,
-    2026-11-29, correcting an earlier note here that said it could
-    not): add to the owner's count on each allocation and subtract on
-    each free. A Sandbox needs the same counting today, since it is a
-    second `IoState` in the same process and memory (issue #353), so
-    this is not a point in favour of separate instances. What has to
-    be decided: who is charged when one owner's request makes another
-    allocate, or when one owner's reference keeps another's object
-    alive; and what happens at the limit. If going over the limit ends
-    the owner, its objects can be freed even though others still point
-    to them, because the check on each send can refuse a dead owner's
-    objects. Allocation today is plain `malloc` with no owner passed
-    in and no size at `free`, so both would have to be added.
-  - On who is charged, Steve's point (2026-11-29): it is tricky,
-    because one side has to be trusted not to allocate
-    inappropriately. Claude's notes, not agreed: whichever rule is
-    chosen, it decides which side must be trusted. If the owner whose
-    code allocates pays, a caller can run up a service's bill. If the
-    caller pays, a service can run up the caller's. The simplest rule
-    is that the owner mark is also the bill: an object is charged to
-    the owner it belongs to, and moving ownership moves the charge.
-    Code that is not trusted then pays for everything it creates, and
-    it can make others allocate only through the references it was
-    handed, so whoever hands out a reference bounds what it can ask
-    for. KeyKOS "space banks" are the precedent for the other rule:
-    the caller passes the service something to allocate from and can
-    take it all back. A first version could count per owner and report
-    it without enforcing any limit.
+  - Memory limits per owner: to be decided, a later feature (Steve,
+    2026-11-29). A limit can be kept by counting: add to the owner's
+    count on each allocation and subtract on each free. A Sandbox
+    needs the same counting today (issue #353), so this does not
+    favour separate instances. Until it is designed, assume callers
+    behave reasonably, and that code that is not trusted is used as a
+    library: it is called and does not usually call out. Who is
+    charged when owners call each other is left open. One thing
+    already known (Steve): much of the messaging in strvct is by
+    notifications, and a notifier should not pay for what all its
+    observers allocate, which counts against charging the caller.
+    Claude's notes, not agreed: charging an object to the owner it
+    belongs to fits that; a first version could count and report
+    without enforcing; allocation today is plain `malloc` with no
+    owner passed in and no size at `free`.
   - The check on sends is not enough alone. Primitives reach into
     their arguments directly, so the check also has to sit where
     arguments are fetched (the typed helpers in `IoMessage.c`), and
