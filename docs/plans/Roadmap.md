@@ -357,6 +357,19 @@ intentions, recorded so that nearer work doesn't close them off.
     already has a check of this kind for symbols
     (`IO_ASSERT_NOT_SYMBOL`, 58 uses in `IoSeq_mutable.c`); List and
     Map have none.
+    Steve's answer (2026-11-29): all of that has to be tracked anyway
+    to implement strvct-style transparent persistence, which must know
+    when a list or map changes in order to save it. So it is one piece
+    of work with two uses. Claude's notes, not agreed: one call at the
+    top of each mutating primitive could serve both, refusing when the
+    send is read-only and otherwise marking the object dirty. strvct
+    does this by wrapping the mutating methods of arrays, maps and
+    sets (`SvHookedArray` and the like); Io can put it in the
+    primitives. A test like `make check-sweep` could run every
+    primitive under a read-only send and fail if the receiver changed,
+    which would catch a primitive that leaves the call out. This
+    tracking is useful before any of the security work exists, so it
+    could be built first.
   - A read often builds its result, which means setting slots on new
     objects. Objects made during the send have to be exempt somehow.
     Locals are written on every call and must be exempt too.
