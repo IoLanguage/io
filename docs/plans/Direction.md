@@ -221,6 +221,12 @@ How choices are made while building it.
     a language in which everything is open at runtime, and what it costs
     in program length when access has to be handed over explicitly.
 
+12. **Mutation transactions with rollback, eventually.** A group of
+    changes to objects either all happens or is undone, so that a
+    failure partway leaves nothing half changed. *(Steve, 2026-11-29: "a
+    major feature goal". Notes are in the roadmap under "Wanted
+    eventually".)*
+
 ## Not goals
 
 - **Native builds and other platforms.** The `native` branch is

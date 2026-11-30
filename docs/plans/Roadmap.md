@@ -398,6 +398,34 @@ intentions, recorded so that nearer work doesn't close them off.
   protocol, the generated setter checks it, and the declaration stays
   readable. As a suggestion, plain `:=` and `=` would stay unchecked, so
   no existing program changes meaning.
+- **Mutation transactions with rollback** (Direction, goal 12; Steve,
+  2026-11-29, "another major feature goal"). A group of changes either
+  all happens or is undone. Nothing is designed for Io. Claude's notes,
+  not agreed:
+  - strvct already has this (`SvTransaction`): the first time an object
+    or collection changes inside a transaction, its state from before is
+    captured. Commit drops the captures. Rollback writes them back,
+    retires the objects made inside, cancels the work that was queued
+    and restores the store's dirty set. Its first milestone is
+    synchronous.
+  - It is a third use of the mutation tracking described under security
+    above. The one call at the top of each mutating primitive would
+    refuse if the send is read-only, capture the object if a
+    transaction is open and has not touched it yet, and mark it dirty.
+    Slot writes need the same call.
+  - The objects a transaction touched are the dirty set that
+    persistence saves, so committing a transaction and saving at the
+    end of an event loop could be one structure.
+  - Io's scheduling is cooperative, so a transaction that does not wait
+    is never seen half done by another coroutine. What a transaction
+    that waits should mean is the hard question, and the first version
+    could refuse to wait.
+  - Changes outside the VM cannot be undone: printed output, and calls
+    through the JS bridge such as changes to the page or network
+    requests. Inside a transaction they would have to be refused, or
+    held until commit, or documented as not undone.
+  - The captures hold references to old values, so the collector must
+    treat them as roots while the transaction is open.
 
 Housekeeping:
 
