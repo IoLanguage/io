@@ -189,6 +189,31 @@ intentions, recorded so that nearer work doesn't close them off.
   - Open: where the marked prototype's code lives. Simplest is that it
     is loaded only in its own space and every other space sees only the
     proxy.
+  Another way to build it (Steve, 2026-11-29): keep one instance, mark
+  every object with an integer saying which owner it belongs to, and
+  check at runtime on each message send. Details to work out include
+  arguments, and simple objects that are meant to be passed and not
+  owned. Claude's notes, not agreed:
+  - For the interface, model and persistence cases this fits better
+    than separate instances. A reference across an edge is a plain
+    pointer, nothing is copied, one collector frees cycles that cross
+    edges, and an owner costs an integer, not megabytes.
+  - It is weaker against code that is not trusted. All owners share one
+    heap and one VM, so a fault in the VM crosses every edge, a memory
+    limit per owner cannot be enforced, and owners cannot run in
+    parallel. A separate instance still suits that case.
+  - The check on sends is not enough alone. Primitives reach into
+    their arguments directly, so the check also has to sit where
+    arguments are fetched (the typed helpers in `IoMessage.c`), and
+    reflection (`getSlot`, `Collector`, `call sender`) needs the same
+    care. The shared prototypes (`Object`, `List`) would have to be
+    read-only to everyone, or one owner could change them for all.
+  - If the two ways share one set of rules (who owns what, what a
+    reference to another owner's object may do, what is shared), a
+    program need not know which one is underneath.
+  - With owners this cheap, an owner and a lightweight actor may be
+    the same thing.
+
   - A space would also be the natural unit for a memory limit (issue
     #353), for saving (transparent persistence) and, later, for running
     in parallel.
