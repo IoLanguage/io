@@ -136,9 +136,12 @@ intentions, recorded so that nearer work doesn't close them off.
   and replace any slot, and evaluate strings. The existing `Sandbox` is
   a separate VM, which is isolation, not capabilities.
 
-  A possible first step (Steve, 2026-11-29): capabilities at the actor
-  level. An actor owns the objects in its space, and might be its own
-  Io instance. Claude's notes, not agreed:
+  A possible first step (Steve, 2026-11-29): capabilities at a coarse
+  level. A unit that owns the objects in its space, and might be its
+  own Io instance. It needs a name of its own, because "actor" stays
+  with the lightweight coroutine actors Io has today, which are also to
+  be supported. "Space" is used below as a working name; no name is
+  chosen. Claude's notes, not agreed:
   - This settles the tension above. Inside a space everything stays
     open; the limit applies only at its edge, where other spaces hold
     references they were given and can do nothing but send messages.
@@ -151,15 +154,16 @@ intentions, recorded so that nearer work doesn't close them off.
     Apple Silicon): a new instance takes about 13 ms and 2.4 MB, where
     sending `@` to an object in the same heap takes about 18
     microseconds.
-  - Steve expects a typical app to have a handful of actors, or dozens
-    for a complex one (2026-11-29). At that scale an instance per actor
+  - Steve expects a typical app to have a handful of spaces, or dozens
+    for a complex one (2026-11-29). At that scale an instance per space
     is affordable as it stands: thirty of them is about 70 MB and under
-    half a second of start-up. Coroutines inside a space stay as cheap
-    and as numerous as now.
-  - That makes "actor" mean something coarser than it does in Io today,
-    where any object sent `@` is one. Open: whether `@` to an object in
-    the same space keeps its present meaning, and whether a send looks
-    the same when the receiver is in another space.
+    half a second of start-up. Actors and coroutines inside a space
+    stay as cheap and as numerous as now.
+  - Open: whether a send looks the same when the receiver is in
+    another space, given that arguments are shared within a space and
+    must be copied or passed as references across one. And whether
+    spaces share one WebAssembly memory, as `Sandbox` does, or are
+    separate WebAssembly instances created by the host.
   - A space would also be the natural unit for a memory limit (issue
     #353), for saving (transparent persistence) and, later, for running
     in parallel.
