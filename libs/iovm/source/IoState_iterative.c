@@ -294,6 +294,13 @@ stack was popped, which lets the caller fall through to the
 frame=NULL handler for coro-switch or process exit.
 */
 static int IoState_unwindFramesForError_(IoState *state) {
+    // A CFunction can both set needsControlFlowHandling and raise an error
+    // (doString of source that fails to compile did). The frames it
+    // arranged are popped here, so its claim is void. Left set, the flag
+    // made the next CFunction to run, in whichever coroutine carried on,
+    // run twice.
+    state->needsControlFlowHandling = 0;
+
     while (state->currentFrame) {
         IoEvalFrameData *ufd = FRAME_DATA(state->currentFrame);
         int isRoot = ufd->isNestedEvalRoot;
@@ -781,6 +788,7 @@ IoObject *IoState_evalLoop_(IoState *state) {
                     // Retry lookup on the scope (stays in LOOKUP_SLOT)
                 } else {
                     // No scope — use regular forward
+                    state->needsControlFlowHandling = 0;
                     fd->result = IoObject_forward(fd->target, fd->locals,
                                                      fd->message);
                     if (state->errorRaised) {
@@ -816,6 +824,7 @@ IoObject *IoState_evalLoop_(IoState *state) {
                         goto activate;
                     }
                 }
+                state->needsControlFlowHandling = 0;
                 fd->result = IoObject_forward(fd->target, fd->locals,
                                                  fd->message);
                 if (state->errorRaised) {
@@ -1003,6 +1012,12 @@ IoObject *IoState_evalLoop_(IoState *state) {
 
                     intptr_t cfunctionPool =
                         (intptr_t)IoState_pushRetainPool(state);
+
+                    // needsControlFlowHandling is read below as "this
+                    // CFunction rearranged frames". Clear it first, so a
+                    // value left over from anywhere else can't be taken
+                    // for that and make this CFunction run a second time.
+                    state->needsControlFlowHandling = 0;
                     fd->result =
                         activateFunc(slotValue, fd->target, fd->locals,
                                     fd->message, fd->slotContext);
@@ -1023,6 +1038,7 @@ IoObject *IoState_evalLoop_(IoState *state) {
                     // to a popped/cleared frame). Restart the loop so the top-level
                     // shouldExit handler runs and pops any remaining frames.
                     if (state->shouldExit) {
+                        state->needsControlFlowHandling = 0;
                         break;
                     }
 

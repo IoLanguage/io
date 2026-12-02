@@ -1703,6 +1703,9 @@ IO_METHOD(IoObject, doString) {
             IoState_error_(state, m, "doString: failed to compile string");
             return state->ioNil;
         }
+        // A compile error is raised by the parser, which still returns a
+        // message. Don't set up a frame to run it.
+        if (state->errorRaised) return state->ioNil;
 
         // Called directly from eval loop - use frame-state (zero C stack growth)
         if (IoState_evalInFrame_(state, m, codeMsg, self, self, NULL)) {
@@ -1752,6 +1755,7 @@ IO_METHOD(IoObject, doFile) {
                           CSTRING(path));
             return state->ioNil;
         }
+        if (state->errorRaised) return state->ioNil;
 
         // Called directly from eval loop - use frame-state (zero C stack growth)
         if (IoState_evalInFrame_(state, m, codeMsg, self, self, NULL)) {
