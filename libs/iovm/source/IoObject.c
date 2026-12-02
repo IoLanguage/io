@@ -2154,15 +2154,26 @@ IO_METHOD(IoObject, lexicalDo) {
 
     if (IoMessage_argCount(m) != 0) {
         IoMessage *argMessage = IoMessage_rawArgAt_(m, 0);
-        IoObject_rawAppendProto_(self, locals);
+        // Lend the caller's scope only if the receiver can't already reach
+        // it, and take back only what was lent. Removing takes off every
+        // occurrence, so lending a scope that was already a proto removed
+        // the original too: `Object lexicalDo(...)` at the top level, where
+        // the scope is the Lobby and the Lobby is Object's proto, left
+        // Object with no protos and the VM unable to find anything.
+        IoObject *lent = IoObject_rawHasProto_(self, locals) ? NULL : locals;
+        if (lent) {
+            IoObject_rawAppendProto_(self, lent);
+        }
         // Called directly from the eval loop: run the code as a frame, so
         // it can wait; the frame takes the proto off again when it is done.
         if (IoState_evalInFrame_removingProto_(IOSTATE, m, argMessage, self,
-                                               self, self, locals)) {
+                                               self, self, lent)) {
             return self;
         }
         IoMessage_locals_performOn_(argMessage, self, self);
-        IoObject_rawRemoveProto_(self, locals);
+        if (lent) {
+            IoObject_rawRemoveProto_(self, lent);
+        }
     }
 
     return self;
