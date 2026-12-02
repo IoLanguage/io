@@ -2342,9 +2342,8 @@ The old blockLocals is deliberately NOT returned to the pool: the
 new Call's sender/target still reference it (e.g. the `?` operator's
 "m" slot on the sender is read during relayStopStatus), and pooling
 would clear its PHash. Only the RETURN handler pools blockLocals,
-once the full call chain has unwound. Sets
-state->needsControlFlowHandling so the eval loop restarts its
-iteration without processing the now-stale ACTIVATE state.
+once the full call chain has unwound. Leaves the frame in
+FRAME_STATE_START; the caller restarts the eval loop on it.
 */
 static void IoState_activateBlockTCO_(IoState *state, IoEvalFrame *blockFrame) {
     IoEvalFrameData *blockFd = FRAME_DATA(blockFrame);
@@ -2453,9 +2452,13 @@ static void IoState_activateBlockTCO_(IoState *state, IoEvalFrame *blockFrame) {
     blockFd->slotValue = NULL;
     blockFd->slotContext = NULL;
 
-    // Signal control flow handling so the eval loop restarts
-    // with the updated frame (don't process stale ACTIVATE state)
-    state->needsControlFlowHandling = 1;
+    // The frame is now in FRAME_STATE_START, and the caller (the ACTIVATE
+    // case of the eval loop) breaks out and restarts on it. Don't set
+    // state->needsControlFlowHandling here: that flag is for a CFunction
+    // telling the loop it rearranged frames, and the loop clears it only
+    // after a CFunction returns. Left set, it made the loop treat the
+    // first CFunction of the tail-called body as having done that, so it
+    // discarded the result and ran the CFunction a second time (#568).
 }
 
 /*cdoc State IoMessage_locals_performOn_iterative(self, locals, target)
