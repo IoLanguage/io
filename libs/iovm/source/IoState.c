@@ -323,6 +323,11 @@ void IoState_new_atAddress(void *address) {
         self->continuationInvoked = 0;
 #endif
         self->nestedEvalDepth = 0;
+        // Each nested eval loop uses the C stack, which the heap-allocated
+        // frames don't. The WASM stack (64 KB) holds a little over 100 of
+        // them, measured through sortInPlaceBy and through an activatable
+        // object; past that the VM traps and cannot be recovered.
+        self->maxNestedEvalDepth = 50;
         self->errorRaised = 0;
         self->slotVersion = 0;
 

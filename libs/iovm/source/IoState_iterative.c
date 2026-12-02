@@ -851,6 +851,27 @@ IoObject *IoState_evalLoop_(IoState *state) {
             // Activate the slot value (if activatable)
             IoObject *slotValue = fd->slotValue;
 
+            // An activatable object (setIsActivatable(true)) whose
+            // `activate` slot is a method: activate that method as an
+            // ordinary frame, with the same target, locals and message
+            // IoObject_activateFunc would give it, rather than through
+            // that function, which runs it in a nested C eval loop. The
+            // method can then wait or yield, and recursion through it is
+            // bounded by frame depth and not by the C stack.
+            if (IoObject_isActivatable(slotValue) && !ISBLOCK(slotValue) &&
+                IoObject_tag(slotValue)->activateFunc ==
+                    (IoTagActivateFunc *)IoObject_activateFunc) {
+                IoObject *activateContext = NULL;
+                IoObject *activateSlot = IoObject_rawGetSlot_context_(
+                    slotValue, state->activateSymbol, &activateContext);
+                if (activateSlot && ISBLOCK(activateSlot) &&
+                    IoObject_isActivatable(activateSlot)) {
+                    slotValue = activateSlot;
+                    fd->slotValue = activateSlot;
+                    fd->slotContext = activateContext;
+                }
+            }
+
             // The second test is the re-entry, after EVAL_ARGS, of a
             // `aBlock call(args)` already rewritten below: its slotValue is
             // now the block, which (unlike a method) isn't activatable.
@@ -2491,6 +2512,19 @@ IoObject *IoMessage_locals_performOn_iterative(IoMessage *self,
                                                IoObject *locals,
                                                IoObject *target) {
     IoState *state = IOSTATE;
+
+    // Io code that recurses through a C function (a sortInPlaceBy
+    // comparison block that sorts again, say) nests an eval loop on the
+    // C stack each time round. Frame depth doesn't catch it: the C stack
+    // runs out long before maxFrameDepth frames, and that is a trap, not
+    // an Io exception. Raising the error builds the exception in C, so
+    // it does not come back through here.
+    if (state->nestedEvalDepth >= state->maxNestedEvalDepth) {
+        IoState_error_(state, self,
+                       "Stack overflow: Io code called from C is nested more than %d deep",
+                       state->maxNestedEvalDepth);
+        return state->ioNil;
+    }
 
     // Push initial frame
     IoEvalFrame *frame = IoState_pushFrame_(state);
