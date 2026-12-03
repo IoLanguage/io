@@ -26,8 +26,8 @@ The goal is to **target WASM as Io's only platform**, eliminating all OS-specifi
 
 ### Recommended next
 
-Updated 2026-11-28. Everything on master is released as `2026.11.29`. No
-PRs are open. Open issues: #441 (terminal half only: WASI has no signals)
+Updated 2026-12-03. Everything on master is released as `2026.12.03`.
+PR #567 (plans moved to `docs/plans/`) is open. Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
 Nothing is queued. The five items listed here on 2026-11-23 are done (see
@@ -60,6 +60,22 @@ Housekeeping:
 
 ### Recently done
 
+- **A tail call ran a primitive twice** (#568, released `2026.12.03`):
+  `IoState_activateBlockTCO_` set `needsControlFlowHandling`, which the
+  loop only consumes after a CFunction returns, so the first primitive of
+  the tail-called method was run and then run again. Three more faults
+  found while investigating: the same flag was left set when `doString`
+  of source that doesn't compile raised (the loop now clears it on error
+  unwind and before every CFunction); recursion through a C function
+  (a `sortInPlaceBy` block, an activatable object's `activate`) overflowed
+  the 64 KB wasm stack, and is now an Io error at
+  `maxNestedEvalDepth` (50), with `activate` methods run as frames;
+  `lexicalDo` removed a proto it had not added. Tests: `TailCallTest`,
+  `RunsOnceTest`, `StackOverflowTest`. Known and not fixed: a long tail
+  recursion keeps every caller's locals and Call alive through the
+  `call sender` chain (a million tail calls: about 500 MB and 28 s), and
+  the arguments of `list(...)` can't wait in a JS host because `list` is
+  an Io method that evaluates them in a nested eval.
 - **Primitives audited for bad arguments** (released `2026.11.30`): every
   typed argument fetch is followed by a return when the argument was
   wrong, setters and multi-argument primitives check before they change
