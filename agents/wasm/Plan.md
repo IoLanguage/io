@@ -60,6 +60,12 @@ Housekeeping:
 
 ### Recently done
 
+- **The arguments of `list(...)` can wait** (not yet released): `list`
+  was an Io method that ran `call message argsEvaluatedIn(call sender)`,
+  a nested eval, so `list(aFuture + 0)` raised "can't wait or switch
+  coroutines here" in a JS host. It is now a primitive (`IoObject_list`)
+  whose arguments the eval loop evaluates as frames. `list(1, 2, 3)` is
+  also about twice as fast.
 - **A tail call ran a primitive twice** (#568, released `2026.12.03`):
   `IoState_activateBlockTCO_` set `needsControlFlowHandling`, which the
   loop only consumes after a CFunction returns, so the first primitive of
@@ -73,9 +79,7 @@ Housekeeping:
   `lexicalDo` removed a proto it had not added. Tests: `TailCallTest`,
   `RunsOnceTest`, `StackOverflowTest`. Known and not fixed: a long tail
   recursion keeps every caller's locals and Call alive through the
-  `call sender` chain (a million tail calls: about 500 MB and 28 s), and
-  the arguments of `list(...)` can't wait in a JS host because `list` is
-  an Io method that evaluates them in a nested eval.
+  `call sender` chain (a million tail calls: about 500 MB and 28 s).
 - **Primitives audited for bad arguments** (released `2026.11.30`): every
   typed argument fetch is followed by a return when the argument was
   wrong, setters and multi-argument primitives check before they change

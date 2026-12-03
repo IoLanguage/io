@@ -172,4 +172,49 @@ ObjectTest := UnitTest clone do(
 		e := try(receiver lexicalDo(noSuchSlot))
 		assertEquals(1, receiver protos size)
 	)
+
+	// list(...) is a primitive so that the eval loop evaluates its arguments
+	// as frames; as an Io method it evaluated them in a nested eval, where
+	// an argument could not wait or switch coroutines.
+
+	testListEvaluatesArgumentsInOrderInTheSendersScope := method(
+		order := list()
+		a := 2
+		l := list(order append(1); a, order append(2); a + 1, order append(3); "x")
+		assertEquals(list(2, 3, "x"), l)
+		assertEquals(list(1, 2, 3), order)
+		assertEquals(0, list() size)
+		assertEquals(list(list(1), list()), list(list(1), list()))
+	)
+
+	testListStopsAtAnArgumentThatRaises := method(
+		order := list()
+		e := try(list(order append(1), Exception raise("boom"), order append(3)))
+		assertEquals("boom", e error)
+		assertEquals(list(1), order)
+	)
+
+	testListArgumentCanReturnFromTheMethod := method(
+		f := method(list(1, return 7, 3))
+		assertEquals(7, f)
+	)
+
+	testListArgumentCanYield := method(
+		order := list()
+		o := Object clone
+		o order := order
+		o work := method(order append("a1"); self result := list(yield; 1, yield; 2); order append("a2"))
+		o coroDoLater(work)
+		order append("m1")
+		n := 0
+		while(order contains("a2") not and(n < 20), yield; n = n + 1)
+		assertEquals(list("m1", "a1", "a2"), order)
+		assertEquals(list(1, 2), o result)
+	)
+
+	testListIsNotAffectedByALocalNamedCall := method(
+		call := 5
+		sender := 6
+		assertEquals(list(5, 6), list(call, sender))
+	)
 )

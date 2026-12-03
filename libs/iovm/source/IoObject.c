@@ -174,6 +174,7 @@ IoObject *IoObject_protoFinish(void *state) {
     IoMethodTable methodTable[] = {
         {"clone", IoObject_clone},
         {"cloneWithoutInit", IoObject_cloneWithoutInit},
+        {"list", IoObject_list},
         {"shallowCopy", IoObject_shallowCopy},
         {"write", IoObject_protoWrite},
         {"writeln", IoObject_protoWriteLn},
@@ -1320,6 +1321,28 @@ IO_METHOD(IoObject, clone) {
 
     IoObject *newObject = IOCLONE(self);
     return IoObject_initClone_(self, locals, m, newObject);
+}
+
+IO_METHOD(IoObject, list) {
+    /*doc Object list(...)
+    Returns a List containing the arguments.
+    */
+
+    // A primitive, not an Io method, so that the eval loop evaluates the
+    // arguments as frames before this runs. An argument can then wait or
+    // switch coroutines, which it can't do inside a nested eval.
+    int n, argCount = (int)IoMessage_argCount(m);
+    IoList *ioList = IoList_new(IOSTATE);
+
+    for (n = 0; n < argCount; n++) {
+        IoObject *v = IoMessage_locals_valueArgAt_(m, locals, n);
+        if (IOSTATE->errorRaised) {
+            return IONIL(self);
+        }
+        IoList_rawAppend_(ioList, v);
+    }
+
+    return ioList;
 }
 
 IO_METHOD(IoObject, cloneWithoutInit) {
