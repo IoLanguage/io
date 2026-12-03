@@ -721,5 +721,26 @@
 			"nsieve6": 0.388,
 			"cheapconc50": 3.247
 		}
+	},
+	{
+		"date": "2026-12-03",
+		"commit": "be1d12c8",
+		"machine": "github-ci",
+		"ioVersion": "20260302",
+		"metrics": {
+			"localAccesses": 59.687,
+			"localSets": 14.925,
+			"slotAccesses": 34.126,
+			"slotSets": 9.185,
+			"blockActivations": 26.659,
+			"instantiations": 3.348,
+			"cfuncActivations": 29.789,
+			"coroutineSwitches": 0.259,
+			"vectorGflops": 5.02,
+			"binarytrees10": 0.785,
+			"nbody50k": 1.402,
+			"nsieve6": 0.331,
+			"cheapconc50": 2.865
+		}
 	}
 ]
