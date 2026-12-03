@@ -271,9 +271,6 @@ Object do(
 		getSlot("self") hasLocalSlot(n) or(getSlot("self") ancestorWithSlot(n) != nil)
 	)
 
-	//doc Object list(...) Returns a List containing the arguments.
-	list := method(call message argsEvaluatedIn(call sender))
-
 	//doc Object ..(arg) .. is an alias for: method(arg, self asString append(arg asString))
 	setSlot("..", method(arg, getSlot("self") asString .. arg asString))
 
@@ -469,9 +466,6 @@ Object do(
 		)
 	))
 
-
-	//doc Object list(...) Returns a List containing the arguments.
-	list := method(call message argsEvaluatedIn(call sender))
 
 	Object print := method(write(getSlot("self") asString); getSlot("self"))
 

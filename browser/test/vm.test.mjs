@@ -209,6 +209,9 @@ test("code run by evalArgAt, perform, do, lexicalDo, interpolate, init, repeat a
 		['"a #{wait(0.001); 1} b #{wait(0.001); 2}" interpolate', "a 1 b 2"],
 		['s := "n=#{wait(0.001); 5}" asMutable; s interpolateInPlace; s', "n=5"],
 		['list("ccc", "a", "bb") sortInPlace(wait(0.001); size)', 'list("a", "bb", "ccc")'],
+		// list(...) was an Io method that evaluated its arguments in a nested eval
+		["list(wait(0.001); 1, w @work + 1, 3)", "list(1, 22, 3)"],
+		["list(list(wait(0.001); 4), 5)", "list(list(4), 5)"],
 	];
 	for (const [code, expected] of cases) {
 		const { output } = await io.eval(code);
