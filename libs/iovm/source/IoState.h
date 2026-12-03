@@ -174,6 +174,7 @@ struct IoState {
     int continuationInvoked;           // Set when a continuation replaces the frame stack
 #endif
     int nestedEvalDepth;               // Depth of nested eval loops (for IoCoroutine_try)
+    int maxNestedEvalDepth;            // Most eval loops that may be nested on the C stack
 
     // Slot mutation counter for inline cache invalidation.
     // Incremented on every setSlot/updateSlot/removeSlot.
