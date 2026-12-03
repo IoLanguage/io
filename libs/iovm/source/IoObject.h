@@ -80,6 +80,11 @@ IOVM_API unsigned int IoObject_rawHasProto_(IoObject *self, IoObject *p);
 // slots
 
 IOVM_API void IoObject_createSlots(IoObject *self);
+// The tag activateFunc of a plain object; the eval loop tests for it.
+IOVM_API IoObject *IoObject_activateFunc(IoObject *self, IoObject *target,
+                                         IoObject *locals, IoMessage *m,
+                                         IoObject *slotContext);
+
 IOVM_API void IoObject_setSlot_to_(IoObject *self, IoSymbol *slotName,
                                    IoObject *value);
 

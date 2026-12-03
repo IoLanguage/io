@@ -128,4 +128,48 @@ ObjectTest := UnitTest clone do(
 		# shouldn't segfault
 		assertRaisesException(Object clone removeAllProtos asString)
 	)
+
+	// lexicalDo lends the receiver the caller's scope as a proto while its
+	// code runs, then takes it back. When the scope was already a proto of
+	// the receiver it took the original back too: `Object lexicalDo(...)`
+	// at the top level, where the scope is the Lobby and the Lobby is
+	// Object's proto, left Object with no protos.
+	testLexicalDoKeepsAProtoItDidNotAdd := method(
+		scope := Object clone
+		scope x := 5
+		receiver := scope clone
+		scope receiver := receiver
+		assertEquals(1, receiver protos size)
+		scope doMessage(message(receiver lexicalDo(y := x + 1)), scope)
+		assertEquals(6, receiver y)
+		assertEquals(1, receiver protos size)
+		assertTrue(receiver protos first == scope)
+	)
+
+	testLexicalDoKeepsAProtoItDidNotAddAfterAnError := method(
+		scope := Object clone
+		receiver := scope clone
+		scope receiver := receiver
+		e := try(scope doMessage(message(receiver lexicalDo(noSuchSlot)), scope))
+		assertTrue(e != nil)
+		assertEquals(1, receiver protos size)
+	)
+
+	testLexicalDoOnObjectAtTheTopLevel := method(
+		before := Object protos size
+		Lobby doString("Object lexicalDo(1)")
+		assertEquals(before, Object protos size)
+		try(Lobby doString("Object lexicalDo(noSuchSlot)"))
+		assertEquals(before, Object protos size)
+	)
+
+	testLexicalDoLendsAndTakesBackTheScope := method(
+		receiver := Object clone
+		local := 7
+		receiver lexicalDo(z := local)
+		assertEquals(7, receiver z)
+		assertEquals(1, receiver protos size)
+		e := try(receiver lexicalDo(noSuchSlot))
+		assertEquals(1, receiver protos size)
+	)
 )

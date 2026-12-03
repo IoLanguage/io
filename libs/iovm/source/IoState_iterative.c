@@ -294,6 +294,13 @@ stack was popped, which lets the caller fall through to the
 frame=NULL handler for coro-switch or process exit.
 */
 static int IoState_unwindFramesForError_(IoState *state) {
+    // A CFunction can both set needsControlFlowHandling and raise an error
+    // (doString of source that fails to compile did). The frames it
+    // arranged are popped here, so its claim is void. Left set, the flag
+    // made the next CFunction to run, in whichever coroutine carried on,
+    // run twice.
+    state->needsControlFlowHandling = 0;
+
     while (state->currentFrame) {
         IoEvalFrameData *ufd = FRAME_DATA(state->currentFrame);
         int isRoot = ufd->isNestedEvalRoot;
@@ -781,6 +788,7 @@ IoObject *IoState_evalLoop_(IoState *state) {
                     // Retry lookup on the scope (stays in LOOKUP_SLOT)
                 } else {
                     // No scope — use regular forward
+                    state->needsControlFlowHandling = 0;
                     fd->result = IoObject_forward(fd->target, fd->locals,
                                                      fd->message);
                     if (state->errorRaised) {
@@ -816,6 +824,7 @@ IoObject *IoState_evalLoop_(IoState *state) {
                         goto activate;
                     }
                 }
+                state->needsControlFlowHandling = 0;
                 fd->result = IoObject_forward(fd->target, fd->locals,
                                                  fd->message);
                 if (state->errorRaised) {
@@ -841,6 +850,27 @@ IoObject *IoState_evalLoop_(IoState *state) {
         case FRAME_STATE_ACTIVATE: {
             // Activate the slot value (if activatable)
             IoObject *slotValue = fd->slotValue;
+
+            // An activatable object (setIsActivatable(true)) whose
+            // `activate` slot is a method: activate that method as an
+            // ordinary frame, with the same target, locals and message
+            // IoObject_activateFunc would give it, rather than through
+            // that function, which runs it in a nested C eval loop. The
+            // method can then wait or yield, and recursion through it is
+            // bounded by frame depth and not by the C stack.
+            if (IoObject_isActivatable(slotValue) && !ISBLOCK(slotValue) &&
+                IoObject_tag(slotValue)->activateFunc ==
+                    (IoTagActivateFunc *)IoObject_activateFunc) {
+                IoObject *activateContext = NULL;
+                IoObject *activateSlot = IoObject_rawGetSlot_context_(
+                    slotValue, state->activateSymbol, &activateContext);
+                if (activateSlot && ISBLOCK(activateSlot) &&
+                    IoObject_isActivatable(activateSlot)) {
+                    slotValue = activateSlot;
+                    fd->slotValue = activateSlot;
+                    fd->slotContext = activateContext;
+                }
+            }
 
             // The second test is the re-entry, after EVAL_ARGS, of a
             // `aBlock call(args)` already rewritten below: its slotValue is
@@ -1003,6 +1033,12 @@ IoObject *IoState_evalLoop_(IoState *state) {
 
                     intptr_t cfunctionPool =
                         (intptr_t)IoState_pushRetainPool(state);
+
+                    // needsControlFlowHandling is read below as "this
+                    // CFunction rearranged frames". Clear it first, so a
+                    // value left over from anywhere else can't be taken
+                    // for that and make this CFunction run a second time.
+                    state->needsControlFlowHandling = 0;
                     fd->result =
                         activateFunc(slotValue, fd->target, fd->locals,
                                     fd->message, fd->slotContext);
@@ -1023,6 +1059,7 @@ IoObject *IoState_evalLoop_(IoState *state) {
                     // to a popped/cleared frame). Restart the loop so the top-level
                     // shouldExit handler runs and pops any remaining frames.
                     if (state->shouldExit) {
+                        state->needsControlFlowHandling = 0;
                         break;
                     }
 
@@ -2342,9 +2379,8 @@ The old blockLocals is deliberately NOT returned to the pool: the
 new Call's sender/target still reference it (e.g. the `?` operator's
 "m" slot on the sender is read during relayStopStatus), and pooling
 would clear its PHash. Only the RETURN handler pools blockLocals,
-once the full call chain has unwound. Sets
-state->needsControlFlowHandling so the eval loop restarts its
-iteration without processing the now-stale ACTIVATE state.
+once the full call chain has unwound. Leaves the frame in
+FRAME_STATE_START; the caller restarts the eval loop on it.
 */
 static void IoState_activateBlockTCO_(IoState *state, IoEvalFrame *blockFrame) {
     IoEvalFrameData *blockFd = FRAME_DATA(blockFrame);
@@ -2453,9 +2489,13 @@ static void IoState_activateBlockTCO_(IoState *state, IoEvalFrame *blockFrame) {
     blockFd->slotValue = NULL;
     blockFd->slotContext = NULL;
 
-    // Signal control flow handling so the eval loop restarts
-    // with the updated frame (don't process stale ACTIVATE state)
-    state->needsControlFlowHandling = 1;
+    // The frame is now in FRAME_STATE_START, and the caller (the ACTIVATE
+    // case of the eval loop) breaks out and restarts on it. Don't set
+    // state->needsControlFlowHandling here: that flag is for a CFunction
+    // telling the loop it rearranged frames, and the loop clears it only
+    // after a CFunction returns. Left set, it made the loop treat the
+    // first CFunction of the tail-called body as having done that, so it
+    // discarded the result and ran the CFunction a second time (#568).
 }
 
 /*cdoc State IoMessage_locals_performOn_iterative(self, locals, target)
@@ -2472,6 +2512,19 @@ IoObject *IoMessage_locals_performOn_iterative(IoMessage *self,
                                                IoObject *locals,
                                                IoObject *target) {
     IoState *state = IOSTATE;
+
+    // Io code that recurses through a C function (a sortInPlaceBy
+    // comparison block that sorts again, say) nests an eval loop on the
+    // C stack each time round. Frame depth doesn't catch it: the C stack
+    // runs out long before maxFrameDepth frames, and that is a trap, not
+    // an Io exception. Raising the error builds the exception in C, so
+    // it does not come back through here.
+    if (state->nestedEvalDepth >= state->maxNestedEvalDepth) {
+        IoState_error_(state, self,
+                       "Stack overflow: Io code called from C is nested more than %d deep",
+                       state->maxNestedEvalDepth);
+        return state->ioNil;
+    }
 
     // Push initial frame
     IoEvalFrame *frame = IoState_pushFrame_(state);

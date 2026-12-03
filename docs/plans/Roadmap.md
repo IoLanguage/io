@@ -40,8 +40,8 @@ turned out.
 
 ### Recommended next
 
-Updated 2026-11-29. Everything on master is released as `2026.11.30`. No
-PRs are open. Open issues: #441 (terminal half only: WASI has no signals)
+Updated 2026-12-03. Everything on master is released as `2026.12.03`,
+except #571 (`list(...)` as a primitive), which is open. Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
 Nothing is queued. The five items listed here on 2026-11-23 are done (see
@@ -49,6 +49,42 @@ Nothing is queued. The five items listed here on 2026-11-23 are done (see
 
 Parked, worth doing only if a real use turns up:
 
+- **A long tail recursion keeps every caller alive.** Found 2026-12-03
+  while fixing #568; the analysis and the recommendation are Claude's,
+  not agreed. A tail call reuses the frame, so depth stays flat, but the
+  new Call's `sender` is the old locals, whose `call` slot holds the old
+  Call, whose `sender` is the locals before that. Nothing in the chain is
+  ever released. Measured: 100,000 tail calls, 0.44 s and 78 MB; a
+  million, 28.5 s and 503 MB (the collector marks the whole chain on
+  every sweep).
+  - An experiment that cleared the old Call's `sender` and `target` at
+    each tail call, and trimmed the frame's retain pool, ran the million
+    in 1.38 s at a constant 32 MB. Both changes were needed.
+  - That version is wrong for Io as it stands. `resend` reads
+    `call sender call sender`, so `init := method(resend)` (a tail call)
+    would hand the resent method a nil sender. `super`,
+    `relayStopStatus` and the deprecation warning read
+    `call sender call`. A method that forwards an unevaluated argument in
+    tail position (`method(inner(call evalArgAt(0)))`) needs its own
+    Call's sender when `inner` evaluates the argument later.
+  - A version that would keep those working: release a tail caller only
+    two tail calls later (so a method always has its sender and its
+    sender's sender), and only when neither it nor the method it called
+    mentions `call` and its locals have not escaped. What changes is that
+    code reading three senders back through a chain of tail calls gets
+    nil. The check on "mentions `call`" can't see `doString` and similar,
+    so it is a heuristic.
+  - Recommendation (Claude): leave it until someone runs a long loop as a
+    tail call. Io has `loop`, `while` and `for`; no doc promises constant
+    memory for tail calls; and the change sits in the code path that #568
+    was in. If it is wanted, the rule above is a language decision about
+    what `call sender` promises after a tail call, so it is Steve's.
+  - Related, also not fixed: a Call kept after its method returns
+    (`f := method(call); c := f`) has a nil `message` and `sender`,
+    because the RETURN handler returns every Call to a pool and clears
+    it, whether or not something still refers to it. Locals have an
+    `localsEscaped` flag for this; Calls don't. The kept reference then
+    aliases whichever later activation takes the Call from the pool.
 - **`sortBy`, `sortInPlaceBy` can't wait.** The comparison block runs
   inside C `qsort`. A merge sort in Io was measured at about 3x slower on
   20,000 numbers, so this needs a sort written as a frame state machine.
@@ -439,6 +475,21 @@ Housekeeping:
 
 ### Recently done
 
+- **A tail call ran a primitive twice** (#568, released `2026.12.03`):
+  `IoState_activateBlockTCO_` set `needsControlFlowHandling`, which the
+  loop only consumes after a CFunction returns, so the first primitive of
+  the tail-called method was run and then run again. Three more faults
+  found while investigating: the same flag was left set when `doString`
+  of source that doesn't compile raised (the loop now clears it on error
+  unwind and before every CFunction); recursion through a C function
+  (a `sortInPlaceBy` block, an activatable object's `activate`) overflowed
+  the 64 KB wasm stack, and is now an Io error at
+  `maxNestedEvalDepth` (50), with `activate` methods run as frames;
+  `lexicalDo` removed a proto it had not added. Tests: `TailCallTest`,
+  `RunsOnceTest`, `StackOverflowTest`. Found and not fixed here: the
+  memory a long tail recursion keeps (parked, under "Recommended next"),
+  and the arguments of `list(...)`, which couldn't wait in a JS host
+  (fixed in #571).
 - **Primitives audited for bad arguments** (released `2026.11.30`): every
   typed argument fetch is followed by a return when the argument was
   wrong, setters and multi-argument primitives check before they change
