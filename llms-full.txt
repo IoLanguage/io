@@ -1,6 +1,6 @@
 # Io — Full Documentation
 
-Site build: Io · 2026-11-29 · b242230a
+Site build: Io · 2026-11-29 · e1edf697
 
 Io is a dynamic, prototype-based language built on a few simple ideas taken from Smalltalk (all values are objects), Self (prototypes, not classes), NewtonScript (differential inheritance), Act1 (actors and futures for concurrency), Lisp (code is a runtime-inspectable message tree), and Lua (small and embeddable).
 
@@ -7253,6 +7253,15 @@ Source: /Release%20Notes/
 Notable changes in Io over the past twelve months.
 
 Io uses date-based versioning. This page collects the notable changes of the last twelve months — a period in which the VM was rewritten around a stackless evaluator and re-targeted from native binaries to WebAssembly. Entries marked *tagged* correspond to release tags in the [repository](https://github.com/IoLanguage/io); the rest are development milestones on the road between them. For the longer arc, see the [Timeline](../Timeline/index.html).
+
+## 2026.12.03 — A tail call no longer runs a primitive twice
+
+*Tagged `2026.12.03`.* A fix for [issue #568](https://github.com/IoLanguage/io/issues/568), and for three other faults found while investigating it. The first two changed what a program did without raising any error, and are in every earlier release built on the stackless evaluator.
+
+- **A tail call no longer runs a primitive twice** — when the last message of a method called another method, the first primitive in the called method ran twice. With `touch := method(events append("A"); events append("B"); nil)` and `invoke := method(touch)`, calling `invoke` appended `A`, `A`, `B`. It went unnoticed because running arithmetic or a comparison twice gives the same answer; it showed when that first primitive changed something.
+- **The statement after a failed coroutine no longer runs twice** — when a coroutine ended because `doString` or `doFile` was given source that doesn’t compile, the next primitive in the coroutine that took over ran twice. The eval loop now clears its restart flag whenever an error unwinds and before every primitive, so a flag left behind by one primitive can’t be acted on after another.
+- **Deep recursion through a primitive raises an error** — a `sortInPlaceBy` comparison block that sorts again, or an activatable object whose `activate` method reaches itself, overflowed the WebAssembly stack after about 100 rounds, which ended the VM. Io code called from C more than 50 levels deep now raises a “Stack overflow” exception that `try` can catch. An `activate` method now runs as an ordinary frame, so it can also wait or yield.
+- **`lexicalDo` only removes the proto it added** — when the receiver already had the calling scope among its protos, `lexicalDo` removed it afterwards. `Object lexicalDo(...)` at the top level left `Object` with no protos, and the script then stopped without a message.
 
 ## 2026.11.30 — Primitives reject bad arguments
 
