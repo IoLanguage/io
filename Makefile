@@ -94,6 +94,13 @@ check: $(BINDIR)/io_static $(BINDIR)/test_iterative_eval
 		if ! grep -q 'Io> ' build/repl_prompt.out; then \
 		echo "FAIL: the REPL printed no prompt before reading input"; exit 1; fi
 	@echo "REPL prompt check OK"
+	@# A script in a directory wasmtime wasn't given gets a hint about --dir (#572);
+	@# a script that is simply missing from a visible directory doesn't
+	@wasmtime $(BINDIR)/io_static libs/iovm/tests/correctness/run.io 2>&1 | grep -q -- '--dir=\. io_static.wasm libs/iovm/tests/correctness/run.io' || \
+		{ echo "FAIL: no --dir hint for a script in a directory that wasn't granted"; exit 1; }
+	@wasmtime --dir=. $(BINDIR)/io_static libs/iovm/tests/correctness/noSuchScript.io 2>&1 | grep -q -- '--dir=' && \
+		{ echo "FAIL: --dir hint given for a missing script in a visible directory"; exit 1; } || true
+	@echo "sandbox hint check OK"
 
 # Calls every primitive with bad arguments; see the script. Its "." is a
 # folder under build/ that it empties itself, since some primitives create

@@ -9,7 +9,7 @@
     {
       "type": "ContentText",
       "title": "Unreleased",
-      "body": "<p><em>On <code>master</code>, not yet tagged.</em></p><ul><li><strong>The arguments of <code>list(...)</code> can wait</strong> &mdash; in the browser and Node, <code>list(aFuture + 0)</code> or <code>list(wait(1); x)</code> raised &ldquo;can&rsquo;t wait or switch coroutines here&rdquo;, because <code>list</code> was an Io method that evaluated its arguments inside a primitive. It is now a primitive itself, with its arguments evaluated by the eval loop like any other&rsquo;s. Building a list this way is also about twice as fast.</li></ul>"
+      "body": "<p><em>On <code>master</code>, not yet tagged.</em></p><ul><li><strong>The arguments of <code>list(...)</code> can wait</strong> &mdash; in the browser and Node, <code>list(aFuture + 0)</code> or <code>list(wait(1); x)</code> raised &ldquo;can&rsquo;t wait or switch coroutines here&rdquo;, because <code>list</code> was an Io method that evaluated its arguments inside a primitive. It is now a primitive itself, with its arguments evaluated by the eval loop like any other&rsquo;s. Building a list this way is also about twice as fast.</li><li><strong>A hint when the script&rsquo;s directory wasn&rsquo;t granted</strong> &mdash; <code>wasmtime io_static.wasm script.io</code> without <code>--dir</code> failed with only &ldquo;unable to read file&rdquo;, because a WASI host reports a file outside the granted directories as missing. When the script&rsquo;s directory isn&rsquo;t visible either, the error now says so and shows the <code>wasmtime --dir=...</code> command to use.</li></ul>"
     },
     {
       "type": "ContentText",
