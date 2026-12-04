@@ -274,7 +274,7 @@ body println
 
 Synchronous JS functions return their result directly. No Future wrapping.
 
-**Implemented** (Plan.md Phases 4e and 4i): JS thenables cross as `TYPE_FUTURE` and become Io Futures. `await`, or any message the Future doesn't understand, parks the coroutine until the Promise settles; other coroutines keep running. See subplans/Async.md "Layer 3 as built".
+**Implemented** (Phases 4e and 4i in `docs/plans/Roadmap.md`): JS thenables cross as `TYPE_FUTURE` and become Io Futures. `await`, or any message the Future doesn't understand, parks the coroutine until the Promise settles; other coroutines keep running. See subplans/Async.md "Layer 3 as built".
 
 ### JS calling Io
 

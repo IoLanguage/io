@@ -1,8 +1,22 @@
-# Io Language WASM Migration Plan
+# Io Roadmap
 
-## Strategic Direction
+What is built, what is next, and what was recently done. Update this file
+when work lands.
 
-The goal is to **target WASM as Io's only platform**, eliminating all OS-specific dependencies and multi-platform C code. This dramatically simplifies maintenance and leverages WASM as a universal runtime. The primary target is **WASI** (using Wasmtime with Cranelift JIT) with browser as a secondary target.
+It is the middle of three levels. Each level works out the one above it in
+more detail, and where two disagree the higher one decides.
+
+- **Above it: [Direction.md](Direction.md).** Principles, goals, what is
+  not a goal. Everything in the roadmap should serve it.
+- **Below it: the subplans and design docs** in
+  [`agents/`](../../agents/), linked from the table below. Each covers how
+  one piece of the roadmap works or will be built.
+
+This file began as the WASM migration plan (`agents/wasm/Plan.md` until
+2026-11-29), and the migration is finished (Phases 1 to 3). The original
+plan follows the status sections. Its "Key Architectural Decisions" still
+hold; the phase descriptions after them record what was planned and how it
+turned out.
 
 ## Status (November 2026)
 
@@ -11,23 +25,23 @@ The goal is to **target WASM as Io's only platform**, eliminating all OS-specifi
 | 1. Minimal WASI build | **Done**, with a Makefile and a native `io2c` instead of the CMake toolchain described below | `Makefile`, `build/bin/io_static` |
 | 2. File I/O via WASI | **Done**: the correctness suite runs under wasmtime (`make check`) | CI |
 | 3. Platform cleanup | **Done**: CMake, `addons/`, `extras/win32vc10/` and the `WIN32`/Symbian code paths are removed (a few comments and `PortableStdint.h` remain) | |
-| 4a–4d. Browser REPL, bridge, callbacks | **Done** | [Bridge.md](Bridge.md) |
-| 4e. Async: Futures, await, implicit forward | **Done** (steps 1–5) | [subplans/Async.md](subplans/Async.md) |
-| 4e. Async: Layer 3, Io scheduler in the JS event loop | **Done** as Phase 4i | [subplans/Async.md](subplans/Async.md) |
-| 4f. BigInt | **Done** | [subplans/BigInt.md](subplans/BigInt.md) |
-| 4g. Rich JS objects | Deferred until a use case needs it | [subplans/Async.md](subplans/Async.md) Step 6 |
-| 4h. JS module and npm package | Module **done** (PR #507), shim removed. npm packaging **done** (PR #508). First version `2026.11.16-alpha` published by hand 2026-11-16; later releases publish from the Release workflow by npm trusted publishing (no token) | [JS_Module_Refactor.md](JS_Module_Refactor.md) |
-| 4i. Browser scheduler | **Done** (November 2026): coroutines, `@` actors, `wait` and concurrent awaits run inside the JS event loop | [subplans/Async.md](subplans/Async.md) "Layer 3 as built" |
-| 4j. Time slices and interrupt | **Done** (2026-11-22, PR #548; background stop 2026-11-23, PR #553): `Io.load({ timeSlice })`, `io.interrupt()`, `io.interruptBackground()`, Stop in the REPL | [subplans/Async.md](subplans/Async.md) "Time slices and interrupt" |
-| 5. Compacting collector | Designed, not started; an optimization | [subplans/CompactingGC.md](subplans/CompactingGC.md) |
+| 4a–4d. Browser REPL, bridge, callbacks | **Done** | [Bridge.md](../../agents/wasm/Bridge.md) |
+| 4e. Async: Futures, await, implicit forward | **Done** (steps 1–5) | [Async.md](../../agents/wasm/subplans/Async.md) |
+| 4e. Async: Layer 3, Io scheduler in the JS event loop | **Done** as Phase 4i | [Async.md](../../agents/wasm/subplans/Async.md) |
+| 4f. BigInt | **Done** | [BigInt.md](../../agents/wasm/subplans/BigInt.md) |
+| 4g. Rich JS objects | Deferred until a use case needs it | [Async.md](../../agents/wasm/subplans/Async.md) Step 6 |
+| 4h. JS module and npm package | Module **done** (PR #507), shim removed. npm packaging **done** (PR #508). First version `2026.11.16-alpha` published by hand 2026-11-16; later releases publish from the Release workflow by npm trusted publishing (no token) | [JS_Module_Refactor.md](../../agents/wasm/JS_Module_Refactor.md) |
+| 4i. Browser scheduler | **Done** (November 2026): coroutines, `@` actors, `wait` and concurrent awaits run inside the JS event loop | [Async.md](../../agents/wasm/subplans/Async.md) "Layer 3 as built" |
+| 4j. Time slices and interrupt | **Done** (2026-11-22, PR #548; background stop 2026-11-23, PR #553): `Io.load({ timeSlice })`, `io.interrupt()`, `io.interruptBackground()`, Stop in the REPL | [Async.md](../../agents/wasm/subplans/Async.md) "Time slices and interrupt" |
+| 5. Compacting collector | Designed, not started; an optimization | [CompactingGC.md](../../agents/wasm/subplans/CompactingGC.md) |
 | 6. Distribution | GitHub Release artifacts **done** (PRs #501, #502); npm in 4h | `.github/workflows/release.yml` |
-| 7. WASI 0.2 component / 0.3 async | 0.2 component build **done**; 0.3 **blocked on toolchain** (wasmtime ≥ 46, wasi-sdk 0.3 async for C) | [../WASI_ASYNC_PLAN.md](../WASI_ASYNC_PLAN.md) |
-| 7b. Io as a component other languages can call | Part 1 **built** (2026-11-28, discussion #559): `io_embed.wasm` exports `iolanguage:io/vm` (`eval`, object handles, slots), tested from a guest component and from Python. Released in `2026.11.28` as new and relatively untested. Io calling other components: no plan yet | [subplans/Component.md](subplans/Component.md), `embed/` |
+| 7. WASI 0.2 component / 0.3 async | 0.2 component build **done**; 0.3 **blocked on toolchain** (wasmtime ≥ 46, wasi-sdk 0.3 async for C) | [WASI_ASYNC_PLAN.md](../../agents/WASI_ASYNC_PLAN.md) |
+| 7b. Io as a component other languages can call | Part 1 **built** (2026-11-28, discussion #559): `io_embed.wasm` exports `iolanguage:io/vm` (`eval`, object handles, slots), tested from a guest component and from Python. Released in `2026.11.28` as new and relatively untested. Io calling other components: no plan yet | [Component.md](../../agents/wasm/subplans/Component.md), `embed/` |
 
 ### Recommended next
 
 Updated 2026-12-04. Everything on master is released as `2026.12.04`.
-PR #567 (plans moved to `docs/plans/`) is open. Open issues: #441 (terminal half only: WASI has no signals)
+Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
 Nothing is queued. The five items listed here on 2026-11-23 are done (see
@@ -35,6 +49,42 @@ Nothing is queued. The five items listed here on 2026-11-23 are done (see
 
 Parked, worth doing only if a real use turns up:
 
+- **A long tail recursion keeps every caller alive.** Found 2026-12-03
+  while fixing #568; the analysis and the recommendation are Claude's,
+  not agreed. A tail call reuses the frame, so depth stays flat, but the
+  new Call's `sender` is the old locals, whose `call` slot holds the old
+  Call, whose `sender` is the locals before that. Nothing in the chain is
+  ever released. Measured: 100,000 tail calls, 0.44 s and 78 MB; a
+  million, 28.5 s and 503 MB (the collector marks the whole chain on
+  every sweep).
+  - An experiment that cleared the old Call's `sender` and `target` at
+    each tail call, and trimmed the frame's retain pool, ran the million
+    in 1.38 s at a constant 32 MB. Both changes were needed.
+  - That version is wrong for Io as it stands. `resend` reads
+    `call sender call sender`, so `init := method(resend)` (a tail call)
+    would hand the resent method a nil sender. `super`,
+    `relayStopStatus` and the deprecation warning read
+    `call sender call`. A method that forwards an unevaluated argument in
+    tail position (`method(inner(call evalArgAt(0)))`) needs its own
+    Call's sender when `inner` evaluates the argument later.
+  - A version that would keep those working: release a tail caller only
+    two tail calls later (so a method always has its sender and its
+    sender's sender), and only when neither it nor the method it called
+    mentions `call` and its locals have not escaped. What changes is that
+    code reading three senders back through a chain of tail calls gets
+    nil. The check on "mentions `call`" can't see `doString` and similar,
+    so it is a heuristic.
+  - Recommendation (Claude): leave it until someone runs a long loop as a
+    tail call. Io has `loop`, `while` and `for`; no doc promises constant
+    memory for tail calls; and the change sits in the code path that #568
+    was in. If it is wanted, the rule above is a language decision about
+    what `call sender` promises after a tail call, so it is Steve's.
+  - Related, also not fixed: a Call kept after its method returns
+    (`f := method(call); c := f`) has a nil `message` and `sender`,
+    because the RETURN handler returns every Call to a pool and clears
+    it, whether or not something still refers to it. Locals have an
+    `localsEscaped` flag for this; Calls don't. The kept reference then
+    aliases whichever later activation takes the Call from the pool.
 - **`sortBy`, `sortInPlaceBy` can't wait.** The comparison block runs
   inside C `qsort`. A merge sort in Io was measured at about 3x slower on
   20,000 numbers, so this needs a sort written as a frame state machine.
@@ -47,16 +97,381 @@ Parked, worth doing only if a real use turns up:
   "Recently done"). Deferred until someone needs them: copying a whole
   List or Map in one call (`to-tree` / `from-tree`), callbacks into the
   host, and Io importing other components. See
-  [subplans/Component.md](subplans/Component.md). The interface may still
+  [Component.md](../../agents/wasm/subplans/Component.md). The interface may still
   change with feedback on discussion #559.
+- **Left over from the primitives audit** (see "Recently done"), none
+  known to cause a fault:
+  - The bad-argument sweep runs `io_static`, so it doesn't reach `BigInt`
+    (registered only by the embed component) or the JS bridge primitives
+    in `browser/`. `BigInt` was read by hand, and the script that
+    looks for a typed fetch with no check after it found nothing in
+    `browser/` or `embed/`. Running the sweep against those builds would
+    close the gap.
+  - The array library records an unsupported operation as a pending
+    error, which `IoCFunction_activate` raises when the primitive
+    returns. One recorded outside a primitive would be raised by the next
+    primitive to return. No path that does this was found.
+  - A `File` that redirected standard error with `reopen` is no longer
+    closed when collected, the same as standard output and input.
+  - The sweep uses 14 fixed argument lists, not random ones, and in wasm
+    a stray read inside linear memory doesn't trap.
 - Phase 4g (rich JS objects) and Phase 5 (compacting collector):
   deferred. Phase 7 (WASI 0.3): blocked on the toolchain; the local
   wasmtime is still 42.0.1 and the plan needs 46 or later.
 
+Wanted eventually. Not scheduled and not waiting on a user: these are
+intentions, recorded so that nearer work doesn't close them off.
+
+- **A much faster Io** (Direction, goal 9). The implementation gets
+  faster and the language stays as it is. Two routes are described on the
+  site's Future Work "Performance" page, a pure JavaScript interpreter
+  and a more optimized WASM VM; neither is chosen.
+- **Ideas from strvct at the language level** (Direction, goal 10;
+  Steve, 2026-11-29). Three related pieces, none designed yet. The
+  descriptions of how each might look in Io are sketches.
+  - **Slot annotations.** In strvct a slot is described by an object
+    that states its type, whether it is saved, whether it can be edited
+    and whether views follow it, and storage, screens and schemas are
+    derived from those statements at runtime. In Io a slot is a name and
+    a value with nothing attached, so this needs somewhere for a slot's
+    declarations to live and a way to read them.
+    A constraint (Steve, 2026-11-29): no infinite regress of objects
+    made of slots that are themselves objects made of slots.
+
+    Steve's leaning (2026-11-29, not settled): annotations are sparse,
+    so only a slot that declares something has any, and they live in a
+    low-level structure of their own with a parallel inheritance that is
+    also differential. He is unsure whether strvct's model (slot objects
+    kept on the prototype) is better. Strvct had no access to its
+    runtime, so its model was shaped by what JavaScript allows; Io has
+    no such limit. A low-level home may also suit security (below).
+
+    Claude's notes on that, not agreed:
+    - If the inheritance is differential field by field, the structure
+      behaves like an Io object whose proto is the same slot's
+      annotations in the proto. It could be exactly that: an ordinary
+      object in a low-level place. Then there is a new place to look
+      but no new inheritance rule.
+    - With access to the runtime, checks need not be limited to
+      generated setters. `setSlot` and `updateSlot` could consult the
+      annotations, and slots that declare nothing would behave as now.
+  - **Protocol-based type checking** (the next entry) is one kind of
+    annotation: what a slot accepts.
+  - **Transparent persistence.** Objects are saved and restored without
+    the program containing code to do it: the VM, or a library working
+    from the annotations, tracks what changed and stores it. The
+    browser build has no file system, so where the data lives depends on
+    the host.
+- **Security and capabilities** (Steve, 2026-11-29; "I haven't given it
+  a lot of thought"). He ranks it well above type checking for
+  correctness (Direction, goal 11). Might build on annotations held at a low level,
+  where a program cannot rewrite them the way it can an ordinary slot.
+  The tension to resolve (Claude's note): layer 1 makes everything open
+  at runtime, and capability security depends on code being unable to
+  reach what it was not given. Today any Io code can reach `Lobby`, read
+  and replace any slot, and evaluate strings. The existing `Sandbox` is
+  a separate VM, which is isolation, not capabilities.
+
+  A possible first step (Steve, 2026-11-29): capabilities at a coarse
+  level. A unit that owns the objects in its space, and might be its
+  own Io instance. It needs a name of its own, because "actor" stays
+  with the lightweight coroutine actors Io has today, which are also to
+  be supported. "Space" is used below as a working name; no name is
+  chosen. Claude's notes, not agreed:
+  - This settles the tension above. Inside a space everything stays
+    open; the limit applies only at its edge, where other spaces hold
+    references they were given and can do nothing but send messages.
+  - Much of the machinery exists: `Sandbox` is already a second Io
+    instance, a page can load several VMs, and the JS bridge and the
+    embed component already keep handle tables for objects referred to
+    from outside. Futures already stand in for results that arrive
+    later.
+  - Cost today (measured 2026-11-29, `io_static` under wasmtime on
+    Apple Silicon): a new instance takes about 13 ms and 2.4 MB, where
+    sending `@` to an object in the same heap takes about 18
+    microseconds.
+  - Steve expects a typical app to have a handful of spaces, or dozens
+    for a complex one (2026-11-29). At that scale an instance per space
+    is affordable as it stands: thirty of them is about 70 MB and under
+    half a second of start-up. Actors and coroutines inside a space
+    stay as cheap and as numerous as now.
+  - Open: whether a send looks the same when the receiver is in
+    another space, given that arguments are shared within a space and
+    must be copied or passed as references across one. And whether
+    spaces share one WebAssembly memory, as `Sandbox` does, or are
+    separate WebAssembly instances created by the host.
+  How it might look in a program (Steve, 2026-11-29): a prototype marks
+  itself as running in its own instance by default. Creating one
+  locally makes a separate instance and leaves a transparent proxy in
+  the space that created it. The typical users are subsystems that are
+  usually singletons: one for the user interface, one for the model,
+  perhaps one for persistence, and others for code that is not known to
+  be safe. Claude's notes, not agreed:
+  - It serves the aim: putting a subsystem in its own space is one mark
+    on a prototype, and its callers do not change.
+  - It shows what capabilities buy. Each space is handed only the host
+    access its job needs: the interface gets the page, persistence gets
+    storage, and the model and untrusted code get nothing.
+  - A message through the proxy looks like an ordinary call but waits
+    on another instance. The stackless evaluator already lets any call
+    wait, so this needs no new mechanism. Other coroutines in the
+    calling space run meanwhile, as with any wait.
+  - The interface and the model talk constantly, so that edge is the
+    costly one and wants batched messages. Persistence and untrusted
+    code have narrow edges and would be easier to do first.
+  - Singletons that live as long as the app avoid the hard problem of
+    collecting garbage across spaces. Short-lived marked objects would
+    not.
+  - Open: where the marked prototype's code lives. Simplest is that it
+    is loaded only in its own space and every other space sees only the
+    proxy.
+  Another way to build it (Steve, 2026-11-29): keep one instance, mark
+  every object with an integer saying which owner it belongs to, and
+  check at runtime on each message send. Details to work out include
+  arguments, and simple objects that are meant to be passed and not
+  owned. Claude's notes, not agreed:
+  - For the interface, model and persistence cases this fits better
+    than separate instances. A reference across an edge is a plain
+    pointer, nothing is copied, one collector frees cycles that cross
+    edges, and an owner costs an integer, not megabytes.
+  - It is weaker against code that is not trusted. All owners share one
+    heap and one VM, so a fault in the VM crosses every edge, and
+    owners cannot run in parallel. A separate instance still suits
+    that case.
+  - Memory limits per owner: to be decided, a later feature (Steve,
+    2026-11-29). A limit can be kept by counting: add to the owner's
+    count on each allocation and subtract on each free. A Sandbox
+    needs the same counting today (issue #353), so this does not
+    favour separate instances. Until it is designed, assume callers
+    behave reasonably, and that code that is not trusted is used as a
+    library: it is called and does not usually call out. Who is
+    charged when owners call each other is left open. One thing
+    already known (Steve): much of the messaging in strvct is by
+    notifications, and a notifier should not pay for what all its
+    observers allocate, which counts against charging the caller.
+    Claude's notes, not agreed: charging an object to the owner it
+    belongs to fits that; a first version could count and report
+    without enforcing; allocation today is plain `malloc` with no
+    owner passed in and no size at `free`.
+  - The check on sends is not enough alone. Primitives reach into
+    their arguments directly, so the check also has to sit where
+    arguments are fetched (the typed helpers in `IoMessage.c`), and
+    reflection (`getSlot`, `Collector`, `call sender`) needs the same
+    care. The shared prototypes (`Object`, `List`) would have to be
+    read-only to everyone, or one owner could change them for all.
+  - If the two ways share one set of rules (who owns what, what a
+    reference to another owner's object may do, what is shared), a
+    program need not know which one is underneath.
+  - With owners this cheap, an owner and a lightweight actor may be
+    the same thing.
+  The pattern to support, from strvct (Steve, 2026-11-29): the model is
+  the core and posts notifications, which the interface and storage
+  observe. The interface also holds references to model objects and
+  sends them mutating messages when needed. Storage saves the dirty
+  objects in one transaction at the end of an event loop, and loads
+  objects on request through the transparent persistence hooks.
+  Claude's notes, not agreed:
+  - This fits owner marks and not separate instances. The interface
+    holds references to many model objects, not to one object standing
+    for the model, and loading on request has to finish inside the
+    send that asked for it.
+  - A rule that fits it: holding a reference lets you send messages;
+    only the owner's code may go around an object's methods
+    (`setSlot`, `updateSlot`, `removeSlot`, changing protos from
+    outside). Saving depends on this, since a change that skips the
+    setter skips the notification and is never saved.
+  - Storage needs nothing beyond messages. In strvct an object writes
+    its own record (`recordForStore`) and loads itself from one
+    (`loadFromRecord`), so the store handles only records, which are
+    plain data that is passed and not owned.
+  - A new object would belong to the owner of the code that makes it,
+    and code runs as the owner of the object receiving the message.
+    Then an observer's work is the observer's, and an object the store
+    asks a model prototype to make is the model's.
+  - Io has no "end of an event loop" in the language today. The JS
+    host has one (when Io returns to JS); the CLI would need an
+    equivalent.
+  How the check would work (Steve, 2026-11-29): when an object gets a
+  message and the sender's owner is not the receiver's owner, the
+  message is routed to a special message on the receiver's owner. The
+  owner chooses what to do with it and implements its own policies.
+  Claude's notes, not agreed:
+  - This is better than a fixed rule in the VM. The VM supplies one
+    mechanism and the policies are Io programs, much as `forward`
+    works for one object. The rule above (send freely, only the owner
+    goes around methods) becomes one policy among several.
+  - Policies it would cover: refusing sends to an owner that has
+    ended; logging or counting; making the shared prototypes
+    read-only, as the policy of the owner that holds `Object` and
+    `List`; queueing the message to run later, which is an actor; and
+    passing the message to a separate instance, which would put both
+    ways of building this behind one hook.
+  - Cost (Steve, 2026-11-29): an owner that does not implement the
+    special message refuses with an exception, quickly. An owner
+    could also set low-level policy options on itself, such as an
+    allow list and a deny list of senders. Io code would then run
+    only for a sender on neither list, and one run could decide which
+    list that sender goes on. Claude's notes, not agreed: a send
+    inside one owner pays one compare, and a send across owners pays
+    a compare and a table lookup once the sender is listed. Refusing
+    by default is the safe default, and a program with one owner is
+    unchanged. A list keyed by sender is all or nothing for that
+    sender, so the interface could not be allowed to send to the
+    model yet barred from `setSlot`; the lists may need a third
+    verdict or a set of message names that always ask. An owner's
+    number must not be reused while it is on another owner's list.
+    The lists decide by who is sending, and holding a reference is
+    still needed to send at all, so this is a mix of access lists and
+    capabilities; a trusted owner can be talked into sending on
+    another's behalf.
+  - Still to settle: primitives that reach into an argument send no
+    message, so the hook does not see them; and Io passes arguments
+    unevaluated, so a receiver holds the sender's locals
+    (`call sender`), which belong to the sender's owner.
+  Protocols on the lists (Steve, 2026-11-29): an entry on the
+  receiver's allow list could declare which protocol that sender is
+  allowed, and that test is quick. Claude's notes, not agreed:
+  - This answers the all-or-nothing problem better than a set of
+    message names that always ask. The interface is allowed the
+    model's protocol; `setSlot` and the like are not in it, so going
+    around methods is refused without a rule of its own.
+  - It gives protocols a second use beside type checking (see
+    "Protocol-based type checking" below): one concept, used for what
+    a slot accepts and for what a sender may send.
+  - The test is a lookup of the message name, an interned symbol, in
+    the protocol's table, about the cost of one slot lookup.
+  - To settle: an entry is on the owner, but the owner holds many
+    kinds of object. Matching on the message name alone is quick and
+    coarse (`setTitle` is allowed on every object). Matching also on
+    whether the receiver adopts the protocol is exact and costs more.
+  - A protocol could also say which of its messages are read-only,
+    which would put the kind of send in the protocol.
+  Declaring at more than one level (Steve, 2026-11-29): this could be
+  declared and filtered at different levels. A protocol might declare
+  a capability category, and the owner might declare which protocols
+  or which categories are available, and to whom. Claude's notes, not
+  agreed:
+  - The split puts each decision with whoever knows it. A protocol's
+    author knows what its messages do; whoever assembles the owners
+    knows who is trusted.
+  - A category need not be a new concept. If a protocol is an object,
+    a category can be a protocol that other protocols have as a
+    proto, and granting it covers every protocol beneath it.
+  - Read-only could be one such category, and the only one the VM
+    knows about, because it is also enforced beneath the send.
+  - Granting by category reaches protocols added later without anyone
+    deciding again. Granting by protocol does not. That is the
+    convenience and the risk.
+  - The levels are for declaring. The check on each send should stay
+    one lookup, in a table per sender built from the declarations and
+    rebuilt when they change.
+  Kinds of send (Steve, 2026-11-29): a send could be read-only or
+  mutation-allowed. A read-only send sets a trigger, so that the first
+  attempt in the same coroutine to change a mutation-protected slot
+  raises an exception. Which slots are protected is a choice: telemetry
+  and caching might not count as mutation in some cases. This gets
+  hairy with more complex interactions, such as calls that start async
+  calls, and notifications. Claude's notes, not agreed:
+  - The EVM's `STATICCALL` is a precedent: every call beneath it is
+    read-only too, and any change of state fails the call.
+  - "Read-only" could be a third verdict on an owner's lists (refuse,
+    read-only, allow, ask), which needs no new syntax and answers the
+    all-or-nothing problem above for senders that only read.
+  - Whether a slot is protected is a slot annotation. Loading an
+    object on request during a read is the plain case of a change
+    that should not count.
+  - Async: the simplest rule to state is that read-only spreads.
+    Anything a read-only send starts, in this coroutine or a new one,
+    is read-only. The flag lives on the coroutine and is copied to
+    what it starts.
+  - Notifications may mostly settle themselves: they are posted
+    because something changed, and a read-only send changes nothing
+    that is protected.
+  - Mutation in Io is not only slot writes. `List append`, `Map atPut`
+    and the mutable Sequence methods change an object's data and
+    write no slot, so a trigger on slots would miss them. Sequence
+    already has a check of this kind for symbols
+    (`IO_ASSERT_NOT_SYMBOL`, 58 uses in `IoSeq_mutable.c`); List and
+    Map have none.
+    Steve's answer (2026-11-29): all of that has to be tracked anyway
+    to implement strvct-style transparent persistence, which must know
+    when a list or map changes in order to save it. So it is one piece
+    of work with two uses. Claude's notes, not agreed: one call at the
+    top of each mutating primitive could serve both, refusing when the
+    send is read-only and otherwise marking the object dirty. strvct
+    does this by wrapping the mutating methods of arrays, maps and
+    sets (`SvHookedArray` and the like); Io can put it in the
+    primitives. A test like `make check-sweep` could run every
+    primitive under a read-only send and fail if the receiver changed,
+    which would catch a primitive that leaves the call out. This
+    tracking is useful before any of the security work exists, so it
+    could be built first.
+  - A read often builds its result, which means setting slots on new
+    objects. Objects made during the send have to be exempt somehow.
+    Locals are written on every call and must be exempt too.
+
+  - A space would also be the natural unit for a memory limit (issue
+    #353), for saving (transparent persistence) and, later, for running
+    in parallel.
+- **Protocol-based type checking** (Steve, 2026-11-29). Optional
+  checking with no classes or type hierarchy behind it: a slot declares
+  the protocols it expects, and the check is whether the object says it
+  accepts them. The declarations are not thrown away once checked. They
+  stay on the objects at runtime, where introspection can read them,
+  because that is what makes them useful for building further features
+  (Direction, layer 1: dynamic and open at runtime). Nothing is designed
+  yet: what a protocol is, how an object states that it accepts one, and
+  when the check runs are all open.
+
+  A possible first step (Steve, 2026-11-29): checks inside setters, in
+  the style of [strvct.net](https://strvct.net). There a slot is
+  described by an object that carries its declared type, the setter
+  generated for the slot checks each new value against it, and the same
+  declaration is read at runtime for other purposes (choosing an input
+  control, generating a JSON schema). Its protocols are named sets of
+  methods that a class states it adopts. In Io the natural place is the
+  setter that `::=` (`newSlot`) generates: the slot gets a declared
+  protocol, the generated setter checks it, and the declaration stays
+  readable. As a suggestion, plain `:=` and `=` would stay unchecked, so
+  no existing program changes meaning.
+- **Mutation transactions with rollback** (Direction, goal 12; Steve,
+  2026-11-29, "another major feature goal"). A group of changes either
+  all happens or is undone. Nothing is designed for Io. Claude's notes,
+  not agreed:
+  - strvct already has this (`SvTransaction`): the first time an object
+    or collection changes inside a transaction, its state from before is
+    captured. Commit drops the captures. Rollback writes them back,
+    retires the objects made inside, cancels the work that was queued
+    and restores the store's dirty set. Its first milestone is
+    synchronous.
+  - It is a third use of the mutation tracking described under security
+    above. The one call at the top of each mutating primitive would
+    refuse if the send is read-only, capture the object if a
+    transaction is open and has not touched it yet, and mark it dirty.
+    Slot writes need the same call.
+  - The objects a transaction touched are the dirty set that
+    persistence saves, so committing a transaction and saving at the
+    end of an event loop could be one structure.
+  - Io's scheduling is cooperative, so a transaction that does not wait
+    is never seen half done by another coroutine. What a transaction
+    that waits should mean is the hard question, and the first version
+    could refuse to wait.
+  - Changes outside the VM cannot be undone: printed output, and calls
+    through the JS bridge such as changes to the page or network
+    requests. Inside a transaction they would have to be refused, or
+    held until commit, or documented as not undone.
+  - The captures hold references to old values, so the collector must
+    treat them as roots while the transaction is open.
+
 Housekeeping:
 
 - **`native` is unmaintained** (decided 2026-11-22; README notices on both
-  branches). Fixes are no longer ported to it.
+  branches). Fixes are not ported to it as a rule. The exception: on
+  2026-11-28 and 29, at Steve's request, it got crash fixes for bad
+  arguments and the primitives audit that was then ported to master (tip
+  `597aba85`; no CI runs there, tested on Apple Silicon only). The old
+  C-stack coroutine library's Apple Silicon fixes are on a separate
+  branch, `native-coroutines-arm64`.
 
 ### Recently done
 
@@ -90,9 +505,10 @@ Housekeeping:
   the 64 KB wasm stack, and is now an Io error at
   `maxNestedEvalDepth` (50), with `activate` methods run as frames;
   `lexicalDo` removed a proto it had not added. Tests: `TailCallTest`,
-  `RunsOnceTest`, `StackOverflowTest`. Known and not fixed: a long tail
-  recursion keeps every caller's locals and Call alive through the
-  `call sender` chain (a million tail calls: about 500 MB and 28 s).
+  `RunsOnceTest`, `StackOverflowTest`. Found and not fixed here: the
+  memory a long tail recursion keeps (parked, under "Recommended next"),
+  and the arguments of `list(...)`, which couldn't wait in a JS host
+  (fixed in #571).
 - **Primitives audited for bad arguments** (released `2026.11.30`): every
   typed argument fetch is followed by a return when the argument was
   wrong, setters and multi-argument primitives check before they change
@@ -170,7 +586,7 @@ Housekeeping:
   the maintainer's request; #404 and #434 closed with replies.
 - **VM bugs found while building the scheduler: all fixed.** Syntax errors
   crashing the VM (#511); the retain-stack growth in loops and coroutines
-  ([../stackless/Debug_Loop_Leak.md](../stackless/Debug_Loop_Leak.md), #513);
+  ([Debug_Loop_Leak.md](../../agents/stackless/Debug_Loop_Leak.md), #513);
   `make` not tracking header dependencies (#515); and backtraces saying
   "nothing on stack" (#516). An exception now records its trace from the
   frame chain when it is raised (`Exception stackTrace`, `stackTraceLines`;
@@ -466,7 +882,7 @@ WASI provides POSIX-like file APIs (`fopen`, `fread`, `opendir`, etc.) through w
 
 JS owns the run loop. Io is a guest. Every entry into Io from JS is a short, synchronous call that returns promptly. Three layers: eval loop yield-to-host, Future type with auto Promise detection, JS-side scheduler driving Io coroutines via `requestIdleCallback`/`requestAnimationFrame`.
 
-**See [subplans/Async.md](subplans/Async.md) for full design.**
+**See [Async.md](../../agents/wasm/subplans/Async.md) for full design.**
 
 **Step 1 COMPLETE**: IoFuture proto + TYPE_FUTURE wire format
 - `io_future.c`/`.h` — Future type with await, isReady, state, label, setLabel, forward, type methods
@@ -497,13 +913,13 @@ JS owns the run loop. Io is a guest. Every entry into Io from JS is a short, syn
 
 - Vendored libtommath v1.3.0, created IoBigInt type, added TYPE_BIGINT (13) to wire format
 - Full arithmetic, comparison, conversion methods; JS BigInt round-trips losslessly
-- See [subplans/BigInt.md](subplans/BigInt.md) for full design
+- See [BigInt.md](../../agents/wasm/subplans/BigInt.md) for full design
 
 #### Phase 4g: Rich JS objects (future, driven by real use cases)
 
 - Formerly Async Step 6 — deferred until needed
 - JsXhrRequest, JsEvent, JsPersistence wrapping platform-specific JS objects
-- See [subplans/Async.md](subplans/Async.md) Step 6 for design
+- See [Async.md](../../agents/wasm/subplans/Async.md) Step 6 for design
 
 **Difficulty**: Medium
 
@@ -513,7 +929,7 @@ JS owns the run loop. Io is a guest. Every entry into Io from JS is a short, syn
 - Node tests (`make check-browser-node`) in CI.
 - `@iolanguage/io` package staged by `make npm-package` and checked by `make check-npm-package`. The Release workflow publishes it on a release tag by npm trusted publishing, with no token. The `iolanguage` npm org exists and `2026.11.16-alpha` was published by hand on 2026-11-16 (a package must exist before a trusted publisher can be added).
 - The pages (`browser/index.html`, `test.html`, `/repl/`) import the module with `<script type="module">`; the `io.js` shim that first kept them working was removed on 2026-11-19.
-- See [JS_Module_Refactor.md](JS_Module_Refactor.md).
+- See [JS_Module_Refactor.md](../../agents/wasm/JS_Module_Refactor.md).
 
 #### Phase 4i: Browser scheduler — COMPLETE
 
@@ -536,7 +952,7 @@ Io coroutines, `@` actors and `wait` run inside the JS event loop. Io never bloc
   - Calls from the JS event loop and Promise settlements left their objects on the main coroutine's retain stack.
 - Tests: `SchedulerTimerTest.io` (3 new), `ClosureTest.io` (7 new), `browser/test/vm.test.mjs` (16 new).
 
-See [subplans/Async.md](subplans/Async.md) "Layer 3 as built".
+See [Async.md](../../agents/wasm/subplans/Async.md) "Layer 3 as built".
 
 **Milestone reached**: `A @work` returns a value in the browser; `wait(1)` doesn't freeze the page; a coroutine parked on `wait` wakes on time with no further evals.
 
@@ -546,7 +962,7 @@ See [subplans/Async.md](subplans/Async.md) "Layer 3 as built".
 
 The current Baker treadmill collector fragments memory over time. A compacting collector would reduce memory usage for long-running browser sessions. Codebase is moderately ready (7/10). Not needed during WASM migration, but avoid making it harder (no new interior pointers, no new global caches).
 
-**See [subplans/CompactingGC.md](subplans/CompactingGC.md) for full design.**
+**See [CompactingGC.md](../../agents/wasm/subplans/CompactingGC.md) for full design.**
 
 ---
 
@@ -558,8 +974,8 @@ The current Baker treadmill collector fragments memory over time. A compacting c
 ### Phase 7: WASI component model
 
 - WASI 0.2 component (`make component`) — **done**; the full suite passes against it.
-- WASI 0.3 native async — **blocked on toolchain**. See [../WASI_ASYNC_PLAN.md](../WASI_ASYNC_PLAN.md) for the plan and the upgrade triggers to re-check.
-- An Io-specific interface, so other components can call Io — **built** (`make embed`, `embed/`). See [subplans/Component.md](subplans/Component.md). Io calling other components needs generated bindings per interface and has no plan yet.
+- WASI 0.3 native async — **blocked on toolchain**. See [WASI_ASYNC_PLAN.md](../../agents/WASI_ASYNC_PLAN.md) for the plan and the upgrade triggers to re-check.
+- An Io-specific interface, so other components can call Io — **built** (`make embed`, `embed/`). See [Component.md](../../agents/wasm/subplans/Component.md). Io calling other components needs generated bindings per interface and has no plan yet.
 
 ---
 
