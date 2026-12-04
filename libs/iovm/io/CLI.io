@@ -52,7 +52,23 @@ CLI := Object clone do(
 
     errorMessage := method(error, error beforeSeq(" on line"))
 
+    # A WASI host (wasmtime and the like) shows Io only the directories it
+    # was told to, and reports a file anywhere else as missing. When the
+    # script can't be found and its directory can't either, say what to
+    # do about it (#572).
+    checkScriptDirectoryIsVisible := method(path,
+        if(File with(path) exists, return self)
+        # A relative path is looked up from the current directory, so
+        # that is the one to grant.
+        dir := if(Path isPathAbsolute(path), path pathComponent, ".")
+        if(Directory with(dir) exists, return self)
+        Exception raise("unable to read file '" .. path .. "': the directory '" .. dir .. "' isn't visible to Io.\n" ..
+            "  Io runs in a WASI sandbox and sees only the directories its host grants. With wasmtime:\n" ..
+            "    wasmtime --dir=" .. dir .. " io_static.wasm " .. path)
+    )
+
     doFile := method(path,
+        checkScriptDirectoryIsVisible(path)
         System launchPath = if(Path isPathAbsolute(path),
             path
         ,

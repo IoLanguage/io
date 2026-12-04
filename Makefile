@@ -44,6 +44,24 @@ CFLAGS      := --sysroot=$(WASI_SDK)/share/wasi-sysroot \
 
 LDFLAGS     := -lwasi-emulated-process-clocks -lwasi-emulated-signal -static
 
+# --- Version ---
+#
+# `System version` (also `--version` and the REPL banner) is the release tag
+# for a build made at one, and otherwise what `git describe` prints: the last
+# tag, the number of commits since, the commit, and -dirty for a modified
+# checkout. The release workflow passes IO_VERSION. With no git and no
+# IO_VERSION, IoVersion.h's "unknown" is used.
+#
+# The value goes into a header that is rewritten only when it changes, so a
+# new commit recompiles the one file that includes it.
+IO_VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null)
+VERSION_HEADER := $(BUILD)/gen/IoVersionBuild.h
+$(shell mkdir -p $(dir $(VERSION_HEADER)); \
+	if [ -n '$(IO_VERSION)' ]; then printf '#define IO_VERSION_STRING "%s"\n' '$(IO_VERSION)'; \
+	else printf '/* no version given */\n'; fi > $(VERSION_HEADER).new; \
+	cmp -s $(VERSION_HEADER).new $(VERSION_HEADER) || cp $(VERSION_HEADER).new $(VERSION_HEADER))
+CFLAGS      += -I$(BUILD)/gen
+
 # Each compile also writes a .d file listing the headers it read, so editing
 # a header rebuilds the objects that include it (see "Header dependencies").
 DEPFLAGS    = -MMD -MP
@@ -94,6 +112,18 @@ check: $(BINDIR)/io_static $(BINDIR)/test_iterative_eval
 		if ! grep -q 'Io> ' build/repl_prompt.out; then \
 		echo "FAIL: the REPL printed no prompt before reading input"; exit 1; fi
 	@echo "REPL prompt check OK"
+	@# A script in a directory wasmtime wasn't given gets a hint about --dir (#572);
+	@# a script that is simply missing from a visible directory doesn't
+	@wasmtime $(BINDIR)/io_static libs/iovm/tests/correctness/run.io 2>&1 | grep -q -- '--dir=\. io_static.wasm libs/iovm/tests/correctness/run.io' || \
+		{ echo "FAIL: no --dir hint for a script in a directory that wasn't granted"; exit 1; }
+	@wasmtime --dir=. $(BINDIR)/io_static libs/iovm/tests/correctness/noSuchScript.io 2>&1 | grep -q -- '--dir=' && \
+		{ echo "FAIL: --dir hint given for a missing script in a visible directory"; exit 1; } || true
+	@echo "sandbox hint check OK"
+	@# --version reports the version this build was given (#574)
+	@if [ -n '$(IO_VERSION)' ]; then \
+		wasmtime $(BINDIR)/io_static --version | grep -q -F -- 'v. $(IO_VERSION)' || \
+		{ echo "FAIL: --version does not report $(IO_VERSION)"; exit 1; }; fi
+	@echo "version check OK"
 
 # Calls every primitive with bad arguments; see the script. Its "." is a
 # folder under build/ that it empties itself, since some primitives create

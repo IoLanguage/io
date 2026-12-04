@@ -125,6 +125,7 @@ IOVM_API IO_METHOD(IoObject, self);
 // proto
 
 IOVM_API IO_METHOD(IoObject, clone);
+IOVM_API IO_METHOD(IoObject, list);
 IOVM_API IO_METHOD(IoObject, cloneWithoutInit);
 IOVM_API IO_METHOD(IoObject, shallowCopy);
 IOVM_API IoObject *IoObject_initClone_(IoObject *self, IoObject *locals,

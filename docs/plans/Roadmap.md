@@ -40,8 +40,8 @@ turned out.
 
 ### Recommended next
 
-Updated 2026-12-03. Everything on master is released as `2026.12.03`,
-except #571 (`list(...)` as a primitive), which is open. Open issues: #441 (terminal half only: WASI has no signals)
+Updated 2026-12-04. Everything on master is released as `2026.12.04`.
+Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
 Nothing is queued. The five items listed here on 2026-11-23 are done (see
@@ -475,6 +475,25 @@ Housekeeping:
 
 ### Recently done
 
+- **`System version` names the build** (#574, released `2026.12.04`):
+  every release reported `20260302`, a constant in `IoVersion.h`, so the
+  reporter of #574 could not tell they were running a release from before
+  backtraces existed. The Makefile now writes the version into
+  `build/gen/IoVersionBuild.h` from `IO_VERSION`, which defaults to
+  `git describe --tags --always --dirty`; the release workflow sets it to
+  the tag.
+- **A hint when the script's directory wasn't granted** (#572, released
+  `2026.12.04`): a WASI host reports a path outside the granted
+  directories as missing, so `wasmtime io_static.wasm script.io` said
+  only "unable to read file". `CLI doFile` now checks whether the
+  script's directory is visible and, when it isn't, says so and prints
+  the `wasmtime --dir=...` command.
+- **The arguments of `list(...)` can wait** (released `2026.12.04`): `list`
+  was an Io method that ran `call message argsEvaluatedIn(call sender)`,
+  a nested eval, so `list(aFuture + 0)` raised "can't wait or switch
+  coroutines here" in a JS host. It is now a primitive (`IoObject_list`)
+  whose arguments the eval loop evaluates as frames. `list(1, 2, 3)` is
+  also about twice as fast.
 - **A tail call ran a primitive twice** (#568, released `2026.12.03`):
   `IoState_activateBlockTCO_` set `needsControlFlowHandling`, which the
   loop only consumes after a CFunction returns, so the first primitive of
