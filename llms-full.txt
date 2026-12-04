@@ -1,6 +1,6 @@
 # Io — Full Documentation
 
-Site build: Io · 2026-12-03 · 1d74e713
+Site build: Io · 2026-12-03 · dcb48884
 
 Io is a dynamic, prototype-based language built on a few simple ideas taken from Smalltalk (all values are objects), Self (prototypes, not classes), NewtonScript (differential inheritance), Act1 (actors and futures for concurrency), Lisp (code is a runtime-inspectable message tree), and Lua (small and embeddable).
 
@@ -7253,6 +7253,12 @@ Source: /Release%20Notes/
 Notable changes in Io over the past twelve months.
 
 Io uses date-based versioning. This page collects the notable changes of the last twelve months — a period in which the VM was rewritten around a stackless evaluator and re-targeted from native binaries to WebAssembly. Entries marked *tagged* correspond to release tags in the [repository](https://github.com/IoLanguage/io); the rest are development milestones on the road between them. For the longer arc, see the [Timeline](../Timeline/index.html).
+
+## Unreleased
+
+*On `master`, not yet tagged.*
+
+- **An exception that ends a coroutine is printed** — when code started with `coroDo`, `coroDoLater` or `Coroutine run` raised an exception that nothing caught, the coroutine ended, the exception was kept in its `exception` slot, and nothing was printed. `coroDo(1 foo)` did nothing visible. Such a coroutine now sends itself `handleException(e)` as its last act, and the default prints the exception and its stack, as `handleActorException` does for an actor. *This changes what existing code prints:* code that runs a coroutine and then reads `coro exception` itself should set `coro handleException := nil` first. `try` does that, so it still returns its exception quietly. In the browser and Node, an exception from a method that JavaScript called is still thrown in JavaScript and not printed as well.
 
 ## 2026.12.04 — System version names the release
 

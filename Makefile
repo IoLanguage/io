@@ -124,6 +124,14 @@ check: $(BINDIR)/io_static $(BINDIR)/test_iterative_eval
 		wasmtime $(BINDIR)/io_static --version | grep -q -F -- 'v. $(IO_VERSION)' || \
 		{ echo "FAIL: --version does not report $(IO_VERSION)"; exit 1; }; fi
 	@echo "version check OK"
+	@# An exception that ends a coroutine nothing is waiting on is printed,
+	@# and the coroutine that started it carries on
+	@out=$$(wasmtime $(BINDIR)/io_static -e 'coroDo(Exception raise("boom")); "carried on" println' 2>&1); \
+		echo "$$out" | grep -q 'Exception: boom' && echo "$$out" | grep -q 'carried on' || \
+		{ echo "FAIL: an exception that ended a coroutine was not printed"; echo "$$out"; exit 1; }
+	@wasmtime $(BINDIR)/io_static -e 'try(Exception raise("boom")); "quiet" println' 2>&1 | grep -q 'Exception' && \
+		{ echo "FAIL: try printed the exception it caught"; exit 1; } || true
+	@echo "coroutine exception check OK"
 
 # Calls every primitive with bad arguments; see the script. Its "." is a
 # folder under build/ that it empties itself, since some primitives create
