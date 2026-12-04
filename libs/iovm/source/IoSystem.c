@@ -60,7 +60,10 @@ IoObject *IoSystem_proto(void *state) {
     IoObject_addMethodTable_(self, methodTable);
 
     /*doc System version
-    Returns the Io version number.
+    Returns the version of this build as a string: the release tag
+    (for example "2026.12.03") for a released build, or the output of
+    git describe (the last tag, the commits since, and the commit) for a
+    build from a checkout.
     */
     IoObject_setSlot_to_(self, IOSYMBOL("version"),
                          IOSYMBOL(IO_VERSION_STRING));

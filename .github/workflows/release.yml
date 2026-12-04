@@ -61,6 +61,8 @@ jobs:
             *alpha*|*beta*|*rc*|*pre*) echo "prerelease=true"  >> "$GITHUB_OUTPUT" ;;
             *)                         echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
           esac
+          # The build reports this as `System version`
+          echo "IO_VERSION=$TAG" >> "$GITHUB_ENV"
           echo "Releasing $TAG"
 
       - name: Checkout
