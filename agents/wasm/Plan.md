@@ -26,7 +26,7 @@ The goal is to **target WASM as Io's only platform**, eliminating all OS-specifi
 
 ### Recommended next
 
-Updated 2026-12-03. Everything on master is released as `2026.12.03`.
+Updated 2026-12-04. Everything on master is released as `2026.12.04`.
 PR #567 (plans moved to `docs/plans/`) is open. Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
@@ -60,7 +60,20 @@ Housekeeping:
 
 ### Recently done
 
-- **The arguments of `list(...)` can wait** (not yet released): `list`
+- **`System version` names the build** (#574, released `2026.12.04`):
+  every release reported `20260302`, a constant in `IoVersion.h`, so the
+  reporter of #574 could not tell they were running a release from before
+  backtraces existed. The Makefile now writes the version into
+  `build/gen/IoVersionBuild.h` from `IO_VERSION`, which defaults to
+  `git describe --tags --always --dirty`; the release workflow sets it to
+  the tag.
+- **A hint when the script's directory wasn't granted** (#572, released
+  `2026.12.04`): a WASI host reports a path outside the granted
+  directories as missing, so `wasmtime io_static.wasm script.io` said
+  only "unable to read file". `CLI doFile` now checks whether the
+  script's directory is visible and, when it isn't, says so and prints
+  the `wasmtime --dir=...` command.
+- **The arguments of `list(...)` can wait** (released `2026.12.04`): `list`
   was an Io method that ran `call message argsEvaluatedIn(call sender)`,
   a nested eval, so `list(aFuture + 0)` raised "can't wait or switch
   coroutines here" in a JS host. It is now a primitive (`IoObject_list`)
