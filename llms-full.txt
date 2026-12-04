@@ -1,6 +1,6 @@
 # Io — Full Documentation
 
-Site build: Io · 2026-12-03 · 50b7074e
+Site build: Io · 2026-12-03 · 1d74e713
 
 Io is a dynamic, prototype-based language built on a few simple ideas taken from Smalltalk (all values are objects), Self (prototypes, not classes), NewtonScript (differential inheritance), Act1 (actors and futures for concurrency), Lisp (code is a runtime-inspectable message tree), and Lua (small and embeddable).
 
@@ -7254,9 +7254,9 @@ Notable changes in Io over the past twelve months.
 
 Io uses date-based versioning. This page collects the notable changes of the last twelve months — a period in which the VM was rewritten around a stackless evaluator and re-targeted from native binaries to WebAssembly. Entries marked *tagged* correspond to release tags in the [repository](https://github.com/IoLanguage/io); the rest are development milestones on the road between them. For the longer arc, see the [Timeline](../Timeline/index.html).
 
-## Unreleased
+## 2026.12.04 — System version names the release
 
-*On `master`, not yet tagged.*
+*Tagged `2026.12.04`.* Three small changes. The last two came from issue reports ([#572](https://github.com/IoLanguage/io/issues/572), [#574](https://github.com/IoLanguage/io/issues/574)) where the fault was that Io didn’t say enough: which directory it couldn’t see, and which release it was.
 
 - **The arguments of `list(...)` can wait** — in the browser and Node, `list(aFuture + 0)` or `list(wait(1); x)` raised “can’t wait or switch coroutines here”, because `list` was an Io method that evaluated its arguments inside a primitive. It is now a primitive itself, with its arguments evaluated by the eval loop like any other’s. Building a list this way is also about twice as fast.
 - **A hint when the script’s directory wasn’t granted** — `wasmtime io_static.wasm script.io` without `--dir` failed with only “unable to read file”, because a WASI host reports a file outside the granted directories as missing. When the script’s directory isn’t visible either, the error now says so and shows the `wasmtime --dir=...` command to use.
