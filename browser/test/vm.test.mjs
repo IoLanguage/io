@@ -40,6 +40,45 @@ test("an uncaught error prints the calls that led to it", async () => {
 	assert.doesNotMatch(output, /nothing on stack|hostEval/);
 });
 
+test("an exception that ends a coroutine nothing is waiting on is printed, once", async () => {
+	const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	const count = (text, re) => (text.match(re) || []).length;
+	const vm = await Io.load();
+	let printed = "";
+	vm.onOutput((text) => (printed += text));
+
+	// In a coroutine the eval started: with the eval's output, and the eval carries on
+	const first = await vm.eval('c := coroDo(Exception raise("in coroDo")); "carried on" println');
+	assert.equal(first.status, 0);
+	assert.equal(count(first.output, /Exception: in coroDo/g), 1);
+	assert.match(first.output, /carried on/);
+	assert.equal((await vm.eval("c exception error")).output, "==> in coroDo\n");
+
+	// After the eval has returned
+	await vm.eval('coroDoLater(wait(0.02); Exception raise("later"))');
+	await pause(100);
+	assert.equal(count(printed, /Exception: later/g), 1);
+	printed = "";
+
+	// Not when something receives it: try, or a coroutine whose handleException is nil
+	const quiet = await vm.eval('try(Exception raise("a")); q := coroFor(Exception raise("b")); q handleException := nil; q run; q exception error');
+	assert.deepEqual(quiet, { status: 0, output: "==> b\n" });
+
+	// handleException is ordinary code, so it can wait
+	const own = await vm.eval('h := coroFor(Exception raise("mine")); h handleException := method(e, wait(0.01); writeln("handled ", e error)); h run; nil');
+	assert.deepEqual(own, { status: 0, output: "handled mine\n" });
+
+	// A method JS calls: the exception is thrown in JS, and not printed as well
+	await vm.eval('boom := method(Exception raise("to JS")); slowBoom := method(wait(0.02); Exception raise("too late for JS")); nil');
+	assert.throws(() => vm.lobby.boom(), /to JS/);
+	assert.equal(printed, "");
+	// ...unless it waited, when JS already has nil
+	assert.equal(vm.lobby.slowBoom(), null);
+	await pause(100);
+	assert.equal(count(printed, /Exception: too late for JS/g), 1);
+	vm.dispose();
+});
+
 test("state persists between evals", async () => {
 	await io.eval("counter := 41");
 	assert.equal((await io.eval("counter + 1")).output, "==> 42\n");

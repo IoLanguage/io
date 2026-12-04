@@ -102,6 +102,7 @@ IoCoroutine *IoCoroutine_proto(void *state) {
     DATA(self)->returnValue = NULL;
     DATA(self)->frameDepth = 0;
     DATA(self)->hasFinished = 0;
+    DATA(self)->handlingException = 0;
 
     return self;
 }
@@ -152,6 +153,7 @@ IoCoroutine *IoCoroutine_rawClone(IoCoroutine *proto) {
     DATA(self)->returnValue = NULL;
     DATA(self)->frameDepth = 0;
     DATA(self)->hasFinished = 0;
+    DATA(self)->handlingException = 0;
     return self;
 }
 
@@ -793,6 +795,7 @@ void IoCoroutine_rawRun(IoCoroutine *self) {
         DATA(self)->stopStatus = MESSAGE_STOP_STATUS_NORMAL;
         DATA(self)->returnValue = NULL;
         DATA(self)->hasFinished = 0;
+        DATA(self)->handlingException = 0;
 
         IoState_setCurrentCoroutine_(state, self);
         state->currentFrame = NULL;
@@ -859,6 +862,7 @@ void IoCoroutine_rawRun(IoCoroutine *self) {
     DATA(self)->stopStatus = MESSAGE_STOP_STATUS_NORMAL;
     DATA(self)->returnValue = NULL;
     DATA(self)->hasFinished = 0;
+    DATA(self)->handlingException = 0;
 
     // Switch to child coroutine
 #ifdef DEBUG_CORO_EVAL
@@ -951,6 +955,9 @@ void IoCoroutine_try(IoCoroutine *self, IoObject *target, IoObject *locals,
     IoCoroutine_rawSetRunLocals_(self, locals);
     IoCoroutine_rawSetRunMessage_(self, message);
     IoCoroutine_rawSetParentCoroutine_(self, currentCoro);
+    // The C caller looks at the exception when this returns, so the
+    // coroutine isn't to report it itself (see Coroutine handleException).
+    IoObject_setSlot_to_(self, IOSYMBOL("handleException"), state->ioNil);
 
     // Verify runMessage was stored correctly
     IoMessage *storedMsg = IoCoroutine_rawRunMessage(self);
@@ -984,6 +991,7 @@ void IoCoroutine_try(IoCoroutine *self, IoObject *target, IoObject *locals,
         DATA(self)->stopStatus = MESSAGE_STOP_STATUS_NORMAL;
         DATA(self)->returnValue = NULL;
         DATA(self)->hasFinished = 0;
+        DATA(self)->handlingException = 0;
 
         // Switch to try coroutine
         IoState_setCurrentCoroutine_(state, self);
@@ -1152,6 +1160,7 @@ IoObject *IoCoroutine_rawResume(IoCoroutine *self) {
                 }
                 IoCoroutine_rawSetParentCoroutine_(self, current);
                 DATA(self)->hasFinished = 0;
+                DATA(self)->handlingException = 0;
                 IoEvalFrame *frame = IoState_pushFrame_(state);
                 IoEvalFrameData *fd = FRAME_DATA(frame);
                 fd->message = runMessage;

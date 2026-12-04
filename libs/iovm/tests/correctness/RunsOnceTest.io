@@ -62,6 +62,7 @@ RunsOnceTest := UnitTest clone do(
 			c := Coroutine clone
 			c setRunTarget(Lobby) setRunLocals(Lobby) setRunMessage(Message fromString(src))
 			c setParentCoroutine(Scheduler currentCoroutine)
+			c setSlot("handleException", nil) // the error is meant; don't print it
 			c run
 			hits append(1)
 		)

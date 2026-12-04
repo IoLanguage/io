@@ -26,6 +26,16 @@ SandboxTest := UnitTest clone do(
 		assertEquals(e error, "Sandbox: time limit exceeded")
 	)
 
+	testTimeLimitCantBeOutrunByAnExceptionHandler := method(
+		// A coroutine ended by the limit sends itself handleException,
+		// which is code from inside the sandbox
+		s := Sandbox clone setTimeLimit(0.05)
+		start := Date clone now
+		e := try(s doSandboxString("Coroutine handleException := method(e, loop(nil)); coroDo(loop(nil)); loop(nil)"))
+		assertEquals(e error, "Sandbox: time limit exceeded")
+		assertTrue(Date clone now secondsSince(start) < 2)
+	)
+
 	testSandboxUsableAfterLimit := method(
 		s := Sandbox clone setTimeLimit(0.05)
 		try(s doSandboxString("x := 0; loop(x = x + 1)"))

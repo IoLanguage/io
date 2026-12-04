@@ -55,6 +55,10 @@ typedef struct {
                                       // finished coro (no frames) from a
                                       // never-started one, so stale run-queue
                                       // entries don't restart its body.
+    int handlingException;            // An exception emptied its frames: 1 while
+                                      // it runs handleException as its last act,
+                                      // 2 if that raised and its exception is
+                                      // being printed. Kept until it is run again.
 } IoCoroutineData;
 
 IOVM_API IoCoroutine *IoCoroutine_proto(void *state);

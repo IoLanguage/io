@@ -420,6 +420,9 @@ static void host_poll(IoState *s) {
 		IoState_error_(s, FRAME_DATA(s->currentFrame)->message, "interrupted");
 		return;
 	}
+	// The stop has done its work once the coroutine is reporting the error
+	// that ended it (Coroutine handleException). Let that finish.
+	if (bg_stopping && CORO_DATA(bg_stopping)->handlingException) bg_stopping = NULL;
 	if (bg_stopping && active == running_coro_from(bg_stopping)) {
 		IoState_error_(s, FRAME_DATA(s->currentFrame)->message, "interrupted");
 		return;
@@ -600,9 +603,8 @@ static void run_scheduler(int canSlice) {
 		// started it is still alive, so the eval loop returned here instead
 		// of switching. Record how it ended and carry on with the scheduler.
 		IoCoroutine_rawSetResult_(active, result);
-		if (active != evalCoro && IoCoroutine_rawException(active) != state->ioNil) {
-			IoCoroutine_rawPrintBackTrace(active);
-		}
+		// (An exception that ended it has been reported by now: the
+		// coroutine sent itself handleException before it finished.)
 		state->errorRaised = 0;
 		if (active == bg_stopping) bg_stopping = NULL;
 		IoState_setCurrentCoroutine_(state, sched);
@@ -641,6 +643,10 @@ int io_browser_send(IoObject *target, IoMessage *msg, IoObject **result, IoObjec
 	IoCoroutine_rawSetRunLocals_(coro, target);
 	IoCoroutine_rawSetRunMessage_(coro, msg);
 	IoObject_setSlot_to_(scheduler, IoState_symbolWithCString_(state, "hostStart"), coro);
+	// An exception that ends it in this tick goes to JS, so the coroutine
+	// isn't to report it as well (see Coroutine handleException)
+	IoSymbol *handleException = IoState_symbolWithCString_(state, "handleException");
+	IoObject_setSlot_to_(coro, handleException, state->ioNil);
 
 	// No time slices: JS is waiting for the result of this call
 	run_scheduler(0);
@@ -653,6 +659,10 @@ int io_browser_send(IoObject *target, IoMessage *msg, IoObject **result, IoObjec
 		if (e != state->ioNil) *exception = e;
 		else *result = IoCoroutine_rawResult(coro);
 		release_finished(coro);   // result and exception are held by its slots
+	} else {
+		// It parked, and JS has stopped listening: from here it reports
+		// an exception like any other background coroutine
+		IoObject_removeSlot_(coro, handleException);
 	}
 	return finished;
 }
@@ -688,6 +698,8 @@ static int finish_eval(void) {
 			"  the eval is paused, and no coroutine, timer or Promise is due to wake it\n\n";
 		output_append(msg, strlen(msg));
 		status = 1;
+		// As a background coroutine it reports its own exception
+		IoObject_removeSlot_(coro, IoState_symbolWithCString_(state, "handleException"));
 	} else if (IoCoroutine_rawException(coro) != state->ioNil) {
 		IoState_exception_(state, coro);   // prints the backtrace
 		status = 1;
@@ -763,6 +775,8 @@ static int do_eval(const char *code) {
 	IoCoroutine_rawSetRunTarget_(evalCoro, scheduler);
 	IoCoroutine_rawSetRunLocals_(evalCoro, scheduler);
 	IoCoroutine_rawSetRunMessage_(evalCoro, m);
+	// finish_eval reports an exception that ends it
+	IoObject_setSlot_to_(evalCoro, IoState_symbolWithCString_(state, "handleException"), state->ioNil);
 	IoObject_setSlot_to_(scheduler, IoState_symbolWithCString_(state, "hostEvalCoro"), evalCoro);
 	IoObject_setSlot_to_(scheduler, IoState_symbolWithCString_(state, "hostStart"), evalCoro);
 

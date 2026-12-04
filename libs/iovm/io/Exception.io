@@ -365,6 +365,20 @@ Coroutine do(
 		self setException(e)
 		rawSignalException
 	)
+
+	/*doc Coroutine handleException(exception)
+	Sent to a coroutine as its last act when an exception has ended it
+	and nothing else is set to receive that exception. The default prints
+	the exception and its stack, as <tt>handleActorException</tt> does for
+	an actor. The exception stays in the coroutine's <tt>exception</tt>
+	slot either way.
+	<br/>
+	Set the slot to nil on a coroutine whose exception you will look at
+	yourself; <tt>try</tt> does this, since it returns the exception.
+	If handleException raises, that exception replaces the first in the
+	exception slot and is printed.
+	*/
+	handleException := method(e, e showStack; nil)
 )
 
 Object wait := method(s,
@@ -419,6 +433,7 @@ Object do(
 		*/
 		coro := Coroutine clone
 		coro setSlot("parentCoroutine", Scheduler currentCoroutine)
+		coro setSlot("handleException", nil) // try returns the exception instead
 		coro setSlot("runTarget", call sender)
 		coro setSlot("runLocals", call sender)
 		coro setSlot("runMessage", call argAt(0))

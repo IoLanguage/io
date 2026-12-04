@@ -282,6 +282,64 @@ void IoState_popFrame_(IoState *state) {
     }
 }
 
+/*cdoc State IoState_startExceptionHandler_(state)
+Called when an error has popped every frame of the current coroutine.
+Unless something is set to receive the exception (a try, or a C caller
+that looks at it), the coroutine's last act is to send itself
+handleException(e), which by default prints the exception and its
+stack. That runs as an ordinary frame of the dying coroutine, so it
+can wait or yield like any other code. A coroutine whose
+handleException slot is nil is left to end with nothing run.
+
+If handleException raises, the coroutine is back here with that
+exception, and the one thing left to try is printing it. If that
+raises as well, the coroutine ends.
+
+Before this, an exception that ended a coroutine started with coroDo,
+coroDoLater or run was stored in its exception slot and nothing said
+so.
+*/
+static void IoState_startExceptionHandler_(IoState *state) {
+    IoCoroutine *coro = state->currentCoroutine;
+    IoCoroutineData *cd;
+    IoObject *e, *handler;
+    IoSymbol *name;
+    IoMessage *m;
+    IoObject *target;
+
+    // The main coroutine's exception is printed where the loop exits
+    if (!coro || coro == state->mainCoroutine) return;
+    cd = (IoCoroutineData *)IoObject_dataPointer(coro);
+    if (cd->handlingException >= 2) return;
+
+    e = IoCoroutine_rawException(coro);
+    if (!e || e == state->ioNil) return;
+
+    if (cd->handlingException == 0) {
+        name = IoState_symbolWithCString_(state, "handleException");
+        handler = IoObject_rawGetSlot_(coro, name);
+        if (!handler || handler == state->ioNil) return;
+        m = IoMessage_newWithName_andCachedArg_(state, name, e);
+        target = coro;
+    } else {
+        name = IoState_symbolWithCString_(state, "showStack");
+        if (!IoObject_rawGetSlot_(e, name)) return;
+        m = IoMessage_newWithName_(state, name);
+        target = e;
+    }
+    cd->handlingException++;
+
+    {
+        IoEvalFrame *frame = IoState_pushFrame_(state);
+        IoEvalFrameData *fd = FRAME_DATA(frame);
+        fd->message = m;
+        fd->target = target;
+        fd->locals = target;
+        fd->cachedTarget = target;
+        fd->state = FRAME_STATE_START;
+    }
+}
+
 /*cdoc State IoState_unwindFramesForError_(state)
 Error-unwinding walker. Pops frames (and any retain-pool marks they
 carry) until either the chain is empty or a frame with
@@ -316,6 +374,7 @@ static int IoState_unwindFramesForError_(IoState *state) {
             return 1;
         }
     }
+    IoState_startExceptionHandler_(state);
     return 0;  // All frames popped
 }
 
@@ -477,7 +536,9 @@ IoObject *IoState_evalLoop_(IoState *state) {
             // Main coroutine done - check for uncaught exception
             {
                 IoObject *exc = IoCoroutine_rawException(current);
-                if (exc != state->ioNil) {
+                // (a coroutine that ran handleException has said so already)
+                if (exc != state->ioNil &&
+                    !((IoCoroutineData *)IoObject_dataPointer(current))->handlingException) {
                     IoCoroutine_rawPrintBackTrace(current);
                 }
             }

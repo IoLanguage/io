@@ -40,8 +40,8 @@ turned out.
 
 ### Recommended next
 
-Updated 2026-12-04. Everything on master is released as `2026.12.04`.
-Open issues: #441 (terminal half only: WASI has no signals)
+Updated 2026-12-04. Everything on master is released as `2026.12.04`,
+except `Coroutine handleException` (see "Recently done"). Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
 Nothing is queued. The five items listed here on 2026-11-23 are done (see
@@ -475,6 +475,24 @@ Housekeeping:
 
 ### Recently done
 
+- **An exception that ends a coroutine is printed** (not yet released):
+  a coroutine started with `coroDo`, `coroDoLater` or `run` that raised
+  kept the exception in its `exception` slot and nothing said so. Classic
+  Io printed the backtrace of a coroutine that died with no parent set
+  (and only `try` set one); the stackless VM gives every coroutine a
+  parent, which lost that. When an error has popped every frame of a
+  coroutine, the eval loop now pushes one more: `handleException(e)` sent
+  to the coroutine, default `e showStack` (the same as
+  `handleActorException`). It runs as ordinary frames, so it can wait or
+  yield. A nil `handleException` slot means something else receives the
+  exception: `try` sets it, as do `IoCoroutine_try` and, in the browser
+  host, the eval's coroutine and a call from JS while JS is waiting for
+  it. If `handleException` raises, that exception is printed and the
+  coroutine ends. A Sandbox limit still ends the handler, because the
+  limit's error is raised again at every step. Cost: `try` sets one more
+  slot, about 2% on `try(nil)`. The naming and the default are Claude's
+  choices, made while fixing a silent failure; Steve asked for the fix,
+  not for this design in particular.
 - **`System version` names the build** (#574, released `2026.12.04`):
   every release reported `20260302`, a constant in `IoVersion.h`, so the
   reporter of #574 could not tell they were running a release from before
