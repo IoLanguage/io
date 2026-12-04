@@ -162,6 +162,94 @@ intentions, recorded so that nearer work doesn't close them off.
     from the annotations, tracks what changed and stores it. The
     browser build has no file system, so where the data lives depends on
     the host.
+
+  A closer look at strvct (Claude, 2026-12-03). Steve asked on
+  2026-11-29 for a closer look at "what ideas would map well to
+  implement as part of a language". Claude read strvct's overview,
+  slots, notifications, persistence, lifecycle and plan pages. Every
+  item here is Claude's proposal and not agreed, except where Steve is
+  quoted. They are in the order Claude would build them, and each says
+  what it needs first.
+  - **A hook on slot writes, in the VM.** strvct depends on every write
+    going through a generated setter: a write that goes around the
+    setter posts no notification and is never saved. In Io every write
+    is already a message (`setSlot`, `updateSlot`, `newSlot`), so one
+    hook beneath them gives will-update and did-update, dirty marking
+    and change notification, and `obj name = x` cannot go around it.
+    This is the slot half of the mutation tracking described under
+    "Kinds of send" and "Mutation transactions" below; the call at the
+    top of each mutating primitive is the other half. The two together
+    are what Claude would build first, since read-only sends,
+    transactions and persistence all stand on them. The work is about
+    the size of the primitives audit and can be checked the same way.
+    To measure before anything else (Direction, "Measure"): writing a
+    slot is the busiest path after the message send itself, and locals
+    are written on every call, so the test has to cost almost nothing
+    for an object nobody is watching. Needs: nothing.
+  - **A pool and an owner are the same thing.** In strvct a pool is one
+    document, and it is already the unit of sync, of permission and of
+    lifecycle; a reference from one pool into another "keeps nothing
+    alive and grants no permissions" (its Capabilities & Permissions
+    plan). That is the owner boundary described under "Security and
+    capabilities" below. So the unit that is saved and the unit that is
+    protected should be one concept in Io, not two. Needs: owners.
+  - **Lazy slots, as a fault the VM raises.** A slot whose value is
+    loaded the first time it is read; strvct shipped this in 2026 with
+    a placeholder in the slot. It works in today's Io with no VM change
+    (tested 2026-12-04, with a loader that waits): the slot holds an
+    activatable placeholder whose `activate` loads the value, stores it
+    in the slot and returns it. That version is fragile in two ways:
+    `activate` runs with the receiver as `self`, so it has to find its
+    placeholder by the name of the message, and keeping the placeholder
+    in a local activates it again. A VM version would be a mark on the
+    slot and one message to the object asking it to load that slot.
+    Where Io is ahead of strvct: any coroutine can wait, so a load from
+    slow storage needs nothing like strvct's promise-wrapped slots. The
+    read just takes longer. Needs: somewhere to mark the slot (slot
+    annotations, above).
+  - **A hook at the end of a turn.** strvct posts its notifications and
+    saves its dirty objects once, at the end of the event loop. Both
+    are library code in Io, but they need the scheduler to offer "run
+    this once before control goes back to the host". The JS host has
+    such a moment, when Io returns to JS; the command line would need
+    an equivalent (also noted under security below). Needs: nothing.
+  - **Cloud persistence as a transaction commit.** Steve, 2026-11-29:
+    "maybe cloud persistence is part of the picture". strvct's cloud
+    pools commit a pool against the version it was loaded at, in one
+    atomic step, and the answer is committed, conflict or refused. If a
+    transaction (Direction, goal 12) is the unit that is committed, a
+    conflict is a rollback and a retry, a refusal is a rollback and an
+    exception, and local and cloud storage differ only in the host
+    function behind the store. Needs: mutation tracking, transactions,
+    pools.
+  - **Stacks that can be saved.** Steve, 2026-11-29: "with persistable
+    stacks, maybe we could do some interesting advanced features there
+    - like migrating tasks between local and cloud, or different cloud
+    locations, copying a live task, etc". Frames are already heap
+    objects, and `Continuation asMap` already writes a stack out, but
+    it keeps only numbers, strings, nil, true and false: any other
+    object is reduced to its type name and slot names. With pools, a
+    reference to an object becomes its id in the pool, and a parked
+    coroutine is one more record. Moving a task is then: commit the
+    pool, load it somewhere else, resume. Copying a live task is
+    copying its records. The pool's version check also answers who is
+    running it, since a second host's commit fails. The hard parts:
+    handles to things in the host (JS objects, pending Promises, open
+    files) do not travel; two hosts may hold different versions of the
+    code; and only a coroutine parked at a wait or a yield can be
+    saved, not one inside a primitive. Claude thinks this is the most
+    distinctive thing Io could offer, and the furthest off. Needs:
+    everything above.
+  - **Left in strvct:** keeping views in step with the model, and its
+    three-phase initialization. Both belong to a user interface
+    framework, not to a language.
+
+  Two questions this raises for Steve:
+  - Goal 10 names slot annotations and transparent persistence. Do
+    cloud persistence and saved stacks belong in it too, or stay here
+    as possibilities?
+  - Is a hook on every slot write acceptable in principle, provided it
+    measures as nearly free for objects that declare nothing?
 - **Security and capabilities** (Steve, 2026-11-29; "I haven't given it
   a lot of thought"). He ranks it well above type checking for
   correctness (Direction, goal 11). Might build on annotations held at a low level,
