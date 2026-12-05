@@ -2,7 +2,7 @@
 
 > A small, prototype-based programming language — now targeting WASM/WASI.
 
-Site build: Io · 2026-12-03 · dcb48884
+Site build: Io · 2026-12-03 · 2d42c109
 
 ## Documentation
 

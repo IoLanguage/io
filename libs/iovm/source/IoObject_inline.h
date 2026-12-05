@@ -237,6 +237,35 @@ IOINLINE IoObject *IoObject_addingRef_(IoObject *self, IoObject *ref) {
     return ref;
 }
 
+/*
+What a slot lookup finds for some object has changed, or may have. Each
+message caches where its last lookup ended (LOOKUP_SLOT in
+IoState_iterative.c); this drops all of those entries. Call it when:
+- a slot is added to or removed from an object that is in some other
+  object's protos (IoObject_isProto). A change to an object nothing
+  inherits from can't alter what another object's lookup finds, and
+  the cache checks the target's own slots itself;
+- an existing object's proto list changes;
+- an object becomes another.
+Changing the value of an existing slot is not such a change: the cache
+holds the object a slot was found in and reads the value each time.
+*/
+IOINLINE void IoObject_lookupChanged(IoObject *self) {
+    IOSTATE->slotVersion++;
+}
+
+// Writes straight into self's slot table (which is `slots`), for code that
+// has the table in hand. Everything that sets a slot ends up here or in
+// IoObject_inlineSetSlot_to_, which calls it.
+IOINLINE void IoObject_slots_at_put_(IoObject *self, PHash *slots, void *k,
+                                     void *v) {
+    unsigned int count = PHash_count(slots);
+    PHash_at_put_(slots, k, v);
+    if (IoObject_isProto(self) && PHash_count(slots) != count) {
+        IoObject_lookupChanged(self); // a new slot on a proto
+    }
+}
+
 IOINLINE void IoObject_inlineSetSlot_to_(IoObject *self, IoSymbol *slotName,
                                          IoObject *value) {
     IoObject_createSlotsIfNeeded(self);
@@ -245,7 +274,8 @@ IOINLINE void IoObject_inlineSetSlot_to_(IoObject *self, IoSymbol *slotName,
     IoObject *oldValue = (IoObject *)PHash_at_(IoObject_slots(self), slotName);
 #endif
 
-    PHash_at_put_(IoObject_slots(self), IOREF(slotName), IOREF(value));
+    IoObject_slots_at_put_(self, IoObject_slots(self), IOREF(slotName),
+                           IOREF(value));
 
 #ifdef COLLECTOR_USE_REFCOUNT
     if (oldValue && oldValue != value) {

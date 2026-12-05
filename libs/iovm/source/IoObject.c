@@ -554,6 +554,8 @@ void IoObject_rawAppendProto_(IoObject *self, IoObject *p) {
     }
     IoObject_protos(self)[count] = IOREF(p);
     IoObject_protos(self)[count + 1] = NULL;
+    if (p) IoObject_isProto_(p, 1);
+    IoObject_lookupChanged(self);
 }
 
 /*cdoc Object IoObject_rawPrependProto_(self, p)
@@ -582,6 +584,8 @@ void IoObject_rawPrependProto_(IoObject *self, IoObject *p) {
     }
 
     IoObject_protoAtPut_(self, 0, IOREF(p));
+    if (p) IoObject_isProto_(p, 1);
+    IoObject_lookupChanged(self);
 }
 
 /*cdoc Object IoObject_rawRemoveProto_(self, p)
@@ -603,6 +607,8 @@ void IoObject_rawRemoveProto_(IoObject *self, IoObject *p) {
 
         index++;
     }
+
+    IoObject_lookupChanged(self);
 }
 
 /*
@@ -638,11 +644,14 @@ void IoObject_testProtosCode(IoObject *self)
 /*cdoc Object IoObject_rawSetProto_(self, proto)
 Replaces the entire proto list with a single entry. IOREF participates
 in the collector write barrier so proto stays marked even before the
-next sweep.
+next sweep. This is on the clone path, where self is new and no lookup
+can have gone through it, so it does not call IoObject_lookupChanged;
+a caller that gives an existing object a new proto must.
 */
 void IoObject_rawSetProto_(IoObject *self, IoObject *proto) {
     IoObject_rawRemoveAllProtos(self);
     IoObject_protos(self)[0] = IOREF(proto);
+    if (proto && !IoObject_isProto(proto)) IoObject_isProto_(proto, 1);
 }
 
 IO_METHOD(IoObject, objectProto) {
@@ -661,6 +670,7 @@ IO_METHOD(IoObject, setProto) {
     */
 
     IoObject_rawSetProto_(self, IoMessage_locals_valueArgAt_(m, locals, 0));
+    IoObject_lookupChanged(self);
     return self;
 }
 
@@ -671,7 +681,6 @@ IO_METHOD(IoObject, appendProto) {
 
     IoObject *proto = IoMessage_locals_valueArgAt_(m, locals, 0);
     IoObject_rawAppendProto_(self, proto);
-    IOSTATE->slotVersion++;
     return self;
 }
 
@@ -682,7 +691,6 @@ IO_METHOD(IoObject, prependProto) {
 
     IoObject *proto = IoMessage_locals_valueArgAt_(m, locals, 0);
     IoObject_rawPrependProto_(self, proto);
-    IOSTATE->slotVersion++;
     return self;
 }
 
@@ -694,7 +702,6 @@ IO_METHOD(IoObject, removeProto) {
 
     IoObject *proto = IoMessage_locals_valueArgAt_(m, locals, 0);
     IoObject_rawRemoveProto_(self, proto);
-    IOSTATE->slotVersion++;
     return self;
 }
 
@@ -704,7 +711,7 @@ IO_METHOD(IoObject, removeAllProtos) {
     */
 
     IoObject_rawRemoveAllProtos(self);
-    IOSTATE->slotVersion++;
+    IoObject_lookupChanged(self);
     return self;
 }
 
@@ -718,7 +725,7 @@ IO_METHOD(IoObject, setProtos) {
     IoObject_rawRemoveAllProtos(self);
     LIST_FOREACH(IoList_rawList(ioList), i, v,
                  IoObject_rawAppendProto_(self, (IoObject *)v));
-    IOSTATE->slotVersion++;
+    IoObject_lookupChanged(self);
     return self;
 }
 
@@ -802,6 +809,7 @@ void IoObject_free(IoObject *self) // prepare for io_free and possibly recycle
         IoObject_hasDoneLookup_(self, 0);
         IoObject_isSymbol_(self, 0);
         IoObject_isLocals_(self, 0);
+        IoObject_isProto_(self, 0);
         IoObject_isActivatable_(self, 0);
 
         // if (IoObject_ownsSlots(self))
@@ -1059,15 +1067,25 @@ void IoObject_setSlot_to_(IoObject *self, IoSymbol *slotName, IoObject *value) {
 }
 
 /*cdoc Object IoObject_removeSlot_(self, slotName)
-Removes a slot if present and bumps the global slotVersion counter so
-inline caches (lookup caches on messages) can invalidate. Creates
-slots first to keep the invariant that writes always target an owned
-hash rather than a shared one.
+Removes a slot if present. An object that owns no slot table shares its
+proto's (see IoObject_setProtoTo_) and has no slot of its own to remove.
+If other objects inherit from self, their lookups may now end somewhere
+else, so the lookup caches on messages are dropped.
 */
 void IoObject_removeSlot_(IoObject *self, IoSymbol *slotName) {
-    IoObject_createSlotsIfNeeded(self);
+    if (!IoObject_ownsSlots(self)) return;
     PHash_removeKey_(IoObject_slots(self), slotName);
-    IOSTATE->slotVersion++;
+    if (IoObject_isProto(self)) IoObject_lookupChanged(self);
+}
+
+/*cdoc Object IoObject_removeAllSlots(self)
+Removes every slot of self. As in IoObject_removeSlot_, a table shared
+with the proto is left alone: it is the proto's.
+*/
+void IoObject_removeAllSlots(IoObject *self) {
+    if (!IoObject_ownsSlots(self)) return;
+    PHash_clean(IoObject_slots(self));
+    if (IoObject_isProto(self)) IoObject_lookupChanged(self);
 }
 
 /*cdoc Object IoObject_rawGetSlot_target_(self, slotName, target)
@@ -1381,7 +1399,6 @@ IO_METHOD(IoObject, protoSet_to_) {
     IoObject *slotValue = IoMessage_locals_valueArgAt_(m, locals, 1);
     if (IOSTATE->errorRaised) return IONIL(self);
     IoObject_inlineSetSlot_to_(self, slotName, slotValue);
-    IOSTATE->slotVersion++;
     return slotValue;
 }
 
@@ -1401,7 +1418,6 @@ IO_METHOD(IoObject, protoSetSlotWithType) {
     if (PHash_at_(IoObject_slots(slotValue), IOSTATE->typeSymbol) == NULL) {
         IoObject_inlineSetSlot_to_(slotValue, IOSTATE->typeSymbol, slotName);
     }
-    IOSTATE->slotVersion++;
     return slotValue;
 }
 
@@ -1447,7 +1463,6 @@ IO_METHOD(IoObject, protoUpdateSlot_to_) {
 
     if (obj) {
         IoObject_inlineSetSlot_to_(self, slotName, slotValue);
-        IOSTATE->slotVersion++;
     } else {
         IoState_error_(IOSTATE, m,
                        "Slot %s not found. Must define slot using := operator "
@@ -1506,8 +1521,7 @@ IO_METHOD(IoObject, protoRemoveSlot) {
 
     IoSymbol *slotName = IoMessage_locals_symbolArgAt_(m, locals, 0);
     if (IOSTATE->errorRaised) return IONIL(self);
-    IoObject_createSlotsIfNeeded(self);
-    PHash_removeKey_(IoObject_slots(self), slotName);
+    IoObject_removeSlot_(self, slotName);
     return self;
 }
 
@@ -1516,7 +1530,7 @@ IO_METHOD(IoObject, protoRemoveAllSlots) {
     Removes all of the receiver's slots. Returns self.
     */
 
-    PHash_clean(IoObject_slots(self));
+    IoObject_removeAllSlots(self);
     return self;
 }
 
@@ -2400,6 +2414,10 @@ IO_METHOD(IoObject, become) {
     IOASSERT(ISOBJECT(self), "Primitives cannot become new values");
     // printf("IoObject_become(%p, %p) data %p\n", (void *)self, (void *)v,
     // (void *)IoObject_deref(v));
+    // self now has v's slots and protos, and so does anything that
+    // inherits from self
+    if (IoObject_isProto(self)) IoObject_isProto_(v, 1);
+    IoObject_lookupChanged(self);
     IoObject_incrementMarkerCount(v);
     IoObject_dealloc(self);
     CollectorMarker_setObject_(self, IoObject_deref(v));

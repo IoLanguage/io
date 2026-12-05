@@ -41,7 +41,8 @@ turned out.
 ### Recommended next
 
 Updated 2026-12-04. Everything on master is released as `2026.12.04`,
-except `Coroutine handleException` (see "Recently done"). Open issues: #441 (terminal half only: WASI has no signals)
+except `Coroutine handleException` and the lookup cache fix (see
+"Recently done"). Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
 Nothing is queued. The five items listed here on 2026-11-23 are done (see
@@ -563,6 +564,37 @@ Housekeeping:
 
 ### Recently done
 
+- **The lookup cache gave one object another's method** (not yet
+  released; found 2026-12-04 while reading the slot-write code for the
+  hook under "A closer look at strvct"). Each message caches where its
+  last slot lookup ended. Since March 2026 the cache was keyed on the
+  target's tag, which all plain objects share, and held the slot's
+  value. Faults, all with no error raised: two objects with different
+  protos at one call site could get the same method; an inherited method
+  called by bare name in a loop ran with the caller's locals as `self`
+  after the first call; a loop variable read through another object
+  kept its first value (`for(i, 1, 3, o i print)` at the top level
+  printed `111`); `removeSlot`, `removeAllSlots`, `setProto` and
+  `become` were not noticed. A `:=` anywhere reset the cache, which is
+  why it went unreported.
+  - The cache now holds the target's single proto and the object the
+    slot was found in, and reads the value on each hit. `slotVersion`
+    is bumped only when a lookup could move: a slot added to or removed
+    from an object that is some object's proto (a new flag, `isProto`),
+    a change to a proto list, or `become`. Writing a local, or an
+    existing slot, no longer resets it.
+  - Also fixed: `removeAllSlots` on a clone with no slots of its own
+    cleared its proto's table (`Object clone removeAllSlots` emptied
+    `Object`).
+  - Measured (wasmtime, Apple Silicon): mixed code within 1%. Creating
+    objects is about 7% slower and a tight loop of inherited calls
+    about 3%. The 7% is the price of the correct path for a name found
+    through `self`: the lookup on the locals has to miss before `self`
+    is tried, and the old cache skipped that, which is what gave the
+    wrong `self`. Remembering on the message that a name is not in the
+    locals proto would win some of it back; not done (Claude's note).
+  - Tests: `LookupCacheTest.io`, 23 tests, 11 of which fail on
+    `2026.12.04`.
 - **An exception that ends a coroutine is printed** (not yet released):
   a coroutine started with `coroDo`, `coroDoLater` or `run` that raised
   kept the exception in its `exception` slot and nothing said so. Classic

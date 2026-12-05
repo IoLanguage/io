@@ -35,7 +35,7 @@ size_t midpoint = max(wasmMemorySize() / 2, liveObjectBytes() * 1.2);
 | Type | Complexity | Key references |
 |------|-----------|----------------|
 | IoObject | Medium | slots (PHash k,v), protos[] (**interior pointer**), tag's walkRefs |
-| IoMessage | Medium | name, args, next, label, cachedResult, **inline cache value/context** |
+| IoMessage | Medium | name, args, next, label, cachedResult, **inline cache proto/context** |
 | IoEvalFrame | High | 15+ fields + control flow union (60-line switch) |
 | IoCoroutine | High | ioStack, frameStack chain, pooled frames/blockLocals/calls |
 | IoList | Easy | iterate items |

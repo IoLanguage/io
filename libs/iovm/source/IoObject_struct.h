@@ -61,6 +61,9 @@ struct IoObjectData {
     unsigned int localsEscaped : 1; // a locals object something has kept a
                                     // reference to; never recycle it
     unsigned int sentWillFree : 1; // 1 is sent willFree mes
+    unsigned int isProto : 1; // set once the object has been put in another
+                              // object's protos; adding or removing a slot
+                              // on it can then change what a lookup finds
     // unsigned int isPObject : 1;        // check before type tests?
 };
 
@@ -127,6 +130,9 @@ struct IoObjectData {
 
 #define IoObject_sentWillFree_(self, v) IoObject_deref(self)->sentWillFree = v;
 #define IoObject_sentWillFree(self) (IoObject_deref(self)->sentWillFree)
+
+#define IoObject_isProto_(self, v) IoObject_deref(self)->isProto = v;
+#define IoObject_isProto(self) (IoObject_deref(self)->isProto)
 
 #define IoObject_isLocals_(self, v) IoObject_deref(self)->isLocals = v;
 #define IoObject_isLocals(self) (IoObject_deref(self)->isLocals)

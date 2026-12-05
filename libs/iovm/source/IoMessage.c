@@ -31,8 +31,8 @@ C implementation of Io's first-class Message. An IoMessage is the AST
 node and the runtime perform record rolled into one: it holds a name
 (IoSymbol), an args List of sub-message trees, an optional cachedResult
 (literal or inline-cache value), a `next` pointer to the rest of the
-chain, an inline slot-lookup cache (inlineCacheValue / inlineCacheContext,
-marked with the containing tag version), and source-location fields
+chain, a slot-lookup cache (inlineCacheProto / inlineCacheContext, valid
+while the state's slotVersion is unchanged), and source-location fields
 (label, lineNumber). Evaluation goes through IoMessage_locals_performOn_,
 which delegates to the iterative evaluator in IoState_iterative.c
 whenever a frame exists; a bootstrap-only recursive fallback handles
@@ -359,8 +359,10 @@ void IoMessage_mark(IoMessage *self) {
     IoObject_shouldMarkIfNonNull((IoObject *)DATA(self)->next);
     IoObject_shouldMarkIfNonNull((IoObject *)DATA(self)->label);
 
-    // Mark inline cache entries (prevent cached slot values from being collected)
-    IoObject_shouldMarkIfNonNull(DATA(self)->inlineCacheValue);
+    // Mark the lookup cache's objects. The proto is only compared, never
+    // read, but it has to stay alive: if it were freed, a new object at the
+    // same address would match the entry.
+    IoObject_shouldMarkIfNonNull(DATA(self)->inlineCacheProto);
     IoObject_shouldMarkIfNonNull(DATA(self)->inlineCacheContext);
 }
 
