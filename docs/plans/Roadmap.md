@@ -186,6 +186,32 @@ intentions, recorded so that nearer work doesn't close them off.
     slot is the busiest path after the message send itself, and locals
     are written on every call, so the test has to cost almost nothing
     for an object nobody is watching. Needs: nothing.
+
+    Agreed in principle by Steve, 2026-12-04 (see his answers below):
+    the hook is acceptable if it measures as nearly free for objects
+    that declare nothing, and it is built first.
+
+    Found 2026-12-04 while reading the slot-write code (Claude): part
+    of this is already in the VM, left from classic Io's persistence.
+    Every object has an `isDirty` bit. The slot setter sets it on every
+    write, as do the mutating List and Date primitives and a few of the
+    mutable Sequence ones; Map sets it nowhere. `Collector dirtyObjects`,
+    `Collector cleanAllObjects` and `Object markClean` read and clear
+    it. `Object hasDirtySlot` always answers false, since the per-slot
+    bits behind it are gone, and every new object starts dirty. So
+    marking an object dirty already costs one store on every slot
+    write, locals included, and no feature is built on it today. What
+    the hook adds to that path is a test and, for a watched object, a
+    message. All slot writes from Io and from C go through one inline
+    function (`IoObject_inlineSetSlot_to_`), apart from a few places
+    that fill a new locals object or update a loop counter.
+
+    A first measurement (2026-12-04): the lookup cache fix (see
+    "Recently done" once it is merged) added a test of one flag bit to
+    that function, and the `localSets` and `slotSets` rates in
+    `bench/micro.io` did not move (about 7.1 and 5.2 million a second
+    before and after). The hook's test would be a second bit in the
+    same word.
   - **A pool and an owner are the same thing.** In strvct a pool is one
     document, and it is already the unit of sync, of permission and of
     lifecycle; a reference from one pool into another "keeps nothing
@@ -244,12 +270,15 @@ intentions, recorded so that nearer work doesn't close them off.
     three-phase initialization. Both belong to a user interface
     framework, not to a language.
 
-  Two questions this raises for Steve:
+  Two questions this raised, and Steve's answers (2026-12-04):
   - Goal 10 names slot annotations and transparent persistence. Do
     cloud persistence and saved stacks belong in it too, or stay here
-    as possibilities?
+    as possibilities? Claude suggested they stay here until one of
+    them has a working sketch. Steve: "Ok". Direction is unchanged.
   - Is a hook on every slot write acceptable in principle, provided it
-    measures as nearly free for objects that declare nothing?
+    measures as nearly free for objects that declare nothing? Claude
+    thought so, and would build it first and measure before anything
+    is built on it. Steve: "Agreed".
 - **Security and capabilities** (Steve, 2026-11-29; "I haven't given it
   a lot of thought"). He ranks it well above type checking for
   correctness (Direction, goal 11). Might build on annotations held at a low level,
