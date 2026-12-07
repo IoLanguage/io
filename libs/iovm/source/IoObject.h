@@ -95,6 +95,7 @@ IOVM_API double IoObject_doubleGetSlot_(IoObject *self, IoSymbol *slotName);
 
 // IoObject *IoObject_objectWithSlotValue_(IoObject *self, IoObject *slotValue);
 IOVM_API void IoObject_removeSlot_(IoObject *self, IoSymbol *slotName);
+IOVM_API void IoObject_removeAllSlots(IoObject *self);
 
 // perform and activate
 

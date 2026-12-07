@@ -44,6 +44,9 @@ void IoState_setupCachedNumbers(IoState *self) {
 
     // Cache Number proto and tag for fast inline allocation
     self->numberProto = IoState_protoWithId_(self, "Number");
+    // IoState_numberWithDouble_ writes this proto into each new Number
+    // itself, without going through IoObject_rawSetProto_
+    IoObject_isProto_(self->numberProto, 1);
     self->numberTag = IoObject_tag(self->numberProto);
     self->numberDataFreeList = NULL;
     self->numberDataFreeListSize = 0;

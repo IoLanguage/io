@@ -193,11 +193,13 @@ All pooled objects are GC-marked through `IoCoroutine_mark()` to prevent prematu
 Each IoMessage has a one-entry cache for slot lookups:
 
 ```c
-if (tag matches && slotVersion matches && no local shadow)
-    → return cached value (skip proto chain walk)
+if (target's only proto matches && slotVersion matches && no local shadow)
+    → read the slot from the cached context (skip proto chain walk)
 ```
 
-The cache stores `(tag, slotValue, context, version)` and only caches proto-chain hits. A local-slot shadow guard prevents stale results when different objects of the same type have overriding local slots (e.g., `false.isTrue` shadowing `Object.isTrue`).
+The cache stores `(proto, context, version)`: the target's proto and the object the slot was found in. It only caches proto-chain hits, and the value is read from the context on each hit, so changing a slot's value needs no invalidation. `slotVersion` is bumped only by a change that can move a lookup: a slot added to or removed from an object that is some object's proto, a change to a proto list, or `become`. A local-slot shadow guard covers a target that has its own slot of that name (e.g., `false.isTrue` shadowing `Object.isTrue`).
+
+Until December 2026 the cache was keyed on the target's tag and stored the slot's value. Every plain object shares one tag, so two objects with different protos at one call site could get the same method. See the release notes for the release after `2026.12.04`.
 
 ### Special Form Detection
 

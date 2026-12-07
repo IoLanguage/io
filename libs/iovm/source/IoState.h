@@ -177,10 +177,13 @@ struct IoState {
     int maxNestedEvalDepth;            // Most eval loops that may be nested on the C stack
 
     // Slot mutation counter for inline cache invalidation.
-    // Incremented on every setSlot/updateSlot/removeSlot.
-    // Inline caches on IoMessageData store the version at cache time;
-    // a mismatch means the cache may be stale and needs re-lookup.
-    unsigned int slotVersion;
+    // Incremented whenever what a slot lookup finds could change: a slot
+    // is added to or removed from an object that is some object's proto,
+    // a proto list changes, or an object becomes another (see
+    // IoObject_lookupChanged). Changing the value of an existing slot
+    // doesn't count. The lookup cache on a message stores the version it
+    // was filled at; a mismatch means the entry can't be trusted.
+    uint64_t slotVersion;
 
     // Error handling flag - set when IoState_error_ is called.
     // Helper functions check this and return early. The eval loop

@@ -156,7 +156,8 @@ IO_METHOD(IoObject, for)
             else { if (i < endValue) break; }
             IoState_clearTopPool(state);
             IoObject_addingRef_(locals, IONUMBER(i));
-            PHash_at_put_(IoObject_slots(locals), slotName, IONUMBER(i));
+            IoObject_slots_at_put_(locals, IoObject_slots(locals), slotName,
+                                   IONUMBER(i));
             result = IoMessage_locals_performOn_(doMessage, locals, self);
             if (IoState_handleStatus(state)) break;
         }

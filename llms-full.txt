@@ -1,6 +1,6 @@
 # Io — Full Documentation
 
-Site build: Io · 2026-12-03 · dcb48884
+Site build: Io · 2026-12-03 · 2d42c109
 
 Io is a dynamic, prototype-based language built on a few simple ideas taken from Smalltalk (all values are objects), Self (prototypes, not classes), NewtonScript (differential inheritance), Act1 (actors and futures for concurrency), Lisp (code is a runtime-inspectable message tree), and Lua (small and embeddable).
 
@@ -5470,7 +5470,7 @@ The [Performance page](/bench/) tracks the current numbers: roughly 8–13 milli
 
 - **Message-tree walking.** Evaluation chases pointers through heap-allocated message nodes. Every send touches the message, its data, the target's tag, and the slot table — poor cache locality by construction.
 - **Boxed numbers.** Every `Number` is a full heap object. `1 + 2` allocates, and arithmetic-heavy loops spend much of their time in the allocator and collector rather than adding.
-- **Monomorphic send caches.** Each message node caches one `(tag, slotValue, slotVersion)` triple. Polymorphic call sites miss every time the receiver type alternates, falling back to a cuckoo-hash slot walk up the proto chain.
+- **Monomorphic send caches.** Each message node caches one `(proto, context, slotVersion)` triple. Polymorphic call sites miss every time the receiver's proto alternates, falling back to a cuckoo-hash slot walk up the proto chain.
 - **Frame traffic.** The stackless evaluator allocates (pooled) frames and pre-evaluates arguments through a state machine. This bought continuations, portable coroutines, and clean unwinding — but each step pays dispatch overhead a native stack would not.
 
 Both paths below attack these same costs with different tools. Progress on either is measured the same way: the correctness suite is the contract, and every change lands as a point on the [benchmark history](/bench/).
@@ -5522,7 +5522,7 @@ The C VM keeps full control of memory layout and pays no JS-engine unpredictabil
 3. **Compile message trees to linear bytecode.** Walk the (already operator-shuffled) message tree once, emit a compact bytecode array, and cache it on the block. The eval loop reads sequential memory instead of chasing node pointers — better locality, cheaper dispatch, and a natural place to do the next item.
 4. **Superinstructions.** Fuse the pairs profiles say are hot: slot-access+activate, compare+branch in `while`, assignment forms. The special-form/lazy-args machinery already identifies most of these sites.
 5. **Threaded dispatch via WASM tail calls.** The tail-call proposal is supported in all major engines and wasmtime; replacing the central `switch` with mutually tail-calling opcode handlers removes the dispatch-loop branch mispredictions that dominate interpreter profiles.
-6. **Polymorphic inline caches.** The per-message cache is monomorphic; extend it to a small PIC (2–4 entries) keyed by tag, and replace the global `slotVersion` with per-object shape versions so unrelated slot writes stop invalidating every cache.
+6. **Polymorphic inline caches.** The per-message cache is monomorphic; extend it to a small PIC (2–4 entries) keyed by proto, and replace the global `slotVersion` with per-object shape versions so an unrelated new slot on a proto stops invalidating every cache.
 7. **Generational GC.** A bump-allocated nursery in front of the existing tri-color collector. Most Io objects die young (locals, intermediate messages, argument frames); generational collection turns most of the current mark/sweep work into pointer-bump allocation.
 8. **Toolchain.** `-O3` + LTO, a `wasm-opt` pass over the binary (typically another 5–15%), and relaxed-SIMD for `Vector` where it helps.
 9. **A tiering JIT via module generation and table patching.** WASM forbids writing executable memory, but it permits the two ingredients a method-granularity JIT actually needs. First, new code can be created at runtime: the VM emits wasm bytes for a hot Io method into linear memory, and JS glue compiles and instantiates them as a fresh module importing the VM's *own* memory and function table. Second, **table slots are mutable** — `Table.set()` is the legal form of code patching. Hot call sites dispatch through `call_indirect` on a table index; the JIT swaps in the compiled function, and the next send lands in machine code reading the same heap.
@@ -6124,11 +6124,13 @@ All pooled objects are GC-marked through `IoCoroutine_mark()` to prevent prematu
 Each IoMessage has a one-entry cache for slot lookups:
 
 ```c
-if (tag matches && slotVersion matches && no local shadow)
-    → return cached value (skip proto chain walk)
+if (target's only proto matches && slotVersion matches && no local shadow)
+    → read the slot from the cached context (skip proto chain walk)
 ```
 
-The cache stores `(tag, slotValue, context, version)` and only caches proto-chain hits. A local-slot shadow guard prevents stale results when different objects of the same type have overriding local slots (e.g., `false.isTrue` shadowing `Object.isTrue`).
+The cache stores `(proto, context, version)`: the target's proto and the object the slot was found in. It only caches proto-chain hits, and the value is read from the context on each hit, so changing a slot's value needs no invalidation. `slotVersion` is bumped only by a change that can move a lookup: a slot added to or removed from an object that is some object's proto, a change to a proto list, or `become`. A local-slot shadow guard covers a target that has its own slot of that name (e.g., `false.isTrue` shadowing `Object.isTrue`).
+
+Until December 2026 the cache was keyed on the target's tag and stored the slot's value. Every plain object shares one tag, so two objects with different protos at one call site could get the same method. See the release notes for the release after `2026.12.04`.
 
 ### Special Form Detection
 
@@ -7256,8 +7258,14 @@ Io uses date-based versioning. This page collects the notable changes of the las
 
 ## Unreleased
 
-*On `master`, not yet tagged.*
+*On `master`, not yet tagged.* The first item is a fault that gave wrong results with no error, and it is in every release built on the stackless evaluator, since March 2026.
 
+- **A message sent to different objects finds each one’s own method** — each message remembers where its last slot lookup ended, so that the next send from the same place in the code can skip the walk up the proto chain. That memory was keyed on the target’s primitive type, which every plain object shares. So when one piece of code sent a message to two objects with different protos, the second object could get the first one’s method: with `Circle` and `Square` each defining `area`, `send := method(o, o area)` gave the circle’s area for `send(Square clone)` after `send(Circle clone)`. The wrong result lasted until the next `:=`, or `=` on an object’s slot, either of which reset every message’s memory. That is why many programs never showed it. Other results of the same fault, all fixed:
+- An inherited method called by its bare name in a loop ran with `self` set to the caller’s locals after the first call, so `self` was not the object.
+- A loop variable read through another object kept its first value: at the top level of a script, `o := Object clone; for(i, 1, 3, o i print)` printed `111`.
+- `removeSlot`, `removeAllSlots`, `setProto` and `become` on an object were not noticed by sends to the objects that inherit from it.
+The memory is now keyed on the target’s proto, it holds the object the slot was found in and reads the value each time, and it is reset only by a change that can move a lookup: a slot added to or removed from an object that others inherit from, or a change to a proto list. Speed on mixed code is unchanged within 1%. Two microbenchmarks are slower: creating objects by about 7%, where the old version skipped a step it needed (which is what gave the wrong `self`), and calling an inherited method in a tight loop by about 3%, because the value is now read from the object each time.
+- **`removeAllSlots` on a new clone no longer empties its proto** — a clone that has not yet been given a slot of its own shares its proto’s slot table. `removeAllSlots` cleared that table, so `Object clone removeAllSlots` removed every slot of `Object`. It now does nothing when the receiver has no slots of its own.
 - **An exception that ends a coroutine is printed** — when code started with `coroDo`, `coroDoLater` or `Coroutine run` raised an exception that nothing caught, the coroutine ended, the exception was kept in its `exception` slot, and nothing was printed. `coroDo(1 foo)` did nothing visible. Such a coroutine now sends itself `handleException(e)` as its last act, and the default prints the exception and its stack, as `handleActorException` does for an actor. *This changes what existing code prints:* code that runs a coroutine and then reads `coro exception` itself should set `coro handleException := nil` first. `try` does that, so it still returns its exception quietly. In the browser and Node, an exception from a method that JavaScript called is still thrown in JavaScript and not printed as well.
 
 ## 2026.12.04 — System version names the release

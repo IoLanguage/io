@@ -808,25 +808,38 @@ IoObject *IoState_evalLoop_(IoState *state) {
             IoObject *slotValue;
             IoObject *slotContext;
 
-            // Inline cache: if target has the same tag and global slot
-            // version hasn't changed since we cached, reuse the result.
-            // Only caches proto-chain hits (not direct slot hits on target).
-            // Guard: a local slot on target shadows the cached proto value
-            // (e.g. false.isTrue overrides Object.isTrue).
-            if (lookupMd->inlineCacheTag == IoObject_tag(fd->target) &&
-                lookupMd->inlineCacheVersion == state->slotVersion &&
+            // Lookup cache. The message remembers, from its last lookup,
+            // the target's proto and the object the slot was found in.
+            // Another target with that same single proto, and no slot of
+            // this name itself, finds the slot in the same object, so the
+            // walk up the proto chain is skipped. That holds as long as no
+            // slot has been added to or removed from an object in the
+            // chain and no proto list has changed, and each of those bumps
+            // slotVersion (IoObject_lookupChanged). The value is read from
+            // the context each time, so the cache never hands back an old
+            // value. Hits on the target itself are not cached.
+            IoObject **targetProtos = IoObject_protos(fd->target);
+
+            slotValue = NULL;
+            if (lookupMd->inlineCacheVersion == state->slotVersion &&
+                lookupMd->inlineCacheProto &&
+                targetProtos[0] == lookupMd->inlineCacheProto &&
+                targetProtos[1] == NULL &&
                 !(IoObject_ownsSlots(fd->target) &&
                   PHash_at_(IoObject_slots(fd->target), messageName))) {
-                slotValue = lookupMd->inlineCacheValue;
                 slotContext = lookupMd->inlineCacheContext;
-            } else {
+                slotValue = (IoObject *)PHash_at_(IoObject_slots(slotContext),
+                                                  messageName);
+            }
+            if (!slotValue) {
                 slotValue = IoObject_rawGetSlot_context_(fd->target, messageName,
                                                         &slotContext);
-                // Cache only proto-chain hits (method lookups).
-                // Direct hits (local vars) change frequently and aren't worth caching.
-                if (slotValue && slotContext != fd->target) {
-                    lookupMd->inlineCacheTag = IoObject_tag(fd->target);
-                    lookupMd->inlineCacheValue = slotValue;
+                // The message marks both objects (IoMessage_mark). The
+                // collector is not incremental, so storing them needs no
+                // write barrier.
+                if (slotValue && slotContext != fd->target &&
+                    targetProtos[0] && targetProtos[1] == NULL) {
+                    lookupMd->inlineCacheProto = targetProtos[0];
                     lookupMd->inlineCacheContext = slotContext;
                     lookupMd->inlineCacheVersion = state->slotVersion;
                 }
@@ -1800,7 +1813,7 @@ IoObject *IoState_evalLoop_(IoState *state) {
 #ifdef COLLECTOR_USE_REFCOUNT
                         ((CollectorMarker *)newCtr1)->refCount = 1;
 #endif
-                        PHash_at_put_(localSlots, ctrName, newCtr1);
+                        IoObject_slots_at_put_(fd->locals, localSlots, ctrName, newCtr1);
                         // Counter is in PHash slot; drop its retain to
                         // prevent unbounded ioStack growth
                         IoState_dropNumberRetain_(state, newCtr1, ctrRetains1);
@@ -1905,7 +1918,7 @@ IoObject *IoState_evalLoop_(IoState *state) {
 #ifdef COLLECTOR_USE_REFCOUNT
                     ((CollectorMarker *)newCtr2)->refCount = 1;
 #endif
-                    PHash_at_put_(localSlots, counterName, newCtr2);
+                    IoObject_slots_at_put_(fd->locals, localSlots, counterName, newCtr2);
                     IoState_dropNumberRetain_(state, newCtr2, ctrRetains2);
                     }
 #ifdef COLLECTOR_USE_REFCOUNT
@@ -1945,7 +1958,7 @@ IoObject *IoState_evalLoop_(IoState *state) {
             IoObject *oldCtr3 = (IoObject *)PHash_at_(IoObject_slots(fd->locals),
                 fd->controlFlow.forInfo.counterName);
 #endif
-            PHash_at_put_(IoObject_slots(fd->locals),
+            IoObject_slots_at_put_(fd->locals, IoObject_slots(fd->locals),
                 fd->controlFlow.forInfo.counterName, num);
             // Counter is now reachable via PHash slot; drop its retain
             IoState_dropNumberRetain_(state, num, numRetains);

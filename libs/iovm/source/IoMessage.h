@@ -51,13 +51,15 @@ typedef struct {
     // int charNumber;
     int lineNumber;
 
-    // Inline cache for monomorphic slot lookups.
-    // Caches the last (tag, value, context) result so repeated sends
-    // to objects of the same type skip the proto chain walk.
-    IoTag *inlineCacheTag;           // Tag of target at cache time (NULL = empty)
-    IoObject *inlineCacheValue;      // Cached slot value
-    IoObject *inlineCacheContext;    // Cached slot context
-    unsigned int inlineCacheVersion; // slotVersion at cache time
+    // Lookup cache: for a target whose only proto is inlineCacheProto and
+    // which has no slot of this name itself, the slot is in
+    // inlineCacheContext. So repeated sends to clones of one proto skip
+    // the walk up the proto chain. The value is read from the context
+    // each time, so changing a slot's value needs no invalidation. See
+    // the LOOKUP_SLOT state in IoState_iterative.c.
+    IoObject *inlineCacheProto;      // The target's proto when filled (NULL = empty)
+    IoObject *inlineCacheContext;    // The object the slot was found in
+    uint64_t inlineCacheVersion;     // slotVersion when filled
 
     IoSymbol *label;
 } IoMessageData;
