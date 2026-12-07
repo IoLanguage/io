@@ -1,6 +1,6 @@
 # Io — Full Documentation
 
-Site build: Io · 2026-12-03 · 2d42c109
+Site build: Io · 2026-12-04 · 55d90678
 
 Io is a dynamic, prototype-based language built on a few simple ideas taken from Smalltalk (all values are objects), Self (prototypes, not classes), NewtonScript (differential inheritance), Act1 (actors and futures for concurrency), Lisp (code is a runtime-inspectable message tree), and Lua (small and embeddable).
 
@@ -6130,7 +6130,7 @@ if (target's only proto matches && slotVersion matches && no local shadow)
 
 The cache stores `(proto, context, version)`: the target's proto and the object the slot was found in. It only caches proto-chain hits, and the value is read from the context on each hit, so changing a slot's value needs no invalidation. `slotVersion` is bumped only by a change that can move a lookup: a slot added to or removed from an object that is some object's proto, a change to a proto list, or `become`. A local-slot shadow guard covers a target that has its own slot of that name (e.g., `false.isTrue` shadowing `Object.isTrue`).
 
-Until December 2026 the cache was keyed on the target's tag and stored the slot's value. Every plain object shares one tag, so two objects with different protos at one call site could get the same method. See the release notes for the release after `2026.12.04`.
+Until December 2026 the cache was keyed on the target's tag and stored the slot's value. Every plain object shares one tag, so two objects with different protos at one call site could get the same method. This was fixed in `2026.12.07`; see its release notes.
 
 ### Special Form Detection
 
@@ -7256,9 +7256,9 @@ Notable changes in Io over the past twelve months.
 
 Io uses date-based versioning. This page collects the notable changes of the last twelve months — a period in which the VM was rewritten around a stackless evaluator and re-targeted from native binaries to WebAssembly. Entries marked *tagged* correspond to release tags in the [repository](https://github.com/IoLanguage/io); the rest are development milestones on the road between them. For the longer arc, see the [Timeline](../Timeline/index.html).
 
-## Unreleased
+## 2026.12.07 — Each object gets its own method from the lookup cache
 
-*On `master`, not yet tagged.* The first item is a fault that gave wrong results with no error, and it is in every release built on the stackless evaluator, since March 2026.
+*Tagged `2026.12.07`.* The first item is a fault that gave wrong results with no error, and it is in every release built on the stackless evaluator, since March 2026.
 
 - **A message sent to different objects finds each one’s own method** — each message remembers where its last slot lookup ended, so that the next send from the same place in the code can skip the walk up the proto chain. That memory was keyed on the target’s primitive type, which every plain object shares. So when one piece of code sent a message to two objects with different protos, the second object could get the first one’s method: with `Circle` and `Square` each defining `area`, `send := method(o, o area)` gave the circle’s area for `send(Square clone)` after `send(Circle clone)`. The wrong result lasted until the next `:=`, or `=` on an object’s slot, either of which reset every message’s memory. That is why many programs never showed it. Other results of the same fault, all fixed:
 - An inherited method called by its bare name in a loop ran with `self` set to the caller’s locals after the first call, so `self` was not the object.
