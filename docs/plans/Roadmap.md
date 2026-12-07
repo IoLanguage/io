@@ -40,9 +40,8 @@ turned out.
 
 ### Recommended next
 
-Updated 2026-12-04. Everything on master is released as `2026.12.04`,
-except `Coroutine handleException` and the lookup cache fix (see
-"Recently done"). Open issues: #441 (terminal half only: WASI has no signals)
+Updated 2026-12-07. Everything on master is released as `2026.12.07`.
+Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
 Nothing is queued. The five items listed here on 2026-11-23 are done (see
@@ -593,8 +592,8 @@ Housekeeping:
 
 ### Recently done
 
-- **The lookup cache gave one object another's method** (not yet
-  released; found 2026-12-04 while reading the slot-write code for the
+- **The lookup cache gave one object another's method** (released
+  `2026.12.07`; found 2026-12-04 while reading the slot-write code for the
   hook under "A closer look at strvct"). Each message caches where its
   last slot lookup ended. Since March 2026 the cache was keyed on the
   target's tag, which all plain objects share, and held the slot's
@@ -624,7 +623,7 @@ Housekeeping:
     locals proto would win some of it back; not done (Claude's note).
   - Tests: `LookupCacheTest.io`, 23 tests, 11 of which fail on
     `2026.12.04`.
-- **An exception that ends a coroutine is printed** (not yet released):
+- **An exception that ends a coroutine is printed** (released `2026.12.07`):
   a coroutine started with `coroDo`, `coroDoLater` or `run` that raised
   kept the exception in its `exception` slot and nothing said so. Classic
   Io printed the backtrace of a coroutine that died with no parent set
