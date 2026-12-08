@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { Io } from "../src/index.js";
+import { Io, IoError } from "../src/index.js";
 
 const io = await Io.load();
 globalThis.later = (v) => new Promise((resolve) => setTimeout(() => resolve(v), 20));
@@ -510,4 +510,355 @@ test("dispose settles a pending await", async () => {
 	vm.dispose();
 	assert.deepEqual(await pending, { status: -1, output: "Io VM disposed" });
 	await assert.rejects(vm.eval("1"), /not loaded/);
+});
+
+// --- The bridge: sizes, text, errors ---
+
+test("values of any size cross the bridge, both ways", async () => {
+	const vm = await Io.load();
+	await vm.eval('big := "x" repeated(200000); echo := method(v, v); sizeOf := method(v, v size)');
+	// out of Io: this read as null while the bridge buffer was 64 KiB
+	const big = vm.lobby.getSlot("big");
+	assert.equal(typeof big, "string");
+	assert.equal(big.length, 200000);
+	// into Io: this threw a bare RangeError
+	assert.equal(vm.lobby.sizeOf("y".repeat(300000)), 300000);
+	const numbers = Array.from({ length: 50000 }, (_, i) => i);
+	assert.deepEqual(vm.lobby.echo(numbers), numbers);
+	const bytes = new Uint8Array(3 * 1024 * 1024).fill(7);
+	assert.equal(vm.lobby.sizeOf(bytes), bytes.length);
+	// the buffer a large value needed is given back at the next value
+	assert.equal(vm.lobby.echo("small"), "small");
+	assert.ok(vm.wasm.exports.io_get_bridge_buf_size() <= 1024 * 1024);
+	// and source code is not limited to 64 KiB either
+	assert.deepEqual(await vm.eval(`long := "${"a".repeat(70000)}"; long size`), { status: 0, output: "==> 70000\n" });
+	vm.dispose();
+});
+
+test("text with characters outside ASCII crosses as text", async () => {
+	const vm = await Io.load();
+	await vm.eval('lit := "héllo 世界"; face := "😀 ok"; keyed := Map clone atPut("clé", 1); echo := method(v, v)');
+	// Io holds such literals wide (UCS-2 or UCS-4); their raw bytes used to be sent
+	assert.equal(vm.lobby.getSlot("lit"), "héllo 世界");
+	assert.equal(vm.lobby.getSlot("face"), "😀 ok");
+	assert.deepEqual([...vm.lobby.getSlot("keyed").keys()], ["clé"]);
+	// a string from JS is the same Io value as the literal
+	vm.lobby.fromJs = "héllo 世界";
+	assert.equal((await vm.eval('list(fromJs == lit, fromJs size, fromJs encoding)')).output, '==> list(true, 8, "ucs4")\n');
+	vm.lobby.plain = "plain";
+	assert.equal((await vm.eval('list(plain == "plain", plain encoding)')).output, '==> list(true, "ascii")\n');
+	// including a zero character, where the VM's own converters stop
+	for (const s of ["", "a", "é", "日本語", "😀", "mixed é 日 😀 end", "é".repeat(5000), "a\u0000b", "é\u0000b", "日\u0000😀"]) {
+		assert.equal(vm.lobby.echo(s), s);
+	}
+	// and size counts characters on both sides
+	assert.equal((await vm.eval('list("é" size, "日本語" size, "😀" size)')).output, "==> list(1, 3, 1)\n");
+	await vm.eval("sizeOf := method(v, v size)");
+	assert.deepEqual(["é", "日本語", "😀", "é\u0000b"].map((s) => vm.lobby.sizeOf(s)), [1, 3, 1, 3]);
+	// in an error message, a slot name and a method name too
+	await vm.eval('fail := method(Exception raise("échec 日本")); naïve := 7; thé := method(x, x .. "!")');
+	assert.throws(() => vm.lobby.fail(), { message: "échec 日本" });
+	assert.equal(vm.lobby.getSlot("naïve"), 7);
+	assert.equal(vm.lobby["thé"]("ça"), "ça!");
+	assert.equal((await vm.eval('JS get("String") call("é") .. "!"')).output, "==> é!\n");
+	globalThis.rejected = () => Promise.reject(new Error("échec 日本"));
+	assert.equal((await vm.eval("e := try(JS rejected await); e error")).output, "==> Future rejected: échec 日本\n");
+	delete globalThis.rejected;
+	// and as the result an eval shows, which was the string's raw bytes
+	assert.equal((await vm.eval('"héllo 世界"')).output, "==> héllo 世界\n");
+	assert.equal((await vm.eval('list("é", "世")')).output, '==> list("é", "世")\n');
+	vm.dispose();
+});
+
+test("an Io object handed back to Io is that object", async () => {
+	const vm = await Io.load();
+	await vm.eval('Thing := Object clone do(name := "thing"); same := method(x, getSlot("x") == Thing); keep := nil');
+	const thing = vm.lobby.getSlot("Thing");
+	assert.equal(vm.lobby.same(thing), true);
+	vm.lobby.keep = thing;
+	assert.equal((await vm.eval("keep == Thing")).output, "==> true\n");
+	assert.deepEqual((await vm.eval("list(keep) first name")).output, "==> thing\n");
+	// inside a container as well
+	await vm.eval('firstIs := method(l, l first == Thing)');
+	assert.equal(vm.lobby.firstIs([thing, 1]), true);
+	// a proxy is not a thenable, so a Promise can resolve to one
+	assert.equal(thing.then, undefined);
+	assert.equal((await Promise.resolve(thing)).name(), "thing");
+	// one from another VM is an opaque JS object there
+	const other = await Io.load();
+	await other.eval('kind := method(x, getSlot("x") type)');
+	assert.equal(other.lobby.kind(thing), "JSObject");
+	other.dispose();
+	vm.dispose();
+});
+
+test("a JS call's result survives the VM's memory growing during the call", async () => {
+	const vm = await Io.load();
+	await vm.eval("grow := method(self held := Sequence clone setSize(40 * 1024 * 1024); nil)");
+	globalThis.growThenAnswer = (answer) => { vm.lobby.grow(); return answer; };
+	const before = vm.memory.buffer.byteLength;
+	assert.equal((await vm.eval('JS growThenAnswer("after")')).output, "==> after\n");
+	assert.ok(vm.memory.buffer.byteLength > before);
+	await vm.eval("grow := method(self held2 := Sequence clone setSize(90 * 1024 * 1024); nil)");
+	assert.equal((await vm.eval("JS growThenAnswer(true)")).output, "==> true\n");
+	delete globalThis.growThenAnswer;
+	vm.dispose();
+});
+
+test("an Io exception reaches JS as an IoError with its backtrace", async () => {
+	const vm = await Io.load();
+	await vm.eval('inner := method(Exception raise("boom")); outer := method(r := inner; r)');
+	let caught;
+	try { vm.lobby.outer(); } catch (e) { caught = e; }
+	assert.ok(caught instanceof IoError);
+	assert.ok(caught instanceof Error);
+	assert.equal(caught.name, "IoError");
+	assert.equal(caught.message, "boom");
+	assert.equal(caught.ioError.error(), "boom");
+	// what an eval prints for the same failure
+	assert.match(caught.backtrace, /Exception: boom\n\s+---------\n(.*\n)*\s+Object inner .*\n\s+Object outer /);
+	assert.doesNotMatch(caught.backtrace, /hostCall|hostEval/);
+
+	// a message of any length: 100,000 characters used to overrun the buffer
+	await vm.eval('longFail := method(Exception raise("e" repeated(100000)))');
+	assert.throws(() => vm.lobby.longFail(), (e) => e instanceof IoError && e.message.length === 100000);
+	assert.equal((await vm.eval("1 + 1")).output, "==> 2\n");
+
+	// a result that can't be sent is an error, where it used to read as null
+	await vm.eval("cyc := method(l := list(1); l append(l); l)");
+	assert.throws(() => vm.lobby.cyc(), /result can't be sent to JS: cyclic structure/);
+	// and so is an argument, with nothing left registered
+	const loop = [{}];
+	loop.push(loop);
+	const held = vm.handles.map.size;
+	assert.throws(() => vm.lobby.cyc(loop), /cyclic structure/);
+	assert.equal(vm.handles.map.size, held);
+	vm.dispose();
+});
+
+test("a JS error reaches Io with its message, from every kind of call", async () => {
+	const vm = await Io.load();
+	globalThis.thrower = {
+		get bad() { throw new Error("getter said no"); },
+		set locked(v) { throw new Error("setter said no"); },
+		fail() { throw new TypeError("method said no"); },
+	};
+	globalThis.failingFunction = () => { throw new Error("function said no"); };
+	const error = async (code) => (await vm.eval(`e := try(${code}); e error`)).output;
+	assert.equal(await error("JS thrower fail"), "==> JS error: method said no\n");
+	assert.equal(await error('JS thrower get("bad")'), "==> JS error: getter said no\n");
+	assert.equal(await error('JS thrower set("locked", 1)'), "==> JS error: setter said no\n");
+	assert.equal(await error('JS get("failingFunction") call(1)'), "==> JS error: function said no\n");
+	assert.equal(await error('jsfunction("this is not JS")') === "==> nil\n", false);
+	assert.match(await error("JS thrower nothing(1)"), /nothing is not a function/);
+	// more arguments than a call can carry is an error, not a call with some dropped
+	globalThis.countArgs = (...a) => a.length;
+	const many = (n) => Array.from({ length: n }, (_, i) => i).join(", ");
+	assert.equal((await vm.eval(`JS countArgs(${many(32)})`)).output, "==> 32\n");
+	assert.match(await error(`JS countArgs(${many(33)})`), /33 arguments, and a call into JS takes at most 32/);
+	// a message name of any length
+	const name = "n".repeat(300);
+	await vm.eval(`${name} := 7`);
+	assert.equal(vm.send(vm.lobby.__ioHandle, name), 7);
+	delete globalThis.thrower;
+	delete globalThis.failingFunction;
+	delete globalThis.countArgs;
+	vm.dispose();
+});
+
+test("output printed outside an eval is delivered and not kept", async () => {
+	const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	const vm = await Io.load();
+	let printed = "";
+	vm.onOutput((text) => (printed += text));
+	await vm.eval('say := method(n, writeln("said ", n); n); nil');
+	await vm.eval('coroDoLater(100 repeat(i, writeln("line ", i); yield)); nil');
+	await pause(200);
+	for (let i = 0; i < 50; i++) vm.lobby.say(i);
+	const lines = printed.split("\n").filter(Boolean);
+	assert.equal(lines.length, 150);
+	assert.equal(lines[0], "line 0");
+	assert.equal(lines[99], "line 99");
+	assert.equal(lines[149], "said 49");
+	// The C buffer used to be emptied only when an eval started
+	assert.equal(vm.wasm.exports.io_get_output_len(), 0);
+	// and evals are unaffected
+	assert.deepEqual(await vm.eval('"in eval" println'), { status: 0, output: "in eval\n" });
+	vm.dispose();
+});
+
+test("a background coroutine's exception is printed once, whenever it ends", async () => {
+	const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	const vm = await Io.load();
+	let printed = "";
+	vm.onOutput((text) => (printed += text));
+	// Raised in the tick that starts it: this used to be printed twice
+	await vm.eval('coroDoLater(Exception raise("at once")); nil');
+	await pause(50);
+	assert.equal((printed.match(/Exception: at once/g) || []).length, 1);
+	printed = "";
+	// One with its own handleException: only the handler runs
+	await vm.eval('c := coroFor(Exception raise("mine")); c handleException := method(e, writeln("handled ", e error)); Scheduler yieldingCoros append(c); nil');
+	await pause(50);
+	assert.equal(printed, "handled mine\n");
+	vm.dispose();
+});
+
+// --- io.call ---
+
+test("call resolves with the result, when the Io code has finished", async () => {
+	const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	const vm = await Io.load();
+	let printed = "";
+	vm.onOutput((text) => (printed += text));
+	await vm.eval(`
+		add := method(a, b, a + b)
+		slow := method(n, wait(0.05); writeln("slow ", n); n * 2)
+		viaPromise := method(JS later("settled") await)
+		describe := method(m, l, m at("k") .. " " .. l size)
+		Counter := Object clone do(n := 0; bump := method(by, n = n + by; n))
+		makeCounter := method(Counter clone)
+		nil`);
+	assert.equal(await vm.call(vm.lobby, "add", 2, 3), 5);
+	assert.equal(await vm.call(vm.lobby, "describe", new Map([["k", "v"]]), [1, 2, 3]), "v 3");
+	// where vm.lobby.slow(1) would return null at the wait
+	assert.equal(await vm.call(vm.lobby, "slow", 1), 2);
+	assert.equal(await vm.call(vm.lobby, "viaPromise"), "settled");
+	// what it printed was delivered before the result
+	assert.equal(printed, "slow 1\n");
+	// several at once: they wait together
+	const start = Date.now();
+	assert.deepEqual(await Promise.all([1, 2, 3].map((n) => vm.call(vm.lobby, "slow", n))), [2, 4, 6]);
+	assert.ok(Date.now() - start < 140);
+	// an Io object comes back as a proxy, which can be a target in turn
+	const counter = await vm.call(vm.lobby, "makeCounter");
+	assert.equal(await vm.call(counter, "bump", 5), 5);
+	assert.equal(await vm.call(counter, "bump", 2), 7);
+	// alongside an eval that is waiting
+	const evaluated = vm.eval('wait(0.05); "eval done"');
+	await pause(0);
+	assert.equal(await vm.call(vm.lobby, "add", 1, 1), 2);
+	assert.equal((await evaluated).output, "==> eval done\n");
+	// only an Io object of this VM is a target
+	await assert.rejects(vm.call({}, "x"), TypeError);
+	await assert.rejects(vm.call("lobby", "x"), TypeError);
+	vm.dispose();
+});
+
+test("call rejects with an IoError when the Io code raises", async () => {
+	const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	const vm = await Io.load();
+	let printed = "";
+	vm.onOutput((text) => (printed += text));
+	await vm.eval(`
+		fail := method(Exception raise("boom"))
+		lateFail := method(wait(0.02); fail)
+		cyc := method(l := list(1); l append(l); l)
+		nil`);
+	const rejection = async (promise) => { try { await promise; } catch (e) { return e; } assert.fail("did not reject"); };
+	let e = await rejection(vm.call(vm.lobby, "fail"));
+	assert.ok(e instanceof IoError);
+	assert.equal(e.message, "boom");
+	assert.equal(e.ioError.error(), "boom");
+	assert.match(e.backtrace, /Exception: boom\n\s+---------\n(.*\n)*\s+Object fail /);
+	assert.doesNotMatch(e.backtrace, /hostCall/);
+	// after a wait, when vm.lobby.lateFail() could only print it
+	e = await rejection(vm.call(vm.lobby, "lateFail"));
+	assert.equal(e.message, "boom");
+	assert.match(e.backtrace, /Object lateFail /);
+	e = await rejection(vm.call(vm.lobby, "noSuchMethod", 1));
+	assert.match(e.message, /does not respond to 'noSuchMethod'/);
+	e = await rejection(vm.call(vm.lobby, "cyc"));
+	assert.match(e.message, /cyclic structure/);
+	// an argument that can't be sent
+	const loop = [];
+	loop.push(loop);
+	e = await rejection(vm.call(vm.lobby, "fail", loop));
+	assert.match(e.message, /cyclic structure/);
+	// JS was told each time, so nothing was printed
+	await pause(30);
+	assert.equal(printed, "");
+	vm.dispose();
+});
+
+test("a call started while Io is running begins when that code lets it", async () => {
+	const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	const vm = await Io.load();
+	let printed = "";
+	vm.onOutput((text) => (printed += text));
+	await vm.eval('double := method(n, wait(0.01); n * 2); fail := method(Exception raise("boom")); nil');
+	let started;
+	globalThis.startCall = (name) => { started = vm.call(vm.lobby, name, 21); return "started"; };
+	assert.equal((await vm.eval('JS startCall("double")')).output, "==> started\n");
+	assert.equal(await started, 42);
+	assert.equal((await vm.eval('JS startCall("fail")')).output, "==> started\n");
+	await assert.rejects(started, { name: "IoError", message: "boom" });
+	await pause(30);
+	assert.equal(printed, "");
+	delete globalThis.startCall;
+	vm.dispose();
+});
+
+test("with a time slice a long call gives JS a turn, and a runaway one can be stopped", async () => {
+	const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	const vm = await Io.load({ timeSlice: 20 });
+	await vm.eval("spin := method(n, i := 0; while(i < n, i = i + 1); i); forever := method(loop(nil)); nil");
+	let ticks = 0;
+	const timer = setInterval(() => ticks++, 5);
+	assert.equal(await vm.call(vm.lobby, "spin", 3000000), 3000000);
+	clearInterval(timer);
+	assert.ok(ticks > 2, `JS timers ran ${ticks} times during the call`);
+
+	const runaway = vm.call(vm.lobby, "forever");
+	runaway.catch(() => {});
+	await pause(300);
+	assert.ok(vm.backgroundBusy > 0);
+	assert.equal(vm.interruptBackground(), true);
+	await assert.rejects(runaway, { name: "IoError", message: "interrupted" });
+	vm.dispose();
+});
+
+test("System exit is announced, and ends calls that are waiting", async () => {
+	const vm = await Io.load();
+	const codes = [];
+	const unsubscribe = vm.onExit((code) => codes.push("unsubscribed " + code));
+	unsubscribe();
+	vm.onExit((code) => codes.push(code));
+	const waiting = vm.call(vm.lobby, "wait", 5);
+	waiting.catch(() => {});
+	assert.deepEqual(codes, []);
+	await vm.eval("System exit(3)");
+	assert.deepEqual(codes, [3]);
+	await assert.rejects(waiting, /the Io VM has exited \(System exit, code 3\)/);
+	await assert.rejects(vm.call(vm.lobby, "type"), /the Io VM has exited/);
+	// a listener added afterwards hears of it too
+	const late = await new Promise((resolve) => vm.onExit(resolve));
+	assert.equal(late, 3);
+	assert.deepEqual(codes, [3]);
+	vm.dispose();
+
+	// from a call, and from a background coroutine with nothing else running
+	for (const code of ['exitNow := method(System exit(4)); nil', 'exitNow := method(coroDoLater(wait(0.01); System exit(4)); nil); nil']) {
+		const other = await Io.load();
+		await other.eval(code);
+		const exited = new Promise((resolve) => other.onExit(resolve));
+		other.call(other.lobby, "exitNow").catch(() => {});
+		assert.equal(await exited, 4);
+		other.dispose();
+	}
+});
+
+test("dispose ends calls that are waiting", async () => {
+	const vm = await Io.load();
+	const lobby = vm.lobby;
+	const waiting = vm.call(lobby, "wait", 5);
+	vm.dispose();
+	await assert.rejects(waiting, /Io VM disposed/);
+	await assert.rejects(vm.call(lobby, "type"), /not loaded/);
+});
+
+test("a wasm build that doesn't match the module is refused", async () => {
+	// The smallest module there is: no io_abi_version, as builds before it had none
+	const empty = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+	await assert.rejects(Io.load({ wasm: empty }), /doesn't match the JS module \(its interface is version 1, the module's is 2\)/);
 });

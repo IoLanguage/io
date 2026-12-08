@@ -16,7 +16,7 @@ The Io VM runs as WASM. Io is the application layer — the brains of the progra
 ```
 +----------------------+                    +----------------------+
 |  Io VM (C/WASM)      |   bridge_buf       |  JS Runtime          |
-|                      |   (64KB shared)    |                      |
+|                      |   (shared, grows)  |                      |
 |  JSObject proto      |                    |  jsHandles Map       |
 |    forward ----------+-- js_call -------> |    (any JS value)    |
 |    get/set/call/at   |                    |                      |
@@ -132,7 +132,9 @@ JS->Io proxies use `FinalizationRegistry` to release ioHandles when the proxy is
 
 ## Binary Serialization Format
 
-Both directions share a 64KB `bridge_buf` in WASM linear memory. The format is recursive and self-describing:
+Both directions share one buffer, `bridge_buf`, in WASM linear memory. It starts at 64 KiB and grows to fit what is sent (since December 2026; before that it was fixed, and a larger value read as nil in one direction and threw a `RangeError` in the other). JS writes a value to a buffer of its own, asks for room with `io_bridge_reserve(size)` and copies it in; C grows the buffer as it writes. Growing moves the buffer, so neither side keeps a pointer into it across a call that can write to it. A buffer grown past 1 MiB is given back when the next value starts.
+
+The format is recursive and self-describing:
 
 ```
 TYPE_NIL    = 0  -> [0]
@@ -144,8 +146,10 @@ TYPE_ARRAY  = 5  -> [5][count:u32 LE][elem0][elem1]... (recursive)
 TYPE_OBJECT = 6  -> [6][count:u32 LE][key0_len:u32][key0_bytes][val0]... (recursive)
 TYPE_JSREF  = 7  -> [7][handle:i32 LE]                 (5 bytes)
 TYPE_IOREF  = 8  -> [8][handle:i32 LE]                 (5 bytes)
-TYPE_ERROR  = 9  -> [9][len:u32 LE][message bytes]     (5+N bytes)
+TYPE_ERROR  = 9  -> [9][len:u32 LE][message bytes][handle:i32 LE]
 ```
+
+Strings are UTF-8 on the wire. Io holds text with characters outside ASCII wide (UCS-2 or UCS-4), so C converts on the way out, and on the way in builds the Sequence as Io would hold a literal of the same text. `TYPE_IOREF` goes both ways: an Io object reaches JS as a proxy, and a proxy handed back to Io is sent as its handle and arrives as the object. An error from Io carries a handle to the Io Exception (0 if there is none); an error from JS carries 0.
 
 ### Calling convention
 
@@ -297,12 +301,12 @@ The bridge runs the Io handler and returns whatever it returns. A handler called
 ### Io -> JS (Io error during JS->Io call)
 
 1. C-side `io_send` calls `IoMessage_locals_performOn_` to dispatch the message
-2. If `state->errorRaised` is set afterward, C serializes `TYPE_ERROR` + "Io error" into `bridge_buf`, returns status 1
-3. JS-side `ioSend` deserializes the result — `TYPE_ERROR` produces an `Error` object
-4. JS checks the non-zero status and `throw`s the Error
+2. If `state->errorRaised` is set afterward, C serializes `TYPE_ERROR`, the exception's `error` text and a handle to the exception into `bridge_buf`, and returns status 1
+3. JS-side `ioSend` makes an `IoError` from it, and asks the exception for its `backTraceString` with a second send
+4. JS `throw`s the `IoError`
 5. Standard JS `try/catch` can handle it
 
-Both directions use `TYPE_ERROR` as the uniform transport. The error message string crosses the boundary; stack traces do not.
+Both directions use `TYPE_ERROR` as the uniform transport. An Io exception reaches JS with its message, its Io backtrace as text and the exception object. A JS error reaches Io with its message only.
 
 ---
 
@@ -365,7 +369,7 @@ if (IoJSBridge_markIoHandlesFunc) IoJSBridge_markIoHandlesFunc();
 |--------|-----------|---------|
 | `js_call` | `(handle, name_ptr, name_len, argc) -> int` | Property get or method call |
 | `js_get_prop` | `(handle, name_ptr, name_len) -> int` | Pure property get |
-| `js_set_prop` | `(handle, name_ptr, name_len) -> void` | Property set (value in bridge_buf) |
+| `js_set_prop` | `(handle, name_ptr, name_len) -> int` | Property set (value in bridge_buf) |
 | `js_call_func` | `(handle, argc) -> int` | Invoke handle as function |
 | `js_typeof` | `(handle, buf, sz) -> int` | Write typeof string |
 | `js_get_global` | `() -> int` | Handle for globalThis |
@@ -375,9 +379,12 @@ if (IoJSBridge_markIoHandlesFunc) IoJSBridge_markIoHandlesFunc();
 
 | Export | Purpose |
 |--------|---------|
-| `io_get_bridge_buf` | Pointer to shared 64KB buffer |
-| `io_get_bridge_buf_size` | Buffer size |
+| `io_get_bridge_buf` | Pointer to the shared buffer, as it is now |
+| `io_get_bridge_buf_size` | Its size now |
+| `io_bridge_reserve` | Make room for a value JS is about to write; returns the buffer |
 | `io_send` | Send message to Io object (args in bridge_buf) |
+| `io_start` | The same, run as a coroutine nothing waits on (`io.call` in JS is built on it) |
+| `io_abi_version` | A number that must equal the JS module's `ABI_VERSION` |
 | `io_release` | Release Io handle |
 | `io_get_lobby_handle` | Get handle to Io lobby |
 

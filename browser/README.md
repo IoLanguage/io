@@ -30,7 +30,8 @@ The VM is compiled as a WASM **reactor module** (`-mexec-model=reactor`) — ins
 | Export | Purpose |
 |--------|---------|
 | `io_init()` | Create and initialize the Io VM (call once) |
-| `io_get_input_buf()` | Pointer to 64KB input buffer in WASM memory |
+| `io_abi_version()` | A number the JS module checks, so a build that doesn't match it is refused |
+| `io_reserve_input(size)` | Make room for that much code; returns where to write it |
 | `io_eval_input()` | Evaluate the code in the input buffer |
 | `io_get_output()` | Pointer to captured output string |
 | `io_get_output_len()` | Length of captured output |
@@ -67,9 +68,43 @@ io.dispose();
 - Io never blocks the JS thread. An eval that waits (`wait(1)`, a JS Promise, an actor future) resolves when it finishes, and Io coroutines and `@` actors keep running between evals, driven by JS timers.
 - `io.eval(code, { onOutput })` also delivers the eval's output as it is produced: what it prints while it runs, then the rest when it ends. The pieces add up to `output`. The REPL uses this to show a long eval's output live.
 - `io.lobby` is a proxy for the Lobby: setting a property sets a slot, calling a method sends a message.
+- `await io.call(io.lobby, "name", ...args)` sends a message and resolves with the result once the Io code has finished, however long it waits; see below.
+- An Io exception from a call or a send is thrown as an `IoError`: `message` is the error text, `backtrace` is what Io prints for it (the error and the calls that led to it), and `ioError` is the Io Exception object.
+- `io.onExit(code => ...)` is called once if Io code calls `System exit`.
 - Each `Io.load()` makes an independent VM, so a page can run several.
 - `Io.load({ timeSlice: 50 })` keeps the page live during long-running code, and `io.interrupt()` stops an eval; see below.
 - With no argument, `Io.load()` loads `io_browser.wasm` from this folder.
+
+### Values across the bridge
+
+- Numbers, strings, booleans, `nil`/`null`, BigInts, Lists and arrays, Maps, and numeric Sequences and typed arrays are copied. Anything else crosses by reference: an Io object reaches JS as a proxy, a JS object reaches Io as a `JSObject`, and either goes back as itself.
+- A value can be any size. The buffer values cross in grows to fit, and source given to `eval` is not limited either. (Both were 64 KiB.)
+- Text is text on both sides. A JS string arrives as Io holds a literal of the same text, so `size` counts characters and the two compare equal; an Io string with characters outside ASCII reaches JS intact.
+- A value that can't be sent is an error on the side that sent it: a List or array that contains itself, one nested more than 64 deep, a JS Symbol, or more than 32 arguments in a call from Io to JS.
+- An error thrown by JS reaches Io as an exception whose error is `JS error: ` and the JS message, whether it came from a method, a property get or set, or a function call.
+- A proxy answers any property name with a function that sends that message, with one exception: `then` is `undefined`, so that a Promise can resolve to a proxy. To send an Io object `then`, use `io.send(proxy.__ioHandle, "then", ...)`.
+
+### Calling Io and waiting for the answer
+
+```js
+await io.eval('slowDouble := method(n, wait(0.1); n * 2)');
+const n = await io.call(io.lobby, "slowDouble", 21);   // 42, once the Io code has finished
+
+try {
+  await io.call(io.lobby, "noSuchMethod");
+} catch (e) {
+  e.message;     // "Object does not respond to 'noSuchMethod'"
+  e.backtrace;   // what Io prints for the error, as text
+}
+```
+
+- `io.lobby.slowDouble(21)` is a plain JS call: it returns what the Io code returns, and `null` as soon as the code waits. `io.call` returns a Promise for the result instead, so the code can wait on anything Io can wait on.
+- The target is any Io object as a proxy: `io.lobby`, or one an earlier call returned.
+- Each call runs as its own coroutine. Several can be in progress at once, alongside an eval, and they take turns wherever they wait. With a `timeSlice`, one that runs a long time is paused like any other code.
+- What a call prints goes to `onOutput` listeners, before the Promise settles (or into the output of an eval that is running).
+- A call rejects with an `IoError` if the code raises, including an exception after a wait, and if `interruptBackground()` stops it. It rejects with an ordinary `Error` if the VM exits or is disposed first.
+- A call whose code pauses with nothing due to wake it stays pending, since a later call may be what wakes it.
+- New in this release and lightly used so far. Measured in Node on Apple Silicon: about 29,000 calls a second for a method that adds two numbers, against 62,000 for the plain call.
 
 ### Coroutines and waiting
 
@@ -81,10 +116,11 @@ await io.eval('coroDoLater(loop(wait(1); "tick" println))');   // keeps running;
 ```
 
 - A JS call into Io from the event loop (`io.lobby.foo()`, an Io block used as an event handler or timer callback) may wait too. If it does, JS gets `null` straight away and the Io code finishes later.
-- An exception that ends a background coroutine is printed (to the eval in progress, or to `onOutput`). The coroutine sends itself `handleException(e)`, whose default prints; give a coroutine its own to do something else, or set it to nil to read `coro exception` yourself. An exception from a JS call into Io is thrown in JS and not printed, unless the Io code had waited, when JS already has `null`.
+- Output printed while no eval is running (by background coroutines, and by calls from JS) goes to `onOutput` listeners and is then dropped; the VM doesn't keep it.
+- An exception that ends a background coroutine is printed, once (to the eval in progress, or to `onOutput`). The coroutine sends itself `handleException(e)`, whose default prints; give a coroutine its own to do something else, or set it to nil to read `coro exception` yourself. An exception from a JS call into Io is thrown in JS and not printed, unless the Io code had waited, when JS already has `null`.
 - Code can't wait where its caller needs the result immediately: an Io block that JS calls synchronously during an Io call (`someArray map(block(...))`), or the comparison block given to `sortBy` or `sortInPlaceBy`, which runs inside the sort itself. Waiting there raises an Io exception. Loops (`for`, `while`, `loop`, `repeat`, `foreach` on a List, Map or Sequence), `map`, `select`, `detect`, `reduce`, `perform`, `do`, `lexicalDo`, `interpolate`, `sortInPlace(expression)`, `call evalArgAt`, the arguments of `list(...)` and an object's `init` can all wait.
 - An eval that is paused with nothing due to wake it (no coroutine, timer or Promise) fails with "nothing left to resume".
-- `System exit` ends the VM, whichever coroutine calls it. The eval in progress resolves with status 1 and "the Io VM has exited (System exit, code N)", later evals resolve with status -1 and the same message, calls into Io (`io.lobby.foo()`) throw, and background coroutines stop. `io.exitCode` is the code, or null while the VM is alive. Nothing happens to the page or the Node process; call `Io.load()` for a new VM.
+- `System exit` ends the VM, whichever coroutine calls it. The eval in progress resolves with status 1 and "the Io VM has exited (System exit, code N)", later evals resolve with status -1 and the same message, calls into Io (`io.lobby.foo()`) throw, and background coroutines stop. `io.exitCode` is the code, or null while the VM is alive, and `io.onExit(listener)` calls `listener(code)` when it happens. Calls made with `io.call` that are still waiting reject. Nothing happens to the page or the Node process; call `Io.load()` for a new VM.
 
 ### Long-running code and Stop
 

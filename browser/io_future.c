@@ -2,6 +2,7 @@
 // Created automatically when a JS call returns a thenable.
 // Provides await, isReady, state introspection.
 
+#include <stdlib.h>
 #include "IoState.h"
 #include "IoObject.h"
 #include "IoSeq.h"
@@ -82,8 +83,24 @@ IO_METHOD(IoObject, Future_rawAwait) {
 	}
 
 	if (data->state == FUTURE_REJECTED) {
-		IoState_error_(IOSTATE, m, "Future rejected: %s",
-			data->value && ISSEQ(data->value) ? CSTRING(data->value) : "unknown error");
+		// The reason is a string from JS, which is held wide if it has
+		// characters outside ASCII
+		size_t len = 0;
+		void *owned = NULL;
+		const unsigned char *text = data->value && ISSEQ(data->value)
+			? IoJSBridge_seqAsUTF8(data->value, &len, &owned) : NULL;
+
+		char *reason = text ? malloc(len + 1) : NULL;
+
+		if (reason) {
+			memcpy(reason, text, len);
+			reason[len] = '\0';
+			IoState_error_(IOSTATE, m, "Future rejected: %s", reason);
+		} else {
+			IoState_error_(IOSTATE, m, "Future rejected: unknown error");
+		}
+		free(reason);
+		free(owned);
 		return IONIL(self);
 	}
 

@@ -62,6 +62,37 @@ BacktraceTest := UnitTest clone do(
 		assertFalse(s containsSeq("nothing on stack"))
 	)
 
+	// An exception's own backTraceString is what its coroutine's gives for
+	// it, and stays that when the coroutine has since raised another.
+	testExceptionBackTraceString := method(
+		e := try(Thing outer(1))
+		s := e backTraceString
+		assertTrue(s beginsWithSeq("\n  Exception: "))
+		assertTrue(s containsSeq("  ---------\n"))
+		assertTrue(s containsSeq("Thing inner"))
+		assertTrue(s containsSeq("Thing outer"))
+		assertEquals(e coroutine backTraceString, s)
+	)
+
+	testExceptionBackTraceStringOutlivesALaterException := method(
+		first := nil
+		second := nil
+		c := coroFor(
+			first = try(Exception raise("first"))
+			Exception raise("second")
+		)
+		c handleException := nil
+		c run
+		second = c exception
+		assertEquals("second", second error)
+		assertTrue(second backTraceString containsSeq("Exception: second"))
+		assertTrue(first backTraceString containsSeq("Exception: first"))
+	)
+
+	testNeverRaisedBackTraceString := method(
+		assertTrue(Exception clone setError("unraised") backTraceString containsSeq("nothing on stack"))
+	)
+
 	testCoroutineErrorHasItsOwnTrace := method(
 		o := Object clone
 		o caught := nil

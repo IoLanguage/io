@@ -317,26 +317,12 @@ Coroutine do(
 		Coroutine setInException(true)
 		buf := Sequence clone
 
-		//writeln("backTraceString 1\n")
 		if(getSlot("CGI") != nil and CGI isInWebScript, buf appendSeq("<code>"))
 
-		if(exception, buf appendSeq("\n  ", exception type, ": ", exception error, "\n"))
-
-		//writeln("backTraceString 2\n")
-		traceLines := if(exception, exception stackTraceLines, list())
-		if(traceLines size > 0) then(
-			buf appendSeq("  ---------\n")
-			traceLines foreach(line, buf appendSeq("  ", line, "\n"))
-			buf appendSeq("\n")
-		) else(
-			buf appendSeq("  ---------\n")
-			if(exception and exception caughtMessage,
-				m := exception caughtMessage
-				buf appendSeq("  message '" .. m name .. "' in '" .. m label .. "' on line " .. m lineNumber .. "\n")
-				buf appendSeq("\n")
-			,
-				buf appendSeq("  nothing on stack\n")
-			)
+		if(exception,
+			buf appendSeq(exception backTraceString)
+		,
+			buf appendSeq("  ---------\n  nothing on stack\n")
 		)
 
 		Coroutine setInException(false)
@@ -634,8 +620,9 @@ MyErrorType := Error clone
 			atTop = false
 			file := m label lastPathComponent
 			// The host's own frames: the command line, or the browser's eval
+			// or its call from JS
 			if(file == "CLI.io" or m label == "IoState_runCLI()", break)
-			if(m name == "hostEval" and typeName == "Scheduler", break)
+			if(typeName == "Scheduler" and(m name == "hostEval" or(m name == "hostCall")), break)
 			// The VM shuffling a statement's operators just before running it;
 			// a compile error raised there already names the statement.
 			if(m name == "opShuffle" and m label == "[unlabeled]", continue)
@@ -676,6 +663,32 @@ MyErrorType := Error clone
 	pass := method(
 		//doc Exception pass Pass the exception up the stack.
 		Scheduler currentCoroutine raiseException(self)
+	)
+
+	backTraceString := method(
+		/*doc Exception backTraceString
+		Returns what showStack prints for this exception: its type and
+		error, then the calls that led to it, innermost first. It describes
+		this exception whatever its coroutine has raised since, which
+		<tt>coroutine backTraceString</tt> does not.
+		*/
+		buf := Sequence clone
+		buf appendSeq("\n  ", self type, ": ", self error, "\n")
+		traceLines := self stackTraceLines
+		buf appendSeq("  ---------\n")
+		if(traceLines size > 0,
+			traceLines foreach(line, buf appendSeq("  ", line, "\n"))
+			buf appendSeq("\n")
+		,
+			if(self caughtMessage,
+				m := self caughtMessage
+				buf appendSeq("  message '" .. m name .. "' in '" .. m label .. "' on line " .. m lineNumber .. "\n")
+				buf appendSeq("\n")
+			,
+				buf appendSeq("  nothing on stack\n")
+			)
+		)
+		buf
 	)
 
 	showStack := method(
