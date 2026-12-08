@@ -85,6 +85,9 @@ IOVM_API IoObject *IoObject_activateFunc(IoObject *self, IoObject *target,
                                          IoObject *locals, IoMessage *m,
                                          IoObject *slotContext);
 
+IOVM_API void IoObject_setWatchedSlot_to_(IoObject *self, IoSymbol *slotName,
+                                          IoObject *value)
+    __attribute__((cold, noinline));
 IOVM_API void IoObject_setSlot_to_(IoObject *self, IoSymbol *slotName,
                                    IoObject *value);
 
@@ -226,6 +229,8 @@ IOVM_API IO_METHOD(IoObject, doFile);
 
 IOVM_API IO_METHOD(IoObject, setIsActivatableMethod);
 IOVM_API IO_METHOD(IoObject, isActivatableMethod);
+IOVM_API IO_METHOD(IoObject, setWatchesSlotsMethod);
+IOVM_API IO_METHOD(IoObject, watchesSlotsMethod);
 
 // eval
 

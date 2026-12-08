@@ -1,6 +1,6 @@
 # Io — Full Documentation
 
-Site build: Io · 2026-12-07 · 5ea966ff
+Site build: Io · 2026-12-08 · f12b2a8e
 
 Io is a dynamic, prototype-based language built on a few simple ideas taken from Smalltalk (all values are objects), Self (prototypes, not classes), NewtonScript (differential inheritance), Act1 (actors and futures for concurrency), Lisp (code is a runtime-inspectable message tree), and Lua (small and embeddable).
 
@@ -7260,11 +7260,12 @@ Io uses date-based versioning. This page collects the notable changes of the las
 
 ## Unreleased
 
-*On `master`, not yet tagged.* Follow-ups to the lookup cache fix in `2026.12.07`.
+*On `master`, not yet tagged.* Follow-ups to the lookup cache fix in `2026.12.07`, and a first, experimental hook on slot writes.
 
 - **A renamed message looks up its new name** — a message whose name was changed with `setName` after it had run kept the lookup cache entry made for its old name. In `2026.12.07` the next send could then read the slot from an object further up the proto chain than the right one; earlier releases returned the old name’s value. The entry is now dropped when the name changes.
 - **A proto added to a method’s locals does not stay for later calls** — the locals object of a finished call is reused for later calls. If the method had changed its locals’ proto list (`thisLocalContext prependProto(x)`, `appendProto`, `setProto`), the change stayed, and a later call of any method that was handed those locals inherited from `x`. Locals whose proto list was changed are no longer reused.
 - **Calling a method of `self` by its bare name is faster** — a name sent with no target is looked up on the method’s locals first and then on `self`. A message now remembers that its name is not in the locals proto, so only the locals’ own slots are checked before the lookup goes on to `self`. Measured with wasmtime on Apple Silicon: a loop of bare-name calls is about 12% faster, the slot access and block activation benchmarks are about 17% higher, and object creation gains 1 to 2%, which is part of what the `2026.12.07` fix cost.
+- **Experimental: an object can watch its own slots** — after `obj setWatchesSlots(true)`, each write to one of `obj`’s slots (`:=`, `=`, `newSlot` and its setters, and writes the VM makes) is followed by the message `slotChanged(name, oldValue, newValue)` to `obj`, if it has such a slot. Clones made afterwards watch too. This is the first step towards change notification and saving objects without code to do it; the names and the details may change. An object that doesn’t watch pays nothing measurable. Limits for now: `removeSlot` is not reported, the locals of a method can’t watch, and in browsers and Node the handler can’t wait.
 
 ## 2026.12.07 — Each object gets its own method from the lookup cache
 

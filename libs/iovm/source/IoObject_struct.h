@@ -64,6 +64,8 @@ struct IoObjectData {
     unsigned int isProto : 1; // set once the object has been put in another
                               // object's protos; adding or removing a slot
                               // on it can then change what a lookup finds
+    unsigned int watchesSlots : 1; // each write to one of its slots sends it
+                                   // slotChanged (Object setWatchesSlots)
     // unsigned int isPObject : 1;        // check before type tests?
 };
 
@@ -133,6 +135,9 @@ struct IoObjectData {
 
 #define IoObject_isProto_(self, v) IoObject_deref(self)->isProto = v;
 #define IoObject_isProto(self) (IoObject_deref(self)->isProto)
+
+#define IoObject_watchesSlots_(self, v) IoObject_deref(self)->watchesSlots = v;
+#define IoObject_watchesSlots(self) (IoObject_deref(self)->watchesSlots)
 
 #define IoObject_isLocals_(self, v) IoObject_deref(self)->isLocals = v;
 #define IoObject_isLocals(self) (IoObject_deref(self)->isLocals)

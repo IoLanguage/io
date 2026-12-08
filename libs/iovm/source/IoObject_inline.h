@@ -266,8 +266,9 @@ IOINLINE void IoObject_slots_at_put_(IoObject *self, PHash *slots, void *k,
     }
 }
 
-IOINLINE void IoObject_inlineSetSlot_to_(IoObject *self, IoSymbol *slotName,
-                                         IoObject *value) {
+// The write itself, with no slotChanged message.
+IOINLINE void IoObject_rawWriteSlot_to_(IoObject *self, IoSymbol *slotName,
+                                        IoObject *value) {
     IoObject_createSlotsIfNeeded(self);
 
 #ifdef COLLECTOR_USE_REFCOUNT
@@ -287,6 +288,19 @@ IOINLINE void IoObject_inlineSetSlot_to_(IoObject *self, IoSymbol *slotName,
 #endif
 
     IoObject_isDirty_(self, 1);
+}
+
+// Every slot write by name comes through here: setSlot, updateSlot and
+// newSlot from Io, IoObject_setSlot_to_ from C. An object that watches its
+// slots (Object setWatchesSlots) is sent slotChanged after the write; for
+// any other object the cost is this one test.
+IOINLINE void IoObject_inlineSetSlot_to_(IoObject *self, IoSymbol *slotName,
+                                         IoObject *value) {
+    if (__builtin_expect(IoObject_watchesSlots(self), 0)) {
+        IoObject_setWatchedSlot_to_(self, slotName, value);
+        return;
+    }
+    IoObject_rawWriteSlot_to_(self, slotName, value);
 }
 
 IOINLINE_RECURSIVE IoObject *IoObject_rawGetSlot_context_(IoObject *self,

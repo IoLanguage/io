@@ -41,7 +41,8 @@ turned out.
 ### Recommended next
 
 Updated 2026-12-08. Everything on master is released as `2026.12.07`,
-except the lookup follow-ups (see "Recently done").
+except the lookup follow-ups and the first version of the slot-write
+hook (see "Recently done").
 Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
@@ -213,6 +214,53 @@ intentions, recorded so that nearer work doesn't close them off.
     `bench/micro.io` did not move (about 7.1 and 5.2 million a second
     before and after). The hook's test would be a second bit in the
     same word.
+
+    A first version is built (2026-12-08, not yet released), on the two
+    choices Steve agreed to that day ("Those sound good"): a flag on
+    the object, copied to its clones, and one message after the write.
+    The names are Claude's placeholders and Steve's to change.
+    - `obj setWatchesSlots(true)` sets the flag; `obj watchesSlots`
+      reads it. After each write to one of its slots the object is
+      sent `slotChanged(name, oldValue, newValue)`, if it has such a
+      slot. `oldValue` is what the name gave before the write, so the
+      inherited value the first time, or nil.
+    - The test is in `IoObject_inlineSetSlot_to_`, so `setSlot`,
+      `updateSlot`, `newSlot` and its setters, and writes from C (the
+      `type` slot that `Name := Object clone` sets, for one) are all
+      covered.
+    - Measured (wasmtime, Apple Silicon) against the same tree without
+      it: nothing moves for an unwatched object. Updating an object's
+      slot 0.428 s and 0.429 s for two million; a local 0.311 and
+      0.313; `:=` on a local 0.320 and 0.321; clone and write 0.728
+      and 0.727; `bench/micro.io` and the mixed workload within half a
+      percent. A watched object with no handler pays 13% on a write.
+      With an empty handler a write costs about 1.3 microseconds, six
+      times a plain one: a message is made for each notice and the
+      handler runs as a nested eval.
+    - One thing the measurement decided: the test did cost 2 to 4% on
+      a loop of local updates (`a = 1`), and only there. So a method's
+      locals can't watch (`setWatchesSlots` refuses them) and that
+      path skips the test.
+    - What this version does not do, each a decision still to make:
+      - The handler runs as a nested eval, so in a JavaScript host it
+        can't wait or switch coroutines, like a `sortBy` comparison.
+        Running it as a frame of the eval loop would lift that.
+      - A handler that writes the same object is told of that write
+        too. One that does so without end is stopped by the limit on
+        nested evals (an exception `try` can catch); there is no rule
+        against re-entry.
+      - A write of the same value is still reported.
+      - `removeSlot` says nothing. A `for` loop run with a watched
+        object as its context (`obj do(for(i, 1, 3, ...))`) reports
+        its counter once, when the slot is made; the later steps are
+        written straight into the slot table. A `foreach` variable
+        is reported each time.
+      - There is no will-change message, so nothing can refuse a
+        write. That belongs with transactions (below).
+      - The mutating primitives (List `append` and the rest) are the
+        other half and are not started.
+      - `isDirty` is left as it was.
+    - Tests: `SlotWatchTest.io`, 17 tests.
   - **A pool and an owner are the same thing.** In strvct a pool is one
     document, and it is already the unit of sync, of permission and of
     lifecycle; a reference from one pool into another "keeps nothing
@@ -593,6 +641,10 @@ Housekeeping:
 
 ### Recently done
 
+- **A hook on slot writes, first version** (not yet released;
+  2026-12-08): `setWatchesSlots` and `slotChanged`. Experimental; see
+  "A hook on slot writes" under "A closer look at strvct" for what
+  it does, what it measured and what is left open.
 - **Lookup follow-ups** (not yet released; 2026-12-08). Three things
   from a second pass over the lookup path:
   - A message remembers that its name is not in the locals proto
