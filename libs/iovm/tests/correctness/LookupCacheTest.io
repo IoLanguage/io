@@ -208,6 +208,53 @@ LookupCacheTest := UnitTest clone do(
 		assertEquals(list("P1", "P2"), r)
 	)
 
+	// --- a name sent with no target: the locals first, then self ---
+
+	testBareNameThenALocalOfThatName := method(
+		P := Object clone do(
+			v := "self"
+			run := method(r := list; 3 repeat(r append(v); v := "local"); r)
+		)
+		assertEquals(list("self", "local", "local"), P run)
+		assertEquals("self", P v)
+	)
+
+	testBareNameAfterASlotIsAddedToTheLocalsProto := method(
+		o := Object clone do(lookupCacheTestName := "self"; get := method(lookupCacheTestName))
+		r := list(o get)
+		Locals lookupCacheTestName := "locals"
+		r append(o get)
+		Locals removeSlot("lookupCacheTestName")
+		r append(o get)
+		assertEquals(list("self", "locals", "self"), r)
+	)
+
+	testBareNameWhenTheLocalsHaveAnotherProto := method(
+		X := Object clone do(w := "X")
+		o := Object clone do(
+			w := "self"
+			get := method(extra, if(extra, thisLocalContext prependProto(extra)); w)
+			other := method(w)
+		)
+		// The locals of one call are reused for later calls, but not once
+		// their proto list has been changed
+		assertEquals(list("self", "X", "self", "self"),
+			list(o get(nil), o get(X), o get(nil), o other))
+	)
+
+	// --- the message itself changes ---
+
+	testRenamedMessageLooksUpItsNewName := method(
+		P := Object clone do(a := "Pa"; b := "Pb")
+		Q := P clone do(b := "Qb")
+		t := Q clone
+		m := message(a)
+		r := list(t doMessage(m))
+		m setName("b")
+		r append(t doMessage(m))
+		assertEquals(list("Pa", "Qb"), r)
+	)
+
 	// --- a clone that has no slot table of its own shares its proto's ---
 
 	testRemoveAllSlotsOnAFreshCloneLeavesItsProto := method(

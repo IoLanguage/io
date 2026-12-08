@@ -40,7 +40,8 @@ turned out.
 
 ### Recommended next
 
-Updated 2026-12-07. Everything on master is released as `2026.12.07`.
+Updated 2026-12-08. Everything on master is released as `2026.12.07`,
+except the lookup follow-ups (see "Recently done").
 Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
@@ -592,6 +593,32 @@ Housekeeping:
 
 ### Recently done
 
+- **Lookup follow-ups** (not yet released; 2026-12-08). Three things
+  from a second pass over the lookup path:
+  - A message remembers that its name is not in the locals proto
+    (`localsMissVersion`, valid while `slotVersion` is unchanged), so a
+    name sent with no target checks only the locals' own slots before
+    going on to `self`, and goes there without a trip round the eval
+    loop. Measured (wasmtime, Apple Silicon), against `2026.12.07`: a
+    loop of bare-name calls 0.287 s to 0.251 s; `bench/micro.io`
+    slotAccesses 8.2 to 9.6 M/s and blockActivations 7.8 to 9.1 M/s;
+    instantiations 1.71 to 1.73 M/s (1.82 before the cache fix, so most
+    of that cost remains: the locals' own slots and the `self` slot
+    still have to be read); the mixed workload 1.32 s to 1.29-1.31 s.
+  - A fault left by the `2026.12.07` fix: a message renamed with
+    `setName` after it had run kept the cache entry for its old name,
+    so the next send could read the slot from the wrong object in the
+    chain. Before that fix it returned the old name's value.
+    `IoMessage_rawSetName_` now drops the entry.
+  - An older fault, found by a test written for the first item: a
+    method that changed its locals' proto list (`thisLocalContext
+    prependProto(x)`) left the change on the pooled locals object, and
+    later calls of any method inherited from `x`. Such locals are no
+    longer returned to the pool. Not looked at: other flags a method
+    can set on its locals (`setIsActivatable`), which the pool does
+    not reset either.
+  - Tests: four more in `LookupCacheTest.io` (27); two of them fail on
+    `2026.12.07`.
 - **The lookup cache gave one object another's method** (released
   `2026.12.07`; found 2026-12-04 while reading the slot-write code for the
   hook under "A closer look at strvct"). Each message caches where its
@@ -620,7 +647,8 @@ Housekeeping:
     through `self`: the lookup on the locals has to miss before `self`
     is tried, and the old cache skipped that, which is what gave the
     wrong `self`. Remembering on the message that a name is not in the
-    locals proto would win some of it back; not done (Claude's note).
+    locals proto wins some of it back; done afterwards (the entry
+    above).
   - Tests: `LookupCacheTest.io`, 23 tests, 11 of which fail on
     `2026.12.04`.
 - **An exception that ends a coroutine is printed** (released `2026.12.07`):

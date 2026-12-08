@@ -199,6 +199,8 @@ if (target's only proto matches && slotVersion matches && no local shadow)
 
 The cache stores `(proto, context, version)`: the target's proto and the object the slot was found in. It only caches proto-chain hits, and the value is read from the context on each hit, so changing a slot's value needs no invalidation. `slotVersion` is bumped only by a change that can move a lookup: a slot added to or removed from an object that is some object's proto, a change to a proto list, or `become`. A local-slot shadow guard covers a target that has its own slot of that name (e.g., `false.isTrue` shadowing `Object.isTrue`).
 
+A message also remembers a miss on a method's locals (`localsMissVersion`). A name sent with no target is looked up on the locals first, and most such names are not there or in the locals proto; while `slotVersion` is unchanged, the next lookup checks only the locals' own slots and then goes on to `self`. Renaming a message (`setName`) clears both.
+
 Until December 2026 the cache was keyed on the target's tag and stored the slot's value. Every plain object shares one tag, so two objects with different protos at one call site could get the same method. This was fixed in `2026.12.07`; see its release notes.
 
 ### Special Form Detection
