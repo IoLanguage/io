@@ -110,6 +110,14 @@ make check-browser-node   # the module in Node (no browser)
 make check-browser        # that, plus test.html in headless Chromium via Playwright
 ```
 
+`make check-browser` installs the `playwright` module if it is missing, and Playwright then wants its own Chromium build. To use a Chromium or Chrome that is already installed, set `IO_CHROMIUM` to its path:
+
+```bash
+IO_CHROMIUM=/path/to/chrome make check-browser
+```
+
+CI runs both.
+
 ## Files
 
 - `io_browser.c` — C entry point with exported functions

@@ -66,6 +66,15 @@ jobs:
       - name: Test browser JS module (Node)
         run: make check-browser-node
 
+      - name: Install Chromium for the page test
+        run: |
+          npm install --no-save playwright@1.65.2
+          npx playwright install --with-deps --only-shell chromium
+
+      - name: Test browser page (headless Chromium)
+        run: node browser/run_tests.mjs
+        timeout-minutes: 5
+
       - name: Test npm package
         run: make check-npm-package
 
