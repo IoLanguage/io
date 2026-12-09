@@ -40,9 +40,7 @@ turned out.
 
 ### Recommended next
 
-Updated 2026-12-08. Everything on master is released as `2026.12.07`,
-except the JS bridge work and the lookup follow-ups (see "Recently
-done").
+Updated 2026-12-09. Everything on master is released as `2026.12.09`.
 Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
@@ -594,8 +592,8 @@ Housekeeping:
 
 ### Recently done
 
-- **The JS bridge, after its first outside user** (not yet released;
-  2026-12-08). Discussion #582 is from someone who built a Node worker
+- **The JS bridge, after its first outside user** (released
+  `2026.12.09`). Discussion #582 is from someone who built a Node worker
   pool on `@iolanguage/io` and listed what they had to work around.
   Each item was a fault or a gap in the module, and reproducing them
   turned up more. This is Direction's "build for a real use": none of
@@ -673,7 +671,7 @@ Housekeeping:
       own; the embed component still uses the VM's.
   - Tests: 15 more in `browser/test/vm.test.mjs` (55), 4 more Io tests
     (460), the npm package test calls `io.call`.
-- **Lookup follow-ups** (not yet released; 2026-12-08). Three things
+- **Lookup follow-ups** (released `2026.12.09`). Three things
   from a second pass over the lookup path:
   - A message remembers that its name is not in the locals proto
     (`localsMissVersion`, valid while `slotVersion` is unchanged), so a
