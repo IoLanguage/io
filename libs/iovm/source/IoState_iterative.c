@@ -818,7 +818,15 @@ IoObject *IoState_evalLoop_(IoState *state) {
             // slotVersion (IoObject_lookupChanged). The value is read from
             // the context each time, so the cache never hands back an old
             // value. Hits on the target itself are not cached.
+            //
+            // A name sent with no target is looked up on the method's
+            // locals first, and most such names (a method of self, an
+            // inherited slot) are not there, nor in the locals proto. The
+            // message remembers that miss too (localsMissVersion), so the
+            // next time only the locals' own slots are checked before the
+            // lookup goes on to self.
             IoObject **targetProtos = IoObject_protos(fd->target);
+            int notInLocals = 0;
 
             slotValue = NULL;
             if (lookupMd->inlineCacheVersion == state->slotVersion &&
@@ -830,8 +838,18 @@ IoObject *IoState_evalLoop_(IoState *state) {
                 slotContext = lookupMd->inlineCacheContext;
                 slotValue = (IoObject *)PHash_at_(IoObject_slots(slotContext),
                                                   messageName);
+            } else if (lookupMd->localsMissVersion == state->slotVersion &&
+                       IoObject_isLocals(fd->target) &&
+                       targetProtos[0] == state->localsProto &&
+                       targetProtos[1] == NULL) {
+                if (IoObject_ownsSlots(fd->target)) {
+                    slotValue = (IoObject *)PHash_at_(
+                        IoObject_slots(fd->target), messageName);
+                    slotContext = fd->target;
+                }
+                notInLocals = !slotValue;
             }
-            if (!slotValue) {
+            if (!slotValue && !notInLocals) {
                 slotValue = IoObject_rawGetSlot_context_(fd->target, messageName,
                                                         &slotContext);
                 // The message marks both objects (IoMessage_mark). The
@@ -842,6 +860,10 @@ IoObject *IoState_evalLoop_(IoState *state) {
                     lookupMd->inlineCacheProto = targetProtos[0];
                     lookupMd->inlineCacheContext = slotContext;
                     lookupMd->inlineCacheVersion = state->slotVersion;
+                } else if (!slotValue && IoObject_isLocals(fd->target) &&
+                           targetProtos[0] == state->localsProto &&
+                           targetProtos[1] == NULL) {
+                    lookupMd->localsMissVersion = state->slotVersion;
                 }
             }
 
@@ -858,8 +880,10 @@ IoObject *IoState_evalLoop_(IoState *state) {
                 IoObject *scope = IoObject_rawGetSlot_(fd->target,
                                                        state->selfSymbol);
                 if (scope) {
+                    // Retry the lookup on the scope. Nothing has run since
+                    // the top of the loop, so go straight back.
                     fd->target = scope;
-                    // Retry lookup on the scope (stays in LOOKUP_SLOT)
+                    goto lookup_slot;
                 } else {
                     // No scope — use regular forward
                     state->needsControlFlowHandling = 0;
@@ -1367,10 +1391,15 @@ IoObject *IoState_evalLoop_(IoState *state) {
             // keeps it as its scope, a coroutine as its runLocals, a slot
             // or list may hold it (IoObject_addingRef_ records all of
             // those), or it is this frame's own result. Recycling it then
-            // would wipe slots that are still in use.
+            // would wipe slots that are still in use. Locals whose proto
+            // list the method changed (thisLocalContext prependProto and
+            // the like) are not reused either: the next method to get
+            // them would inherit from that proto.
             if (fd->blockLocals &&
                 !IoObject_localsEscaped(fd->blockLocals) &&
                 result != fd->blockLocals &&
+                IoObject_protos(fd->blockLocals)[0] == state->localsProto &&
+                IoObject_protos(fd->blockLocals)[1] == NULL &&
                 state->blockLocalsPoolSize < BLOCK_LOCALS_POOL_MAX) {
                 state->blockLocalsPool[state->blockLocalsPoolSize++] =
                     fd->blockLocals;

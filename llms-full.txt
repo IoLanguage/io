@@ -1,6 +1,6 @@
 # Io — Full Documentation
 
-Site build: Io · 2026-12-07 · 5ea966ff
+Site build: Io · 2026-12-08 · f12b2a8e
 
 Io is a dynamic, prototype-based language built on a few simple ideas taken from Smalltalk (all values are objects), Self (prototypes, not classes), NewtonScript (differential inheritance), Act1 (actors and futures for concurrency), Lisp (code is a runtime-inspectable message tree), and Lua (small and embeddable).
 
@@ -6130,6 +6130,8 @@ if (target's only proto matches && slotVersion matches && no local shadow)
 
 The cache stores `(proto, context, version)`: the target's proto and the object the slot was found in. It only caches proto-chain hits, and the value is read from the context on each hit, so changing a slot's value needs no invalidation. `slotVersion` is bumped only by a change that can move a lookup: a slot added to or removed from an object that is some object's proto, a change to a proto list, or `become`. A local-slot shadow guard covers a target that has its own slot of that name (e.g., `false.isTrue` shadowing `Object.isTrue`).
 
+A message also remembers a miss on a method's locals (`localsMissVersion`). A name sent with no target is looked up on the locals first, and most such names are not there or in the locals proto; while `slotVersion` is unchanged, the next lookup checks only the locals' own slots and then goes on to `self`. Renaming a message (`setName`) clears both.
+
 Until December 2026 the cache was keyed on the target's tag and stored the slot's value. Every plain object shares one tag, so two objects with different protos at one call site could get the same method. This was fixed in `2026.12.07`; see its release notes.
 
 ### Special Form Detection
@@ -7258,7 +7260,7 @@ Io uses date-based versioning. This page collects the notable changes of the las
 
 ## Unreleased
 
-*On `master`, not yet tagged.* Faults in how values cross between Io and JavaScript in the browser and Node build (`@iolanguage/io`), and a way to call Io from JavaScript and wait for the answer. Most of these were reported by a user building a Node worker pool on the package ([discussion #582](https://github.com/IoLanguage/io/discussions/582)); the rest turned up while reproducing them. The command line and the component for other languages are not affected, except for the last two items.
+*On `master`, not yet tagged.* Faults in how values cross between Io and JavaScript in the browser and Node build (`@iolanguage/io`), and a way to call Io from JavaScript and wait for the answer. Most of these were reported by a user building a Node worker pool on the package ([discussion #582](https://github.com/IoLanguage/io/discussions/582)); the rest turned up while reproducing them. The command line and the component for other languages are not affected by these, except for the last two items under New. The lookup items at the end affect every build.
 
 **Fixed**
 
@@ -7284,6 +7286,14 @@ Io uses date-based versioning. This page collects the notable changes of the las
 - **`Exception backTraceString`** — the text `showStack` prints for an exception, from the exception itself. `coroutine backTraceString` describes whatever the coroutine raised last.
 - **`performWithArgList` forwards the message it was given** — for a name the receiver has no slot for, it forwarded itself, so the error said the object does not respond to `performWithArgList` and a `forward` method saw that name and the wrong arguments. It now behaves as `perform` does.
 Measured in Node on Apple Silicon, against `2026.12.07`: a call from JS into Io (about 62,000 a second with two numbers, 46,000 with a 10,000-character string), a call from Io into JS and an eval all take the same time as before. `io.call` manages about 29,000 a second for a method that adds two numbers.
+
+**Lookup**
+
+Follow-ups to the lookup cache fix in `2026.12.07`.
+
+- **A renamed message looks up its new name** — a message whose name was changed with `setName` after it had run kept the lookup cache entry made for its old name. In `2026.12.07` the next send could then read the slot from an object further up the proto chain than the right one; earlier releases returned the old name’s value. The entry is now dropped when the name changes.
+- **A proto added to a method’s locals does not stay for later calls** — the locals object of a finished call is reused for later calls. If the method had changed its locals’ proto list (`thisLocalContext prependProto(x)`, `appendProto`, `setProto`), the change stayed, and a later call of any method that was handed those locals inherited from `x`. Locals whose proto list was changed are no longer reused.
+- **Calling a method of `self` by its bare name is faster** — a name sent with no target is looked up on the method’s locals first and then on `self`. A message now remembers that its name is not in the locals proto, so only the locals’ own slots are checked before the lookup goes on to `self`. Measured with wasmtime on Apple Silicon: a loop of bare-name calls is about 12% faster, the slot access and block activation benchmarks are about 17% higher, and object creation gains 1 to 2%, which is part of what the `2026.12.07` fix cost.
 
 ## 2026.12.07 — Each object gets its own method from the lookup cache
 

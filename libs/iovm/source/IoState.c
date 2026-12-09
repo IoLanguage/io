@@ -329,7 +329,7 @@ void IoState_new_atAddress(void *address) {
         // object; past that the VM traps and cannot be recovered.
         self->maxNestedEvalDepth = 50;
         self->errorRaised = 0;
-        self->slotVersion = 0;
+        self->slotVersion = 1; // 0 means "not known" in a message's cache
 
         IoState_clearRetainStack(self);
 

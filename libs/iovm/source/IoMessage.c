@@ -398,6 +398,9 @@ Installs the message's name symbol with IOREF retention.
 */
 void IoMessage_rawSetName_(IoMessage *self, IoObject *v) {
     DATA(self)->name = v ? IOREF(v) : NULL;
+    // The lookup cache is for the old name
+    DATA(self)->inlineCacheProto = NULL;
+    DATA(self)->localsMissVersion = 0;
 }
 
 /*cdoc Message IoMessage_rawSetLabel_(self, v)

@@ -60,6 +60,11 @@ typedef struct {
     IoObject *inlineCacheProto;      // The target's proto when filled (NULL = empty)
     IoObject *inlineCacheContext;    // The object the slot was found in
     uint64_t inlineCacheVersion;     // slotVersion when filled
+    // slotVersion when this name was last looked for in the locals proto
+    // (state->localsProto) and not found. While it matches, a lookup on
+    // a method's locals checks only the locals' own slots before going
+    // on to self. 0 = not known (slotVersion starts at 1).
+    uint64_t localsMissVersion;
 
     IoSymbol *label;
 } IoMessageData;
