@@ -805,5 +805,47 @@
 			"nsieve6": 0.616,
 			"cheapconc50": 5.113
 		}
+	},
+	{
+		"date": "2026-12-09",
+		"commit": "e26b2784",
+		"machine": "github-ci",
+		"ioVersion": "2026.12.07-5-ge26b2784",
+		"metrics": {
+			"localAccesses": 32.928,
+			"localSets": 8.017,
+			"slotAccesses": 19.541,
+			"slotSets": 5.3,
+			"blockActivations": 15.276,
+			"instantiations": 1.719,
+			"cfuncActivations": 17.079,
+			"coroutineSwitches": 0.154,
+			"vectorGflops": 2.885,
+			"binarytrees10": 1.424,
+			"nbody50k": 2.466,
+			"nsieve6": 0.611,
+			"cheapconc50": 4.924
+		}
+	},
+	{
+		"date": "2026-12-09",
+		"commit": "22c00c1f",
+		"machine": "github-ci",
+		"ioVersion": "2026.12.07-9-g22c00c1f",
+		"metrics": {
+			"localAccesses": 43.039,
+			"localSets": 10.496,
+			"slotAccesses": 32.191,
+			"slotSets": 6.721,
+			"blockActivations": 22.699,
+			"instantiations": 2.243,
+			"cfuncActivations": 20.046,
+			"coroutineSwitches": 0.19,
+			"vectorGflops": 3.495,
+			"binarytrees10": 1.199,
+			"nbody50k": 1.935,
+			"nsieve6": 0.497,
+			"cheapconc50": 4.043
+		}
 	}
 ]

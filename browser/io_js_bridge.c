@@ -17,6 +17,9 @@
 #include "IoBigInt.h"
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <stddef.h>
 
 // ---- Proto ID ----
 
@@ -33,15 +36,91 @@ static IoObject *IoJSObject_rawClone(IoObject *proto);
 #define IS_JSOBJECT(self) IoObject_hasCloneFunc_(self, (IoTagCloneFunc *)IoJSObject_rawClone)
 
 // ---- Bridge buffer ----
+//
+// Values cross between Io and JS as bytes in this buffer. It grows to fit
+// what is sent, so the size of a value is limited only by memory. A buffer
+// that one large value left big is given back when the next value starts.
+//
+// Growing moves the buffer, so nothing here keeps a pointer into it across
+// a call that can write to it: writers and readers work with offsets.
 
-#define BRIDGE_BUF_SIZE (64 * 1024)
-static unsigned char bridge_buf[BRIDGE_BUF_SIZE];
+#define BRIDGE_BUF_INITIAL ((size_t)64 * 1024)
+#define BRIDGE_BUF_KEEP    ((size_t)1024 * 1024)
+
+static unsigned char *bridge_buf = NULL;
+static size_t bridge_cap = 0;
+
+// Make room for `size` bytes, keeping what is there. 0 if out of memory.
+static int bridge_reserve(size_t size) {
+	if (bridge_buf && size <= bridge_cap) return 1;
+
+	size_t cap = bridge_cap ? bridge_cap : BRIDGE_BUF_INITIAL;
+	while (cap < size) {
+		if (cap > SIZE_MAX / 2) { cap = size; break; }
+		cap *= 2;
+	}
+	unsigned char *grown = realloc(bridge_buf, cap);
+	if (!grown && cap > size) {
+		cap = size;
+		grown = realloc(bridge_buf, cap);
+	}
+	if (!grown) return 0;
+	bridge_buf = grown;
+	bridge_cap = cap;
+	return 1;
+}
+
+// A new value is about to be written from the start: what the buffer holds
+// is no longer needed, so one grown large can be given back.
+static void bridge_begin(void) {
+	if (bridge_cap > BRIDGE_BUF_KEEP) {
+		unsigned char *smaller = realloc(bridge_buf, BRIDGE_BUF_INITIAL);
+		if (smaller) {
+			bridge_buf = smaller;
+			bridge_cap = BRIDGE_BUF_INITIAL;
+		}
+	}
+}
+
+// Are there `n` bytes at `pos`?
+static int bridge_has(size_t pos, size_t n) {
+	return bridge_buf && n <= bridge_cap && pos <= bridge_cap - n;
+}
+
+static int bridge_put(size_t off, const void *data, size_t len) {
+	if (len > SIZE_MAX - off || !bridge_reserve(off + len)) return 0;
+	if (len) memcpy(bridge_buf + off, data, len);
+	return 1;
+}
+
+static int bridge_put_byte(size_t off, unsigned char b) {
+	return bridge_put(off, &b, 1);
+}
+
+static int bridge_put_u32(size_t off, uint32_t v) {
+	return bridge_put(off, &v, 4);
+}
+
+static uint32_t bridge_get_u32(size_t pos) {
+	uint32_t v = 0;
+	if (bridge_has(pos, 4)) memcpy(&v, bridge_buf + pos, 4);
+	return v;
+}
 
 __attribute__((export_name("io_get_bridge_buf")))
 unsigned char *io_get_bridge_buf(void) { return bridge_buf; }
 
+// The buffer's size now. It grows: see io_bridge_reserve.
 __attribute__((export_name("io_get_bridge_buf_size")))
-int io_get_bridge_buf_size(void) { return BRIDGE_BUF_SIZE; }
+size_t io_get_bridge_buf_size(void) { return bridge_cap; }
+
+// Exported: JS is about to write a value of `size` bytes. Returns where to
+// write it, or 0 if there isn't the memory.
+__attribute__((export_name("io_bridge_reserve")))
+unsigned char *io_bridge_reserve(size_t size) {
+	bridge_begin();
+	return bridge_reserve(size) ? bridge_buf : NULL;
+}
 
 // ---- Type tags (must match JS side) ----
 
@@ -66,7 +145,7 @@ int io_get_bridge_buf_size(void) { return BRIDGE_BUF_SIZE; }
 
 JS_IMPORT(js_call)       extern int js_call(int handle, const char *name, int name_len, int argc);
 JS_IMPORT(js_get_prop)   extern int js_get_prop(int handle, const char *name, int name_len);
-JS_IMPORT(js_set_prop)   extern void js_set_prop(int handle, const char *name, int name_len);
+JS_IMPORT(js_set_prop)   extern int js_set_prop(int handle, const char *name, int name_len);
 JS_IMPORT(js_call_func)  extern int js_call_func(int handle, int argc);
 JS_IMPORT(js_typeof)     extern int js_typeof(int handle, char *buf, int sz);
 JS_IMPORT(js_get_global) extern int js_get_global(void);
@@ -183,181 +262,347 @@ static const int wire_itemtype_sizes[] = {
 
 #define VISITED_MAX 64
 
-static int serialize_io_to_buf_r(IoState *state, IoObject *obj, unsigned char *buf, int maxLen,
-                                  IoObject **visited, int *visitedCount) {
-	if (maxLen < 1) return 0;
+// What bridge_write_r returns when it can't write a value
+#define BRIDGE_CYCLE (-1)
+#define BRIDGE_DEEP  (-2)
+#define BRIDGE_NOMEM (-3)
 
+static const char *bridge_write_error(ptrdiff_t code) {
+	switch (code) {
+	case BRIDGE_CYCLE: return "cyclic structure cannot be serialized";
+	case BRIDGE_DEEP:  return "structure nested more than 64 deep cannot be serialized";
+	default:           return "not enough memory to send a value this large";
+	}
+}
+
+// Handles given out while a value is written. If the write fails JS never
+// hears of them, so they are released again.
+static int *written_handles = NULL;
+static int written_count = 0;
+static int written_cap = 0;
+
+static void written_note(int h) {
+	if (written_count == written_cap) {
+		int cap = written_cap ? written_cap * 2 : 16;
+		int *grown = realloc(written_handles, sizeof(int) * (size_t)cap);
+
+		if (!grown) return;   // the handle stays registered: a leak, not a fault
+		written_handles = grown;
+		written_cap = cap;
+	}
+	written_handles[written_count++] = h;
+}
+
+static void written_release(void) {
+	for (int i = 0; i < written_count; i++) ioHandles_release(written_handles[i]);
+	written_count = 0;
+}
+
+// A Sequence's text as UTF-8. Text with characters outside ASCII is held
+// wide (UCS-2 or UCS-4: a literal such as "héllo" is), and is converted;
+// *owned is then memory for the caller to free. Returns NULL only if there
+// isn't the memory.
+const unsigned char *IoJSBridge_seqAsUTF8(IoObject *seq, size_t *len, void **owned) {
+	UArray *ua = IoSeq_rawUArray(seq);
+	size_t count = ua->size;
+
+	*owned = NULL;
+	if (ua->encoding != CENCODING_UCS2 && ua->encoding != CENCODING_UCS4) {
+		*len = UArray_sizeInBytes(ua);
+		return UArray_bytes(ua);
+	}
+	if (count > (SIZE_MAX - 1) / 4) return NULL;
+
+	unsigned char *out = malloc(count * 4 + 1);
+	unsigned char *d = out;
+	const unsigned char *src = UArray_bytes(ua);
+
+	if (!out) return NULL;
+	for (size_t i = 0; i < count; i++) {
+		uint32_t c;
+
+		if (ua->encoding == CENCODING_UCS2) {
+			uint16_t u;
+			memcpy(&u, src + i * 2, 2);
+			c = u;
+		} else {
+			memcpy(&c, src + i * 4, 4);
+		}
+		// Not a character: half a surrogate pair, or past the end of Unicode
+		if ((c >= 0xD800 && c <= 0xDFFF) || c > 0x10FFFF) c = 0xFFFD;
+
+		if (c < 0x80) {
+			*d++ = (unsigned char)c;
+		} else if (c < 0x800) {
+			*d++ = (unsigned char)(0xC0 | (c >> 6));
+			*d++ = (unsigned char)(0x80 | (c & 0x3F));
+		} else if (c < 0x10000) {
+			*d++ = (unsigned char)(0xE0 | (c >> 12));
+			*d++ = (unsigned char)(0x80 | ((c >> 6) & 0x3F));
+			*d++ = (unsigned char)(0x80 | (c & 0x3F));
+		} else {
+			*d++ = (unsigned char)(0xF0 | (c >> 18));
+			*d++ = (unsigned char)(0x80 | ((c >> 12) & 0x3F));
+			*d++ = (unsigned char)(0x80 | ((c >> 6) & 0x3F));
+			*d++ = (unsigned char)(0x80 | (c & 0x3F));
+		}
+	}
+	*len = (size_t)(d - out);
+	*owned = out;
+	return out;
+}
+
+// [length:u32][bytes] at `off`. Returns the offset after it, or BRIDGE_NOMEM.
+static ptrdiff_t bridge_put_text(size_t off, IoObject *seq) {
+	size_t len;
+	void *owned;
+	const unsigned char *bytes = IoJSBridge_seqAsUTF8(seq, &len, &owned);
+	int ok = bytes && len <= UINT32_MAX &&
+		bridge_put_u32(off, (uint32_t)len) && bridge_put(off + 4, bytes, len);
+
+	free(owned);
+	return ok ? (ptrdiff_t)(off + 4 + len) : BRIDGE_NOMEM;
+}
+
+// Write obj at `off`. Returns the offset after it, or one of the negative
+// codes above.
+static ptrdiff_t bridge_write_r(IoState *state, IoObject *obj, size_t off,
+                                IoObject **visited, int *visitedCount) {
 	if (obj == state->ioNil) {
-		buf[0] = TYPE_NIL;
-		return 1;
+		return bridge_put_byte(off, TYPE_NIL) ? (ptrdiff_t)off + 1 : BRIDGE_NOMEM;
 	}
 
 	if (ioUndefined && obj == ioUndefined) {
-		buf[0] = TYPE_UNDEFINED;
-		return 1;
+		return bridge_put_byte(off, TYPE_UNDEFINED) ? (ptrdiff_t)off + 1 : BRIDGE_NOMEM;
 	}
 
 	if (obj == state->ioTrue) {
-		buf[0] = TYPE_TRUE;
-		return 1;
+		return bridge_put_byte(off, TYPE_TRUE) ? (ptrdiff_t)off + 1 : BRIDGE_NOMEM;
 	}
 
 	if (obj == state->ioFalse) {
-		buf[0] = TYPE_FALSE;
-		return 1;
+		return bridge_put_byte(off, TYPE_FALSE) ? (ptrdiff_t)off + 1 : BRIDGE_NOMEM;
 	}
 
 	if (ISNUMBER(obj)) {
-		if (maxLen < 9) return 0;
-		buf[0] = TYPE_NUMBER;
 		double val = IoObject_dataDouble(obj);
-		memcpy(buf + 1, &val, 8);
-		return 9;
+
+		if (!bridge_put_byte(off, TYPE_NUMBER) || !bridge_put(off + 1, &val, 8)) return BRIDGE_NOMEM;
+		return (ptrdiff_t)off + 9;
 	}
 
 	if (ISSEQ(obj)) {
 		UArray *uarray = IoSeq_rawUArray(obj);
+		int wt = uarray->encoding == CENCODING_NUMBER ? ctype_to_wire_itemtype(uarray->itemType) : -1;
+
 		// Numeric sequence (Vector) → TypedArray
-		if (uarray->encoding == CENCODING_NUMBER) {
-			int wt = ctype_to_wire_itemtype(uarray->itemType);
-			if (wt < 0) goto seq_as_string; // unsupported type, fall through to string
-			int count = (int)uarray->size;
-			int byteLen = count * uarray->itemSize;
-			if (maxLen < 6 + byteLen) return 0;
-			buf[0] = TYPE_TYPEDARRAY;
-			buf[1] = (unsigned char)wt;
-			memcpy(buf + 2, &count, 4);
-			memcpy(buf + 6, uarray->data, byteLen);
-			return 6 + byteLen;
+		if (wt >= 0) {
+			size_t count = uarray->size;
+			size_t byteLen = UArray_sizeInBytes(uarray);
+			unsigned char header[2] = { TYPE_TYPEDARRAY, (unsigned char)wt };
+
+			if (count > UINT32_MAX) return BRIDGE_NOMEM;
+			if (!bridge_put(off, header, 2) || !bridge_put_u32(off + 2, (uint32_t)count) ||
+			    !bridge_put(off + 6, UArray_bytes(uarray), byteLen)) {
+				return BRIDGE_NOMEM;
+			}
+			return (ptrdiff_t)(off + 6 + byteLen);
 		}
-	seq_as_string:;
-		const char *str = CSTRING(obj);
-		int slen = (int)IoSeq_rawSize(obj);
-		if (maxLen < 5 + slen) return 0;
-		buf[0] = TYPE_STRING;
-		memcpy(buf + 1, &slen, 4);
-		memcpy(buf + 5, str, slen);
-		return 5 + slen;
+
+		if (!bridge_put_byte(off, TYPE_STRING)) return BRIDGE_NOMEM;
+		return bridge_put_text(off + 1, obj);
 	}
 
-	if (ISLIST(obj)) {
-		// Cycle detection for containers
+	if (ISLIST(obj) || ISMAP(obj)) {
+		ptrdiff_t at;
+
+		// Containers are copied, so one that holds itself has no end
 		for (int i = 0; i < *visitedCount; i++) {
-			if (visited[i] == obj) return -1; // cycle
+			if (visited[i] == obj) return BRIDGE_CYCLE;
 		}
-		if (*visitedCount >= VISITED_MAX) return -1;
+		if (*visitedCount >= VISITED_MAX) return BRIDGE_DEEP;
 		visited[(*visitedCount)++] = obj;
 
-		List *list = IoList_rawList((IoList *)obj);
-		int count = (int)List_size(list);
-		if (maxLen < 5) return 0;
-		buf[0] = TYPE_ARRAY;
-		memcpy(buf + 1, &count, 4);
-		int offset = 5;
-		for (int i = 0; i < count; i++) {
-			IoObject *item = (IoObject *)List_at_(list, i);
-			int wrote = serialize_io_to_buf_r(state, item, buf + offset, maxLen - offset, visited, visitedCount);
-			if (wrote <= 0) return wrote; // 0=overflow, -1=cycle
-			offset += wrote;
+		if (ISLIST(obj)) {
+			List *list = IoList_rawList((IoList *)obj);
+			size_t count = List_size(list);
+
+			if (!bridge_put_byte(off, TYPE_ARRAY) || !bridge_put_u32(off + 1, (uint32_t)count)) return BRIDGE_NOMEM;
+			at = (ptrdiff_t)off + 5;
+			for (size_t i = 0; i < count; i++) {
+				at = bridge_write_r(state, (IoObject *)List_at_(list, i), (size_t)at, visited, visitedCount);
+				if (at < 0) return at;
+			}
+		} else {
+			PHash *hash = IoMap_rawHash((IoMap *)obj);
+
+			if (!bridge_put_byte(off, TYPE_OBJECT) || !bridge_put_u32(off + 1, (uint32_t)PHash_count(hash))) return BRIDGE_NOMEM;
+			at = (ptrdiff_t)off + 5;
+			PHASH_FOREACH(hash, k, v,
+				at = bridge_put_text((size_t)at, (IoObject *)k);
+				if (at < 0) return at;
+				at = bridge_write_r(state, (IoObject *)v, (size_t)at, visited, visitedCount);
+				if (at < 0) return at;
+			);
 		}
 		(*visitedCount)--;
-		return offset;
-	}
-
-	if (ISMAP(obj)) {
-		// Cycle detection for containers
-		for (int i = 0; i < *visitedCount; i++) {
-			if (visited[i] == obj) return -1; // cycle
-		}
-		if (*visitedCount >= VISITED_MAX) return -1;
-		visited[(*visitedCount)++] = obj;
-
-		PHash *hash = IoMap_rawHash((IoMap *)obj);
-		int count = (int)PHash_count(hash);
-		if (maxLen < 5) return 0;
-		buf[0] = TYPE_OBJECT;
-		memcpy(buf + 1, &count, 4);
-		int offset = 5;
-		PHASH_FOREACH(hash, k, v,
-			const char *kstr = CSTRING((IoObject *)k);
-			int klen = (int)IoSeq_rawSize((IoObject *)k);
-			if (offset + 4 + klen >= maxLen) return 0;
-			memcpy(buf + offset, &klen, 4);
-			offset += 4;
-			memcpy(buf + offset, kstr, klen);
-			offset += klen;
-			int wrote = serialize_io_to_buf_r(state, (IoObject *)v, buf + offset, maxLen - offset, visited, visitedCount);
-			if (wrote <= 0) { (*visitedCount)--; return wrote; }
-			offset += wrote;
-		);
-		(*visitedCount)--;
-		return offset;
+		return at;
 	}
 
 	if (IoBigInt_isBigInt(obj)) {
 		// Wire format: [13][len:u32 LE][decimal_string]
 		int radixSize = 0;
-		mp_radix_size(IoBigInt_mp(obj), 10, &radixSize);
-		if (maxLen < 5 + radixSize) return 0;
-		char *tmp = malloc(radixSize + 1);
+		if (mp_radix_size(IoBigInt_mp(obj), 10, &radixSize) != MP_OKAY || radixSize < 0) return BRIDGE_NOMEM;
+		char *tmp = malloc((size_t)radixSize + 1);
 		size_t written = 0;
-		mp_to_radix(IoBigInt_mp(obj), tmp, radixSize + 1, &written, 10);
-		int slen = (int)written;
+		int ok;
+
+		if (!tmp) return BRIDGE_NOMEM;
+		if (mp_to_radix(IoBigInt_mp(obj), tmp, (size_t)radixSize + 1, &written, 10) != MP_OKAY) {
+			free(tmp);
+			return BRIDGE_NOMEM;
+		}
 		// mp_to_radix includes null terminator in written, exclude it
-		if (slen > 0 && tmp[slen - 1] == '\0') slen--;
-		buf[0] = TYPE_BIGINT;
-		memcpy(buf + 1, &slen, 4);
-		memcpy(buf + 5, tmp, slen);
+		if (written > 0 && tmp[written - 1] == '\0') written--;
+		ok = bridge_put_byte(off, TYPE_BIGINT) && bridge_put_u32(off + 1, (uint32_t)written) &&
+			bridge_put(off + 5, tmp, written);
 		free(tmp);
-		return 5 + slen;
+		return ok ? (ptrdiff_t)(off + 5 + written) : BRIDGE_NOMEM;
 	}
 
 	if (IS_JSOBJECT(obj)) {
-		if (maxLen < 5) return 0;
-		buf[0] = TYPE_JSREF;
-		int h = HANDLE(obj);
-		memcpy(buf + 1, &h, 4);
-		return 5;
+		if (!bridge_put_byte(off, TYPE_JSREF) || !bridge_put_u32(off + 1, (uint32_t)HANDLE(obj))) return BRIDGE_NOMEM;
+		return (ptrdiff_t)off + 5;
 	}
 
 	// Other Io objects: register as ioHandle reference
 	{
-		if (maxLen < 5) return 0;
 		int h = ioHandles_register(obj);
-		if (h < 0) return 0;
-		buf[0] = TYPE_IOREF;
-		memcpy(buf + 1, &h, 4);
-		return 5;
+
+		if (h < 0) return BRIDGE_NOMEM;
+		written_note(h);
+		if (!bridge_put_byte(off, TYPE_IOREF) || !bridge_put_u32(off + 1, (uint32_t)h)) return BRIDGE_NOMEM;
+		return (ptrdiff_t)off + 5;
 	}
 }
 
-// Top-level serialize wrapper with cycle detection init
-static int serialize_io_to_buf(IoState *state, IoObject *obj, unsigned char *buf, int maxLen) {
+// Write `count` values one after another from the start of the buffer.
+// Returns NULL, or what went wrong (and then nothing has been sent: the
+// handles the values were given are released).
+static const char *bridge_write_values(IoState *state, IoObject **values, int count) {
 	IoObject *visited[VISITED_MAX];
-	int visitedCount = 0;
-	int result = serialize_io_to_buf_r(state, obj, buf, maxLen, visited, &visitedCount);
-	return result < 0 ? 0 : result; // -1 (cycle) → 0 (error) for callers that don't distinguish
+	ptrdiff_t at = 0;
+
+	bridge_begin();
+	written_count = 0;
+	for (int i = 0; i < count && at >= 0; i++) {
+		int visitedCount = 0;
+		at = bridge_write_r(state, values[i], (size_t)at, visited, &visitedCount);
+	}
+	if (at < 0) {
+		written_release();
+		return bridge_write_error(at);
+	}
+	written_count = 0;
+	return NULL;
 }
 
-// Serialize with cycle error reporting (for callers that can report errors)
-static int serialize_io_to_buf_checked(IoState *state, IoMessage *m, IoObject *obj, unsigned char *buf, int maxLen) {
-	IoObject *visited[VISITED_MAX];
-	int visitedCount = 0;
-	int result = serialize_io_to_buf_r(state, obj, buf, maxLen, visited, &visitedCount);
-	if (result == -1) {
-		IoState_error_(state, m, "bridge error: cyclic structure cannot be serialized");
-		return 0;
+// Write an error for JS to throw: [TYPE_ERROR][length:u32][message][handle:i32]
+static void bridge_write_error_message(const unsigned char *msg, size_t len, int handle) {
+	static const char tooLarge[] = "Io error (its message is too large to send)";
+
+	bridge_begin();
+	if (len > UINT32_MAX - 9 || !bridge_reserve(len + 9)) {
+		msg = (const unsigned char *)tooLarge;
+		len = sizeof(tooLarge) - 1;
+		if (!bridge_reserve(len + 9)) return;
 	}
-	return result;
+	bridge_put_byte(0, TYPE_ERROR);
+	bridge_put_u32(1, (uint32_t)len);
+	bridge_put(5, msg, len);
+	bridge_put_u32(5 + len, (uint32_t)handle);
+}
+
+static void bridge_write_error_cstring(const char *msg) {
+	bridge_write_error_message((const unsigned char *)msg, strlen(msg), 0);
 }
 
 // ---- Deserialization: bridge_buf → Io ----
 
-static IoObject *deserialize_buf_to_io(IoState *state, unsigned char **ptr, unsigned char *end) {
-	if (*ptr >= end) return state->ioNil;
+// The character at s[*i] in UTF-8, moving *i past it. A byte that is not
+// the start of a well-formed character reads as U+FFFD.
+static uint32_t utf8_next(const unsigned char *s, size_t len, size_t *i) {
+	unsigned char b = s[(*i)++];
+	uint32_t c;
+	int more;
 
-	unsigned char type = **ptr;
-	(*ptr)++;
+	if (b < 0x80) return b;
+	if (b >= 0xC2 && b <= 0xDF) { c = b & 0x1F; more = 1; }
+	else if (b >= 0xE0 && b <= 0xEF) { c = b & 0x0F; more = 2; }
+	else if (b >= 0xF0 && b <= 0xF4) { c = b & 0x07; more = 3; }
+	else return 0xFFFD;
+
+	if ((size_t)more > len - *i) return 0xFFFD;
+	for (int k = 0; k < more; k++) {
+		if ((s[*i + k] & 0xC0) != 0x80) return 0xFFFD;
+	}
+	for (int k = 0; k < more; k++) c = (c << 6) | (s[(*i)++] & 0x3F);
+	// Longer than it needed to be, half a surrogate pair, or past the end
+	if ((more == 2 && c < 0x800) || (more == 3 && c < 0x10000) ||
+	    (c >= 0xD800 && c <= 0xDFFF) || c > 0x10FFFF) {
+		return 0xFFFD;
+	}
+	return c;
+}
+
+// A string from JS, which sends UTF-8, as a Sequence. It is held as Io
+// holds a literal of the same text, so that the two are equal and size
+// counts characters: ASCII as bytes, text whose characters take at most two
+// bytes in UTF-8 as UCS-2, anything else as UCS-4. (The VM's own converters
+// stop at a zero character, which a JS string may contain.)
+static IoObject *bridge_new_string(IoState *state, const unsigned char *s, size_t len) {
+	size_t i = 0;
+	size_t count = 0;
+	uint32_t widest = 0;
+	UArray *ua;
+
+	// Most text is all ASCII: look for a byte that isn't, eight at a time
+	while (len - i >= 8) {
+		uint64_t word;
+		memcpy(&word, s + i, 8);
+		if (word & UINT64_C(0x8080808080808080)) break;
+		i += 8;
+	}
+	while (i < len && s[i] < 0x80) i++;
+	if (i == len) {
+		ua = UArray_newWithData_type_encoding_size_copy_((void *)s, CTYPE_uint8_t, CENCODING_ASCII, len, 1);
+		return (IoObject *)IoSeq_newWithUArray_copy_(state, ua, 0);
+	}
+
+	for (i = 0; i < len; count++) {
+		uint32_t c = utf8_next(s, len, &i);
+		if (c > widest) widest = c;
+	}
+
+	ua = UArray_new();
+	UArray_setEncoding_(ua, widest < 0x800 ? CENCODING_UCS2 : CENCODING_UCS4);
+	UArray_setSize_(ua, count);
+	if (widest < 0x800) {
+		uint16_t *d = (uint16_t *)ua->data;
+		for (i = 0; i < len;) *d++ = (uint16_t)utf8_next(s, len, &i);
+	} else {
+		uint32_t *d = (uint32_t *)ua->data;
+		for (i = 0; i < len;) *d++ = utf8_next(s, len, &i);
+	}
+	return (IoObject *)IoSeq_newWithUArray_copy_(state, ua, 0);
+}
+
+// Read the value at *pos and move *pos past it. A value cut short by the
+// end of the buffer reads as nil.
+static IoObject *bridge_read(IoState *state, size_t *pos) {
+	if (!bridge_has(*pos, 1)) return state->ioNil;
+
+	unsigned char type = bridge_buf[(*pos)++];
 
 	switch (type) {
 	case TYPE_NIL:
@@ -370,70 +615,64 @@ static IoObject *deserialize_buf_to_io(IoState *state, unsigned char **ptr, unsi
 		return state->ioFalse;
 
 	case TYPE_NUMBER: {
-		if (*ptr + 8 > end) return state->ioNil;
 		double val;
-		memcpy(&val, *ptr, 8);
-		*ptr += 8;
+
+		if (!bridge_has(*pos, 8)) return state->ioNil;
+		memcpy(&val, bridge_buf + *pos, 8);
+		*pos += 8;
 		return (IoObject *)IoNumber_newWithDouble_(state, val);
 	}
 
 	case TYPE_STRING: {
-		if (*ptr + 4 > end) return state->ioNil;
-		int slen;
-		memcpy(&slen, *ptr, 4);
-		*ptr += 4;
-		if (*ptr + slen > end) return state->ioNil;
-		IoObject *seq = (IoObject *)IoSeq_newWithData_length_(state, *ptr, slen);
-		*ptr += slen;
-		return seq;
+		if (!bridge_has(*pos, 4)) return state->ioNil;
+		size_t slen = bridge_get_u32(*pos);
+		*pos += 4;
+		if (!bridge_has(*pos, slen)) return state->ioNil;
+		// Copied before anything else can run and reuse the buffer
+		IoObject *text = bridge_new_string(state, bridge_buf + *pos, slen);
+		*pos += slen;
+		return text;
 	}
 
 	case TYPE_ARRAY: {
-		if (*ptr + 4 > end) return state->ioNil;
-		int count;
-		memcpy(&count, *ptr, 4);
-		*ptr += 4;
+		if (!bridge_has(*pos, 4)) return state->ioNil;
+		uint32_t count = bridge_get_u32(*pos);
+		*pos += 4;
 		IoList *list = IoList_new(state);
-		for (int i = 0; i < count; i++) {
-			IoObject *item = deserialize_buf_to_io(state, ptr, end);
-			IoList_rawAppend_(list, item);
+		for (uint32_t i = 0; i < count && bridge_has(*pos, 1); i++) {
+			IoList_rawAppend_(list, bridge_read(state, pos));
 		}
 		return (IoObject *)list;
 	}
 
 	case TYPE_OBJECT: {
-		if (*ptr + 4 > end) return state->ioNil;
-		int count;
-		memcpy(&count, *ptr, 4);
-		*ptr += 4;
+		if (!bridge_has(*pos, 4)) return state->ioNil;
+		uint32_t count = bridge_get_u32(*pos);
+		*pos += 4;
 		IoMap *map = IoMap_new(state);
-		for (int i = 0; i < count; i++) {
-			if (*ptr + 4 > end) break;
-			int klen;
-			memcpy(&klen, *ptr, 4);
-			*ptr += 4;
-			if (*ptr + klen > end) break;
-			*ptr += klen;
-			IoSymbol *key = IoState_symbolWithCString_length_(state, (const char *)(*ptr - klen), klen);
-			IoObject *val = deserialize_buf_to_io(state, ptr, end);
-			IoMap_rawAtPut(map, key, val);
+		for (uint32_t i = 0; i < count; i++) {
+			if (!bridge_has(*pos, 4)) break;
+			size_t klen = bridge_get_u32(*pos);
+			*pos += 4;
+			if (!bridge_has(*pos, klen)) break;
+			IoSymbol *key = IoState_symbolWithCString_length_(state, (const char *)(bridge_buf + *pos), klen);
+			*pos += klen;
+			IoMap_rawAtPut(map, key, bridge_read(state, pos));
 		}
 		return (IoObject *)map;
 	}
 
 	case TYPE_JSREF: {
-		if (*ptr + 4 > end) return state->ioNil;
-		int h;
-		memcpy(&h, *ptr, 4);
-		*ptr += 4;
+		if (!bridge_has(*pos, 4)) return state->ioNil;
+		int h = (int)bridge_get_u32(*pos);
+		*pos += 4;
 		return IoJSObject_newWithHandle_(state, h);
 	}
 
 	case TYPE_IOREF: {
-		if (*ptr + 4 > end) return state->ioNil;
-		int h;
-		memcpy(&h, *ptr, 4);
-		*ptr += 4;
+		if (!bridge_has(*pos, 4)) return state->ioNil;
+		int h = (int)bridge_get_u32(*pos);
+		*pos += 4;
 		IoObject *obj = ioHandles_get(h);
 		return obj ? obj : state->ioNil;
 	}
@@ -442,27 +681,23 @@ static IoObject *deserialize_buf_to_io(IoState *state, unsigned char **ptr, unsi
 		return ioUndefined ? ioUndefined : state->ioNil;
 
 	case TYPE_TYPEDARRAY: {
-		if (*ptr + 5 > end) return state->ioNil;
-		int wt = (int)(**ptr);
-		(*ptr)++;
-		int count;
-		memcpy(&count, *ptr, 4);
-		*ptr += 4;
+		if (!bridge_has(*pos, 5)) return state->ioNil;
+		int wt = (int)bridge_buf[*pos];
+		size_t count = bridge_get_u32(*pos + 1);
+		*pos += 5;
 		CTYPE ct = wire_itemtype_to_ctype(wt);
-		int itemSize = (wt >= 0 && wt < 8) ? wire_itemtype_sizes[wt] : 1;
-		int byteLen = count * itemSize;
-		if (*ptr + byteLen > end) return state->ioNil;
+		size_t itemSize = (wt >= 0 && wt < 8) ? (size_t)wire_itemtype_sizes[wt] : 1;
+		if (count > SIZE_MAX / itemSize || !bridge_has(*pos, count * itemSize)) return state->ioNil;
 		UArray *ua = UArray_newWithData_type_encoding_size_copy_(
-			*ptr, ct, CENCODING_NUMBER, count, 1);
-		*ptr += byteLen;
+			bridge_buf + *pos, ct, CENCODING_NUMBER, count, 1);
+		*pos += count * itemSize;
 		return (IoObject *)IoSeq_newWithUArray_copy_(state, ua, 0);
 	}
 
 	case TYPE_FUTURE: {
-		if (*ptr + 4 > end) return state->ioNil;
-		int promiseH;
-		memcpy(&promiseH, *ptr, 4);
-		*ptr += 4;
+		if (!bridge_has(*pos, 4)) return state->ioNil;
+		int promiseH = (int)bridge_get_u32(*pos);
+		*pos += 4;
 		IoObject *future = IoFuture_newWithPromiseHandle(state, promiseH);
 		// Register as ioHandle so JS can call io_resolve with it
 		int futureIoH = ioHandles_register(future);
@@ -477,37 +712,55 @@ static IoObject *deserialize_buf_to_io(IoState *state, unsigned char **ptr, unsi
 	}
 
 	case TYPE_BIGINT: {
-		if (*ptr + 4 > end) return state->ioNil;
-		int slen;
-		memcpy(&slen, *ptr, 4);
-		*ptr += 4;
-		if (*ptr + slen > end) return state->ioNil;
+		if (!bridge_has(*pos, 4)) return state->ioNil;
+		size_t slen = bridge_get_u32(*pos);
+		*pos += 4;
+		if (!bridge_has(*pos, slen)) return state->ioNil;
 		// Null-terminate for mp_read_radix
 		char *tmp = malloc(slen + 1);
-		memcpy(tmp, *ptr, slen);
+		if (!tmp) return state->ioNil;
+		memcpy(tmp, bridge_buf + *pos, slen);
 		tmp[slen] = '\0';
-		*ptr += slen;
+		*pos += slen;
 		IoObject *bigint = IoBigInt_newFromCString(state, tmp);
 		free(tmp);
 		return bigint;
 	}
 
 	case TYPE_ERROR: {
-		if (*ptr + 4 > end) return state->ioNil;
-		int slen;
-		memcpy(&slen, *ptr, 4);
-		*ptr += 4;
-		if (*ptr + slen > end) return state->ioNil;
-		// We don't raise here — caller checks for TYPE_ERROR before deserializing
-		*ptr += slen;
-		// Skip the error handle (4 bytes) if present
-		if (*ptr + 4 <= end) *ptr += 4;
+		// Not raised here: callers look for TYPE_ERROR before they read
+		if (!bridge_has(*pos, 4)) return state->ioNil;
+		size_t slen = bridge_get_u32(*pos);
+		*pos += 4;
+		if (!bridge_has(*pos, slen)) return state->ioNil;
+		*pos += slen;
+		if (bridge_has(*pos, 4)) *pos += 4;   // the error handle
 		return state->ioNil;
 	}
 
 	default:
 		return state->ioNil;
 	}
+}
+
+// After a call into JS: if it left an error in the buffer, raise it in Io
+// and return 1.
+static int bridge_raise_js_error(IoState *state, IoMessage *m) {
+	if (!bridge_has(0, 5) || bridge_buf[0] != TYPE_ERROR) return 0;
+
+	size_t len = bridge_get_u32(1);
+	if (!bridge_has(5, len)) len = bridge_cap - 5;
+	char *text = malloc(len + 1);
+
+	if (!text) {
+		IoState_error_(state, m, "JS error");
+		return 1;
+	}
+	memcpy(text, bridge_buf + 5, len);
+	text[len] = '\0';
+	IoState_error_(state, m, "JS error: %s", text);
+	free(text);
+	return 1;
 }
 
 // ---- JSObject tag ----
@@ -554,85 +807,82 @@ IoObject *IoJSObject_newWithHandle_(void *state, int handle) {
 
 // ---- JSObject methods ----
 
+// The most arguments a call into JS can carry
+#define JS_ARGS_MAX 32
+
+// Evaluate a message's arguments and write them to the bridge buffer.
+// Returns how many, or -1 having raised an Io error.
+static int bridge_write_args(IoObject *self, IoObject *locals, IoMessage *m) {
+	int argc = IoMessage_argCount(m);
+	IoObject *args[JS_ARGS_MAX];
+
+	if (argc > JS_ARGS_MAX) {
+		IoState_error_(IOSTATE, m, "JS bridge: %d arguments, and a call into JS takes at most %d",
+			argc, JS_ARGS_MAX);
+		return -1;
+	}
+
+	// All of them first: evaluating one can use the buffer itself
+	for (int i = 0; i < argc; i++) {
+		args[i] = IoMessage_locals_valueArgAt_(m, locals, i);
+		if (IOSTATE->errorRaised) return -1;
+	}
+
+	const char *problem = bridge_write_values(IOSTATE, args, argc);
+	if (problem) {
+		IoState_error_(IOSTATE, m, "bridge error: %s", problem);
+		return -1;
+	}
+	return argc;
+}
+
+// What a call into JS left in the buffer: its value, or an Io error raised
+static IoObject *bridge_read_result(IoObject *self, IoMessage *m) {
+	size_t pos = 0;
+
+	if (bridge_raise_js_error(IOSTATE, m)) return IONIL(self);
+	return bridge_read(IOSTATE, &pos);
+}
+
 // forward: dispatched for any unrecognized message on JSObject
 IO_METHOD(IoObject, JSObject_forward) {
 	IoSymbol *name = IoMessage_name(m);
-	const char *cname = CSTRING(name);
-	int nameLen = (int)IoSeq_rawSize(name);
-	int argc = IoMessage_argCount(m);
+	size_t nameLen;
+	void *owned;
+	int argc = bridge_write_args(self, locals, m);
 
-	// Evaluate all args into a local array first (buffer re-entrancy safety)
-	IoObject *args[32];
-	int argCount = argc < 32 ? argc : 32;
-	for (int i = 0; i < argCount; i++) {
-		args[i] = IoMessage_locals_valueArgAt_(m, locals, i);
-		if (IOSTATE->errorRaised) return IONIL(self);
-	}
+	if (argc < 0) return IONIL(self);
 
-	// Serialize args to bridge_buf
-	int offset = 0;
-	for (int i = 0; i < argCount; i++) {
-		int wrote = serialize_io_to_buf_checked(IOSTATE, m, args[i], bridge_buf + offset, BRIDGE_BUF_SIZE - offset);
-		if (wrote == 0) {
-			if (!IOSTATE->errorRaised)
-				IoState_error_(IOSTATE, m, "JS bridge: argument serialization overflow");
-			return IONIL(self);
-		}
-		offset += wrote;
-	}
-
-	// Call into JS
-	int resultType = js_call(HANDLE(self), cname, nameLen, argCount);
-
-	// Check for error
-	if (resultType < 0 || bridge_buf[0] == TYPE_ERROR) {
-		if (bridge_buf[0] == TYPE_ERROR) {
-			unsigned char *p = bridge_buf + 1;
-			int errLen = 0;
-			if (p + 4 <= bridge_buf + BRIDGE_BUF_SIZE) {
-				memcpy(&errLen, p, 4);
-				p += 4;
-			}
-			char errBuf[1024];
-			int copyLen = errLen < (int)sizeof(errBuf) - 1 ? errLen : (int)sizeof(errBuf) - 1;
-			memcpy(errBuf, p, copyLen);
-			errBuf[copyLen] = '\0';
-			p += errLen;
-			// Read error handle (exception proxy)
-			int errHandle = 0;
-			if (p + 4 <= bridge_buf + BRIDGE_BUF_SIZE) {
-				memcpy(&errHandle, p, 4);
-			}
-			IoState_error_(IOSTATE, m, "JS error: %s", errBuf);
-		} else {
-			IoState_error_(IOSTATE, m, "JS bridge: call failed");
-		}
+	const unsigned char *cname = IoJSBridge_seqAsUTF8(name, &nameLen, &owned);
+	if (!cname) {
+		IoState_error_(IOSTATE, m, "JS bridge: out of memory");
 		return IONIL(self);
 	}
+	int status = js_call(HANDLE(self), (const char *)cname, (int)nameLen, argc);
+	free(owned);
 
-	// Deserialize result
-	unsigned char *ptr = bridge_buf;
-	unsigned char *end = bridge_buf + BRIDGE_BUF_SIZE;
-	return deserialize_buf_to_io(IOSTATE, &ptr, end);
+	if (status < 0 && !(bridge_has(0, 1) && bridge_buf[0] == TYPE_ERROR)) {
+		IoState_error_(IOSTATE, m, "JS bridge: call failed");
+		return IONIL(self);
+	}
+	return bridge_read_result(self, m);
 }
 
 // get(name) — pure property get, never auto-calls functions
 IO_METHOD(IoObject, JSObject_get) {
 	IoSymbol *name = IoMessage_locals_symbolArgAt_(m, locals, 0);
 	if (IOSTATE->errorRaised) return IONIL(self);
-	const char *cname = CSTRING(name);
-	int nameLen = (int)IoSeq_rawSize(name);
+	size_t nameLen;
+	void *owned;
+	const unsigned char *cname = IoJSBridge_seqAsUTF8(name, &nameLen, &owned);
 
-	js_get_prop(HANDLE(self), cname, nameLen);
-
-	if (bridge_buf[0] == TYPE_ERROR) {
-		IoState_error_(IOSTATE, m, "JS error in get");
+	if (!cname) {
+		IoState_error_(IOSTATE, m, "JS bridge: out of memory");
 		return IONIL(self);
 	}
-
-	unsigned char *ptr = bridge_buf;
-	unsigned char *end = bridge_buf + BRIDGE_BUF_SIZE;
-	return deserialize_buf_to_io(IOSTATE, &ptr, end);
+	js_get_prop(HANDLE(self), (const char *)cname, (int)nameLen);
+	free(owned);
+	return bridge_read_result(self, m);
 }
 
 // set(name, value) — property set, returns self
@@ -642,18 +892,23 @@ IO_METHOD(IoObject, JSObject_set) {
 	IoObject *val = IoMessage_locals_valueArgAt_(m, locals, 1);
 	if (IOSTATE->errorRaised) return IONIL(self);
 
-	const char *cname = CSTRING(name);
-	int nameLen = (int)IoSeq_rawSize(name);
-
-	// Serialize value into bridge_buf
-	int wrote = serialize_io_to_buf_checked(IOSTATE, m, val, bridge_buf, BRIDGE_BUF_SIZE);
-	if (wrote == 0) {
-		if (!IOSTATE->errorRaised)
-			IoState_error_(IOSTATE, m, "JS bridge: value serialization overflow");
+	const char *problem = bridge_write_values(IOSTATE, &val, 1);
+	if (problem) {
+		IoState_error_(IOSTATE, m, "bridge error: %s", problem);
 		return IONIL(self);
 	}
 
-	js_set_prop(HANDLE(self), cname, nameLen);
+	size_t nameLen;
+	void *owned;
+	const unsigned char *cname = IoJSBridge_seqAsUTF8(name, &nameLen, &owned);
+	if (!cname) {
+		IoState_error_(IOSTATE, m, "JS bridge: out of memory");
+		return IONIL(self);
+	}
+	int status = js_set_prop(HANDLE(self), (const char *)cname, (int)nameLen);
+	free(owned);
+	// A setter that throws, or a frozen object in strict mode
+	if (status < 0 && bridge_raise_js_error(IOSTATE, m)) return IONIL(self);
 	return self;
 }
 
@@ -663,54 +918,21 @@ IO_METHOD(IoObject, JSObject_at) {
 	if (IOSTATE->errorRaised) return IONIL(self);
 	int index = (int)IoObject_dataDouble(idx);
 
-	// Use js_call with numeric index converted to string
+	// A property get, with the index as the property's name
 	char numBuf[32];
 	int numLen = snprintf(numBuf, sizeof(numBuf), "%d", index);
 
 	js_get_prop(HANDLE(self), numBuf, numLen);
-
-	if (bridge_buf[0] == TYPE_ERROR) {
-		IoState_error_(IOSTATE, m, "JS error in at");
-		return IONIL(self);
-	}
-
-	unsigned char *ptr = bridge_buf;
-	unsigned char *end = bridge_buf + BRIDGE_BUF_SIZE;
-	return deserialize_buf_to_io(IOSTATE, &ptr, end);
+	return bridge_read_result(self, m);
 }
 
 // call(args...) — invoke self as function: obj(args...)
 IO_METHOD(IoObject, JSObject_call) {
-	int argc = IoMessage_argCount(m);
+	int argc = bridge_write_args(self, locals, m);
 
-	IoObject *args[32];
-	int argCount = argc < 32 ? argc : 32;
-	for (int i = 0; i < argCount; i++) {
-		args[i] = IoMessage_locals_valueArgAt_(m, locals, i);
-		if (IOSTATE->errorRaised) return IONIL(self);
-	}
-
-	int offset = 0;
-	for (int i = 0; i < argCount; i++) {
-		int wrote = serialize_io_to_buf_checked(IOSTATE, m, args[i], bridge_buf + offset, BRIDGE_BUF_SIZE - offset);
-		if (wrote == 0) {
-			if (!IOSTATE->errorRaised)
-				IoState_error_(IOSTATE, m, "JS bridge: argument serialization overflow");
-			return IONIL(self);
-		}
-		offset += wrote;
-	}
-
-	js_call_func(HANDLE(self), argCount);
-
-	if (bridge_buf[0] == TYPE_ERROR) {
-		IoState_error_(IOSTATE, m, "JS error in call");
-		return IONIL(self);
-	}
-
-	unsigned char *ptr = bridge_buf;
-	unsigned char *end = bridge_buf + BRIDGE_BUF_SIZE;
-	return deserialize_buf_to_io(IOSTATE, &ptr, end);
+	if (argc < 0) return IONIL(self);
+	js_call_func(HANDLE(self), argc);
+	return bridge_read_result(self, m);
 }
 
 // typeof — JS typeof string
@@ -734,25 +956,19 @@ IO_METHOD(IoObject, JSObject_type) {
 IO_METHOD(IoObject, jsfunction) {
 	IoSymbol *code = IoMessage_locals_seqArgAt_(m, locals, 0);
 	if (IOSTATE->errorRaised) return IONIL(self);
-	const char *ccode = CSTRING(code);
-	int codeLen = (int)IoSeq_rawSize(code);
+	size_t codeLen;
+	void *owned;
+	const unsigned char *ccode = IoJSBridge_seqAsUTF8(code, &codeLen, &owned);
 
-	int handle = js_new_function(ccode, codeLen);
+	if (!ccode) {
+		IoState_error_(IOSTATE, m, "jsfunction: out of memory");
+		return IONIL(self);
+	}
+	int handle = js_new_function((const char *)ccode, (int)codeLen);
+	free(owned);
 	if (handle <= 0) {
-		// Error details are in bridge_buf
-		if (bridge_buf[0] == TYPE_ERROR) {
-			unsigned char *p = bridge_buf + 1;
-			int errLen = 0;
-			if (p + 4 <= bridge_buf + BRIDGE_BUF_SIZE) {
-				memcpy(&errLen, p, 4);
-				p += 4;
-			}
-			char errBuf[1024];
-			int copyLen = errLen < (int)sizeof(errBuf) - 1 ? errLen : (int)sizeof(errBuf) - 1;
-			memcpy(errBuf, p, copyLen);
-			errBuf[copyLen] = '\0';
-			IoState_error_(IOSTATE, m, "jsfunction error: %s", errBuf);
-		} else {
+		// The JS error, if there is one, is in the bridge buffer
+		if (!bridge_raise_js_error(IOSTATE, m)) {
 			IoState_error_(IOSTATE, m, "jsfunction: failed to create function");
 		}
 		return IONIL(self);
@@ -793,6 +1009,8 @@ IoObject *IoJSObject_proto(void *state) {
 		{NULL, NULL},
 	};
 
+	bridge_reserve(BRIDGE_BUF_INITIAL);
+
 	IoObject *self = IoObject_new(state);
 	IoObject_tag_(self, IoJSObject_newTag(state));
 	SET_HANDLE(self, 0);
@@ -821,11 +1039,11 @@ IoObject *IoJSObject_proto(void *state) {
 // Reference to the global IoState (defined in io_browser.c)
 extern IoState *io_bridge_state;
 extern int io_browser_send(IoObject *target, IoMessage *msg, IoObject **result, IoObject **exception);
+extern void io_browser_start(IoObject *target, IoMessage *msg);
 
-static int io_send_inner(IoState *state, int io_handle, const char *name_ptr, int name_len, int argc);
+static int io_send_inner(IoState *state, int io_handle, const char *name_ptr, int name_len, int argc, int start);
 
-__attribute__((export_name("io_send")))
-int io_send(int io_handle, const char *name_ptr, int name_len, int argc) {
+static int io_send_pooled(int io_handle, const char *name_ptr, int name_len, int argc, int start) {
 	IoState *state = io_bridge_state;
 	if (!state) return -1;
 
@@ -834,12 +1052,30 @@ int io_send(int io_handle, const char *name_ptr, int name_len, int argc) {
 	// on the running coroutine's stack and its frames release them.)
 	int topLevel = (state->currentFrame == NULL);
 	if (topLevel) IoState_pushRetainPool(state);
-	int status = io_send_inner(state, io_handle, name_ptr, name_len, argc);
+	int status = io_send_inner(state, io_handle, name_ptr, name_len, argc, start);
 	if (topLevel) IoState_popRetainPool(state);
 	return status;
 }
 
-static int io_send_inner(IoState *state, int io_handle, const char *name_ptr, int name_len, int argc) {
+// Exported: send a message to the Io object behind a handle. The arguments
+// are in the bridge buffer, and the name is at name_ptr (JS puts it in the
+// buffer after them). Returns 0 with the result in the buffer, 1 with an
+// error in the buffer for JS to throw, or -1 if there is no such object.
+__attribute__((export_name("io_send")))
+int io_send(int io_handle, const char *name_ptr, int name_len, int argc) {
+	return io_send_pooled(io_handle, name_ptr, name_len, argc, 0);
+}
+
+// Exported: the same, for a send JS is not waiting on. The message runs as
+// a coroutine of its own, which a time slice can pause, and whatever it
+// returns or raises is its own business: JS gets nil. Called while Io is
+// running, it starts when that code next lets other coroutines run.
+__attribute__((export_name("io_start")))
+int io_start(int io_handle, const char *name_ptr, int name_len, int argc) {
+	return io_send_pooled(io_handle, name_ptr, name_len, argc, 1);
+}
+
+static int io_send_inner(IoState *state, int io_handle, const char *name_ptr, int name_len, int argc, int start) {
 
 	IoObject *target = ioHandles_get(io_handle);
 	if (!target) return -1;
@@ -847,33 +1083,28 @@ static int io_send_inner(IoState *state, int io_handle, const char *name_ptr, in
 	if (state->shouldExit) {
 		// After System exit the eval loop runs nothing: say so, rather
 		// than hand JS a nil that looks like a result.
-		static const char exited[] = "the Io VM has exited";
-		int len = (int)sizeof(exited) - 1;
-		int noHandle = 0;
-		bridge_buf[0] = TYPE_ERROR;
-		memcpy(bridge_buf + 1, &len, 4);
-		memcpy(bridge_buf + 5, exited, len);
-		memcpy(bridge_buf + 5 + len, &noHandle, 4);
+		bridge_write_error_cstring("the Io VM has exited");
 		return 1;
 	}
 
-	// Create symbol for message name
-	char nameBuf[256];
-	int copyLen = name_len < (int)sizeof(nameBuf) - 1 ? name_len : (int)sizeof(nameBuf) - 1;
-	memcpy(nameBuf, name_ptr, copyLen);
-	nameBuf[copyLen] = '\0';
-
-	IoSymbol *msgName = IoState_symbolWithCString_(state, nameBuf);
+	// The name first: it is in the buffer, which reading the arguments can
+	// in principle disturb
+	IoSymbol *msgName = IoState_symbolWithCString_length_(state, name_ptr, name_len < 0 ? 0 : (size_t)name_len);
 
 	// Build message with cached (pre-evaluated) args
 	IoMessage *msg = IoMessage_newWithName_(state, msgName);
 
 	// Deserialize args from bridge_buf
-	unsigned char *ptr = bridge_buf;
-	unsigned char *end = bridge_buf + BRIDGE_BUF_SIZE;
+	size_t pos = 0;
 	for (int i = 0; i < argc; i++) {
-		IoObject *arg = deserialize_buf_to_io(state, &ptr, end);
-		IoMessage_addCachedArg_(msg, arg);
+		IoMessage_addCachedArg_(msg, bridge_read(state, &pos));
+	}
+
+	if (start) {
+		io_browser_start(target, msg);
+		bridge_begin();
+		bridge_put_byte(0, TYPE_NIL);
+		return 0;
 	}
 
 	// Perform the message send. From inside Io (JS called back during an Io
@@ -893,33 +1124,38 @@ static int io_send_inner(IoState *state, int io_handle, const char *name_ptr, in
 	}
 
 	if (exception) {
-		// Get error message from exception if available
-		const char *errMsg = "Io error";
+		// Its message, and a handle so that JS can ask it for more
+		IoObject *errMsgObj = NULL;
 		int errHandle = 0;
+
 		if (exception != state->ioNil) {
-			// Try to get the error message
-			IoObject *errMsgObj = IoObject_rawGetSlot_(exception,
-				IoState_symbolWithCString_(state, "error"));
-			if (errMsgObj && ISSEQ(errMsgObj)) {
-				errMsg = CSTRING(errMsgObj);
-			}
-			// Register exception as handle for proxy access
+			errMsgObj = IoObject_rawGetSlot_(exception, IoState_symbolWithCString_(state, "error"));
 			errHandle = ioHandles_register(exception);
 			if (errHandle < 0) errHandle = 0;
 		}
-		int errLen = (int)strlen(errMsg);
-		bridge_buf[0] = TYPE_ERROR;
-		memcpy(bridge_buf + 1, &errLen, 4);
-		memcpy(bridge_buf + 5, errMsg, errLen);
-		memcpy(bridge_buf + 5 + errLen, &errHandle, 4);
+		if (errMsgObj && ISSEQ(errMsgObj)) {
+			size_t len;
+			void *owned;
+			const unsigned char *text = IoJSBridge_seqAsUTF8(errMsgObj, &len, &owned);
+
+			if (text) bridge_write_error_message(text, len, errHandle);
+			else bridge_write_error_message((const unsigned char *)"Io error", 8, errHandle);
+			free(owned);
+		} else {
+			bridge_write_error_message((const unsigned char *)"Io error", 8, errHandle);
+		}
 		state->errorRaised = 0;
 		return 1;
 	}
 
 	// Serialize result to bridge_buf
-	int wrote = serialize_io_to_buf(state, result, bridge_buf, BRIDGE_BUF_SIZE);
-	if (wrote == 0) {
-		bridge_buf[0] = TYPE_NIL;
+	const char *problem = bridge_write_values(state, &result, 1);
+	if (problem) {
+		// Tell JS, rather than hand it a nil that looks like a result
+		char text[160];
+		snprintf(text, sizeof(text), "bridge error: the result can't be sent to JS: %s", problem);
+		bridge_write_error_cstring(text);
+		return 1;
 	}
 	return 0;
 }
@@ -948,11 +1184,10 @@ int io_resolve_future(int future_io_handle) {
 	if (!future) return -1;
 
 	// Deserialize the resolved value from bridge_buf
-	unsigned char *ptr = bridge_buf;
-	unsigned char *end = bridge_buf + BRIDGE_BUF_SIZE;
+	size_t pos = 0;
 	int topLevel = (state->currentFrame == NULL);
 	if (topLevel) IoState_pushRetainPool(state);   // see io_send
-	IoObject *value = deserialize_buf_to_io(state, &ptr, end);
+	IoObject *value = bridge_read(state, &pos);
 
 	IoFuture_resolve(future, value);
 	// A Promise settles once, so JS has no further use for this handle.
@@ -971,11 +1206,10 @@ int io_reject_future(int future_io_handle) {
 	if (!future) return -1;
 
 	// Deserialize the error from bridge_buf
-	unsigned char *ptr = bridge_buf;
-	unsigned char *end = bridge_buf + BRIDGE_BUF_SIZE;
+	size_t pos = 0;
 	int topLevel = (state->currentFrame == NULL);
 	if (topLevel) IoState_pushRetainPool(state);   // see io_send
-	IoObject *error = deserialize_buf_to_io(state, &ptr, end);
+	IoObject *error = bridge_read(state, &pos);
 
 	IoFuture_reject(future, error);
 	ioHandles_release(future_io_handle);   // see io_resolve_future

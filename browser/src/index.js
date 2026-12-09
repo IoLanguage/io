@@ -5,3 +5,4 @@
 //   const { status, output } = await io.eval('list(1, 2, 3) map(x, x * x) sum');
 
 export { Io } from "./vm.js";
+export { IoError } from "./proxy.js";

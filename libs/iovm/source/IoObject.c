@@ -1248,22 +1248,26 @@ IO_METHOD(IoObject, protoPerformWithArgList) {
     List *argList = IoList_rawList(args);
     IoObject *context;
     IoObject *v = IoObject_rawGetSlot_context_(self, slotName, &context);
+    IoMessage *newMessage = IoMessage_newWithName_label_(
+        IOSTATE, slotName, IoMessage_rawLabel(m));
+    size_t i, max = List_size(argList);
+
+    IoMessage_rawSetLineNumber_(newMessage, IoMessage_rawLineNumber(m));
+    for (i = 0; i < max; i++) {
+        IoMessage_addCachedArg_(newMessage, LIST_AT_(argList, i));
+    }
 
     if (v) {
-        IoMessage *newMessage = IoMessage_newWithName_(IOSTATE, slotName);
-        size_t i, max = List_size(argList);
-
-        for (i = 0; i < max; i++) {
-            IoMessage_addCachedArg_(newMessage, LIST_AT_(argList, i));
-        }
-
         if (IoState_evalInFrame_(IOSTATE, m, newMessage, self, locals, NULL)) {
             return IONIL(self);
         }
         return IoObject_activate(v, self, locals, newMessage, context);
     }
 
-    return IoObject_forward(self, locals, m);
+    // No such slot: forward the message that was asked for, as perform
+    // does, so that a forward method (or the error) sees its name and
+    // arguments and not performWithArgList's.
+    return IoObject_forward(self, locals, newMessage);
 }
 
 IO_METHOD(IoObject, protoWrite) {

@@ -212,6 +212,19 @@ ObjectTest := UnitTest clone do(
 		assertEquals(list(1, 2), o result)
 	)
 
+	// With no such slot, performWithArgList forwards the message it was
+	// asked to send, as perform does. It used to forward itself, so the
+	// error named performWithArgList and a forward method saw that name.
+	testPerformWithArgListForwardsTheMessage := method(
+		o := Object clone
+		o forward := method(list(call message name, call evalArgs))
+		assertEquals(list("missing", list(1, 2)), o performWithArgList("missing", list(1, 2)))
+		e := try(Object clone performWithArgList("missing", list(1)))
+		assertTrue(e error containsSeq("does not respond to 'missing'"))
+		o add := method(a, b, a + b)
+		assertEquals(5, o performWithArgList("add", list(2, 3)))
+	)
+
 	testListIsNotAffectedByALocalNamedCall := method(
 		call := 5
 		sender := 6

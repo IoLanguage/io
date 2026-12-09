@@ -31,20 +31,53 @@ static const char *scheduler_io_source;
 IoState *io_bridge_state = NULL;
 
 
-// Input buffer: JS writes code here, then calls io_eval_input()
-#define INPUT_BUF_SIZE (64 * 1024)
-static char input_buf[INPUT_BUF_SIZE];
+// What the JS module and this build must agree on: the exports and imports
+// and the bridge's wire format. Raise it when a change to one would break
+// the other; the module refuses a build with a different number.
+#define IO_BROWSER_ABI 2
+
+__attribute__((export_name("io_abi_version")))
+int io_abi_version(void) {
+	return IO_BROWSER_ABI;
+}
+
+// Input buffer: JS writes code here, then calls io_eval_input(). It grows
+// to fit the code (io_reserve_input), so source of any size can be run.
+#define INPUT_BUF_INITIAL ((size_t)64 * 1024)
+#define INPUT_BUF_KEEP    ((size_t)1024 * 1024)
+static char *input_buf = NULL;
+static size_t input_cap = 0;
+
+// Exported: JS is about to write `size` bytes of code and a terminating
+// zero. Returns where to write them, or 0 if there isn't the memory. A
+// buffer that a large source left big is given back for a small one.
+__attribute__((export_name("io_reserve_input")))
+char *io_reserve_input(size_t size) {
+	size_t need = size + 1;
+
+	if (need < size) return NULL;
+	if (input_buf && need <= input_cap && !(input_cap > INPUT_BUF_KEEP && need <= INPUT_BUF_INITIAL)) {
+		return input_buf;
+	}
+	size_t cap = need > INPUT_BUF_INITIAL ? need : INPUT_BUF_INITIAL;
+	char *resized = realloc(input_buf, cap);
+
+	if (!resized) return need <= input_cap ? input_buf : NULL;
+	input_buf = resized;
+	input_cap = cap;
+	return input_buf;
+}
 
 // Exported: pointer to input buffer (JS writes UTF-8 code string here)
 __attribute__((export_name("io_get_input_buf")))
 char *io_get_input_buf(void) {
-	return input_buf;
+	return input_buf ? input_buf : io_reserve_input(0);
 }
 
-// Exported: size of input buffer
+// Exported: size of input buffer now
 __attribute__((export_name("io_get_input_buf_size")))
 size_t io_get_input_buf_size(void) {
-	return INPUT_BUF_SIZE;
+	return input_cap;
 }
 
 // Output capture buffer
@@ -63,8 +96,27 @@ static void output_append(const char *data, size_t len) {
 	output_buf[output_len] = '\0';
 }
 
+// A buffer that a lot of output left big is given back once it is empty
+#define OUTPUT_BUF_KEEP ((size_t)1024 * 1024)
+
+// Text from Io: a Sequence that is held wide (any with characters outside
+// ASCII) is appended as UTF-8, like everything else in the buffer.
+static void output_append_seq(IoObject *seq) {
+	size_t len;
+	void *owned;
+	const unsigned char *bytes = IoJSBridge_seqAsUTF8(seq, &len, &owned);
+
+	if (bytes) output_append((const char *)bytes, len);
+	free(owned);
+}
+
 static void output_clear(void) {
 	output_len = 0;
+	if (output_cap > OUTPUT_BUF_KEEP) {
+		free(output_buf);
+		output_buf = NULL;
+		output_cap = 0;
+	}
 	if (output_buf) output_buf[0] = '\0';
 }
 
@@ -230,10 +282,9 @@ static const char *scheduler_io_source =
 	// coroutine resumed it), leaving the rest for later ticks.
 	"			if(next == first and(next isFinished or(next != hostEvalCoro)), break)\n"
 	"			if(hostEvalCoro and(hostEvalCoro isFinished), break)\n"
-	"			if(next isFinished,\n"
-	"				if(next parentCoroutine == me and(next exception isNil not), next exception showStack)\n"
-	"				hostRelease(next)\n"
-	"			)\n"
+	// (An exception that ended it has been reported: a coroutine sends
+	// itself handleException as its last act.)
+	"			if(next isFinished, hostRelease(next))\n"
 	"			if(Date clone now asNumber > deadline, break)\n"
 	"		)\n"
 	"		yieldingCoros remove(me)\n"
@@ -253,6 +304,30 @@ static const char *scheduler_io_source =
 	"	hostEval := method(code,\n"
 	"		r := Lobby doString(code, \"IoState_doCString\")\n"
 	"		if(getSlot(\"r\") isNil, nil, getSlot(\"r\") asString)\n"
+	"	)\n"
+	"\n"
+	// io.call in JS: send a message and tell JS how it ended, by calling one
+	// of two JS functions. It runs as a coroutine of its own (io_start), so
+	// it can wait. An exception reaches reject through the coroutine's
+	// handleException, which also hears of one that `try` can't catch.
+	"	hostCall := method(target, name, args, resolve, reject,\n"
+	"		c := Coroutine currentCoroutine\n"
+	"		c hostReject := reject\n"
+	"		c handleException := method(e, Scheduler hostCallFailed(e, hostReject))\n"
+	"		m := Message clone setName(name)\n"
+	"		args foreach(a, m appendCachedArg(getSlot(\"a\")))\n"
+	"		r := getSlot(\"target\") doMessage(m)\n"
+	"		resolve call(getSlot(\"r\"))\n"
+	"		nil\n"
+	"	)\n"
+	"	hostCallFailed := method(e, reject,\n"
+	"		text := nil\n"
+	"		try(text = e error asString)\n"
+	"		trace := nil\n"
+	"		try(trace = e backTraceString)\n"
+	"		sent := try(reject call(text, trace, e))\n"
+	"		if(sent, try(reject call(\"the Io call failed, and its error could not be sent to JS: \" .. sent error asString, nil, nil)))\n"
+	"		nil\n"
 	"	)\n"
 	")\n"
 	// Switching coroutines only works from frames the scheduler's own eval
@@ -667,6 +742,24 @@ int io_browser_send(IoObject *target, IoMessage *msg, IoObject **result, IoObjec
 	return finished;
 }
 
+// Start a message send that JS is not waiting on (io_start), as a coroutine
+// of its own. With no Io code running it runs now, for up to a time slice,
+// and later ticks carry it on. Otherwise it joins the run queue.
+void io_browser_start(IoObject *target, IoMessage *msg) {
+	IoCoroutine *coro = IoCoroutine_new(state);   // kept alive by io_start's retain pool, or the queue
+	IoCoroutine_rawSetRunTarget_(coro, target);
+	IoCoroutine_rawSetRunLocals_(coro, target);
+	IoCoroutine_rawSetRunMessage_(coro, msg);
+
+	if (state->currentFrame) {
+		io_browser_make_runnable(coro);
+		return;
+	}
+	IoObject_setSlot_to_(scheduler_object(), IoState_symbolWithCString_(state, "hostStart"), coro);
+	run_scheduler(1);
+	if (CORO_DATA(coro)->hasFinished) release_finished(coro);
+}
+
 // If the eval in progress has finished, write its result and return its
 // status (0 or 1). Returns 2 while it is still running, 3 if there is none.
 static int finish_eval(void) {
@@ -708,7 +801,7 @@ static int finish_eval(void) {
 		IoObject *result = IoCoroutine_rawResult(coro);
 		if (output_len == 0 && result && ISSEQ(result) && IoSeq_rawSize(result) > 0) {
 			output_append("==> ", 4);
-			output_append(CSTRING(result), IoSeq_rawSize(result));
+			output_append_seq(result);
 			output_append("\n", 1);
 		}
 	}
@@ -735,7 +828,7 @@ static int do_nested_eval(const char *code) {
 		IoSymbol *str = IoObject_asString_(result, NULL);
 		if (str && !state->errorRaised && IoSeq_rawSize(str) > 0) {
 			output_append("==> ", 4);
-			output_append(CSTRING(str), IoSeq_rawSize(str));
+			output_append_seq(str);
 			output_append("\n", 1);
 		}
 	}
@@ -790,7 +883,8 @@ static int do_eval(const char *code) {
 // JS writes code into io_get_input_buf(), then calls this.
 __attribute__((export_name("io_eval_input")))
 int io_eval_input(void) {
-	input_buf[INPUT_BUF_SIZE - 1] = '\0'; // safety
+	if (!input_buf) return -1;
+	input_buf[input_cap - 1] = '\0'; // safety
 	return do_eval(input_buf);
 }
 
@@ -841,4 +935,15 @@ const char *io_get_output(void) {
 __attribute__((export_name("io_get_output_len")))
 size_t io_get_output_len(void) {
 	return output_len;
+}
+
+// Exported: empty the output buffer. JS calls this once it has taken
+// everything in it and no eval is running. An eval empties the buffer when
+// it starts, but a VM whose output all comes from background coroutines and
+// calls from JS may never run one.
+__attribute__((export_name("io_clear_output")))
+void io_clear_output(void) {
+	if (evalCoro) return;   // the eval's output is read when it finishes
+	output_clear();
+	eval_output_len = 0;
 }
