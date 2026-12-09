@@ -334,11 +334,14 @@ static const char *scheduler_io_source =
 	// loop is running. Inside a nested C eval loop (a JS callback made during
 	// an Io call, a comparison block run by sortBy) the switch would leave
 	// that C call half-finished, so make it an error instead of a hang.
-	"Coroutine hostResume := Coroutine getSlot(\"resume\")\n"
-	"Coroutine resume := method(\n"
-	"	if(Scheduler hostCanSwitch not,\n"
+	"Scheduler hostCheckSwitch := method(\n"
+	"	if(hostCanSwitch not,\n"
 	"		Exception raise(\"can't wait or switch coroutines here: this code was called by something that needs its result immediately (a JS callback made during an Io call, or a block run by a primitive such as sortBy)\")\n"
 	"	)\n"
+	")\n"
+	"Coroutine hostResume := Coroutine getSlot(\"resume\")\n"
+	"Coroutine resume := method(\n"
+	"	Scheduler hostCheckSwitch\n"
 	"	self hostResume\n"
 	")\n"
 	// yield and pause take coroutines off the run queue and then switch to
@@ -346,9 +349,16 @@ static const char *scheduler_io_source =
 	// back on the queue, be run again, and finish its yield with no entry of
 	// its own left, parked for good (or return from pause without pausing).
 	// hostNoSlice makes the slice wait until they are done.
+	//
+	// Both refuse before they touch the queue when the switch can't happen.
+	// Refusing only at the resume left the queue changed: the coroutine they
+	// were about to switch to had been taken off it and never ran again, and
+	// a caller that caught the error failed at its next wait with "nothing
+	// left to resume".
 	"Coroutine hostNoSlice := false\n"
 	"Coroutine hostYield := Coroutine getSlot(\"yield\")\n"
 	"Coroutine yield := method(\n"
+	"	Scheduler hostCheckSwitch\n"
 	"	c := Coroutine currentCoroutine\n"
 	"	c hostNoSlice := true\n"
 	"	self hostYield\n"
@@ -357,6 +367,10 @@ static const char *scheduler_io_source =
 	")\n"
 	"Coroutine hostPause := Coroutine getSlot(\"pause\")\n"
 	"Coroutine pause := method(\n"
+	"	if(isCurrent and(Scheduler hostCanSwitch not),\n"
+	"		Scheduler removeTimerFor(self)\n"   // wait adds its timer before it pauses
+	"		Scheduler hostCheckSwitch\n"
+	"	)\n"
 	"	c := Coroutine currentCoroutine\n"
 	"	c hostNoSlice := true\n"
 	"	self hostPause\n"
