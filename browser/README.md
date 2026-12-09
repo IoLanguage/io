@@ -139,6 +139,10 @@ io.interrupt();                                // result resolves: status 1, "Ex
 - A JS call into Io (`io.lobby.foo()`, an event handler) is never paused by the time slice: JS is waiting for its result.
 - The REPL page loads its VM with a 50 ms time slice. Its EVAL button reads STOP while code is running, and Ctrl-C in the input does the same. A separate STOP BACKGROUND CODE button appears only while background code has been busy for a second.
 
+## Built on this
+
+- [io-nodejs](https://github.com/on-the-ground/io-nodejs) (a separate project): a pool of Io VMs in Node worker threads, with a job queue, per-key ordering, deadlines and replacement of stuck workers.
+
 ## Tests
 
 ```bash

@@ -76,5 +76,6 @@ The file is also exported as `@iolanguage/io/io_browser.wasm`. Use the one that 
 
 - [Io language guide](https://iolanguage.org)
 - [Source, and how the JS bridge works](https://github.com/IoLanguage/io/tree/master/browser)
+- [io-nodejs](https://github.com/on-the-ground/io-nodejs), a separate project built on this package: a pool of Io VMs in Node worker threads, with a job queue, per-key ordering and deadlines
 
 BSD-3-Clause license.
