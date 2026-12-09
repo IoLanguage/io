@@ -40,7 +40,8 @@ turned out.
 
 ### Recommended next
 
-Updated 2026-12-09. Everything on master is released as `2026.12.09`.
+Updated 2026-12-09. Everything on master is released as `2026.12.09`,
+except the two bridge follow-ups (see "Recently done").
 Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
@@ -592,6 +593,42 @@ Housekeeping:
 
 ### Recently done
 
+- **Bridge follow-ups from the first user's own list** (not yet
+  released; 2026-12-09). After `2026.12.09` the author of #582 pointed
+  to their tracking list of eight upstream requests (io-nodejs issue
+  #8, section 3). Run against the release: three were fixed by it (the
+  error text at the JS boundary, the output buffer, the bridge size),
+  two were faults still there and are fixed here, and three are open.
+  - Fixed: code that caught "can't wait or switch coroutines here"
+    failed at its next wait with "nothing left to resume", and a
+    coroutine waiting for its turn could be dropped for good. `yield`
+    and `pause` had taken the next coroutine off the run queue before
+    `resume` refused. They now check first (`Scheduler
+    hostCheckSwitch`), and `pause` takes back the timer `wait` had set.
+  - Fixed: `apply` and `bind` on a proxy were sent to the Io object as
+    messages, so a block given to Node's `EventEmitter` failed. They
+    now call the Io object, as they would a JS function.
+  - Open (Claude's notes, not agreed; each needs Steve's view):
+    - A block given to `sortBy` or `sortInPlaceBy` can't wait, because
+      it runs inside the C sort. Their case is a lazy getter that
+      sometimes has to load. Doing the block-taking sorts on frames, or
+      in Io, would remove the last common primitive with this limit;
+      the cost is a slower sort when the block never waits, unless the
+      C sort is kept for that case.
+    - A plain call from JS to a method that waits returns `null` and
+      the method runs on. Event handlers rely on being able to wait,
+      but a silent `null` misleads a caller who wanted the result.
+      `io.call` is the answer today.
+    - Nothing can end a coroutine that is parked on a Promise or a
+      timer, so a pool can't cancel one call. The form that keeps Io's
+      semantics is an exception raised in that coroutine, so its own
+      handlers run; ending it without one would skip them.
+    - `proxy.call(a, b)` sends the Io message `call` with both
+      arguments, where a JS function's `call` would take `a` as `this`.
+      Left as it is, since Io blocks answer `call` and code may rely on
+      it; a JS library that calls a callback with `.call(this, x)`
+      will pass one argument too many.
+  - Tests: 2 more in `browser/test/vm.test.mjs` (57).
 - **The JS bridge, after its first outside user** (released
   `2026.12.09`). Discussion #582 is from someone who built a Node worker
   pool on `@iolanguage/io` and listed what they had to work around.

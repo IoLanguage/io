@@ -30,6 +30,17 @@ export function makeIoProxy(vm, ioHandle) {
 			// Io object `then` and wait on it. To send an Io object the
 			// message `then`, use io.send.
 			if (prop === "then") return undefined;
+			// JS code that is handed a function calls it with `apply` as
+			// often as directly (Node's EventEmitter does), so these two
+			// mean what they mean for any JS function: the Io object is
+			// called, and `this` is not passed on. `call` stays the Io
+			// message `call`.
+			if (prop === "apply") {
+				return (thisArg, args) => ioSend(vm, target.__ioHandle, "call", ...(args == null ? [] : Array.from(args)));
+			}
+			if (prop === "bind") {
+				return (thisArg, ...bound) => (...args) => ioSend(vm, target.__ioHandle, "call", ...bound, ...args);
+			}
 			if (prop === Symbol.toPrimitive || prop === "valueOf" || prop === "toString") {
 				return () => `[IoObject handle=${target.__ioHandle}]`;
 			}
