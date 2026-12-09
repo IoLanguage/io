@@ -42,17 +42,22 @@ test("the packed package installs and runs", async (t) => {
 	npm(["install", "--no-audit", "--no-fund", "--offline", join(work, filename)], work);
 
 	await writeFile(join(work, "smoke.js"), `
-		import { Io } from "@iolanguage/io";
+		import { Io, IoError } from "@iolanguage/io";
 		const io = await Io.load();
 		const sum = await io.eval("list(1, 2, 3) map(x, x * x) sum");
 		globalThis.later = (v) => new Promise((r) => setTimeout(() => r(v), 5));
 		const awaited = await io.eval("JS later(41) await + 1");
-		console.log(JSON.stringify({ sum, awaited }));
+		await io.eval('slow := method(n, wait(0.01); n * 2); fail := method(Exception raise("boom"))');
+		const called = await io.call(io.lobby, "slow", 21);
+		const failed = await io.call(io.lobby, "fail").catch((e) => e instanceof IoError && e.message);
+		console.log(JSON.stringify({ sum, awaited, called, failed }));
 	`);
 	const result = JSON.parse(execFileSync("node", ["smoke.js"], { cwd: work, encoding: "utf8" }));
 	assert.deepEqual(result, {
 		sum: { status: 0, output: "==> 14\n" },
 		awaited: { status: 0, output: "==> 42\n" },
+		called: 42,
+		failed: "boom",
 	});
 
 	const wasmPath = execFileSync("node", ["-p", 'require.resolve("@iolanguage/io/io_browser.wasm")'], { cwd: work, encoding: "utf8" }).trim();

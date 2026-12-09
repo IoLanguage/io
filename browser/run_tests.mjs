@@ -2,6 +2,8 @@
 // Headless browser test runner for Io WASM tests
 // Usage: node browser/run_tests.mjs
 // Requires: playwright (npm install playwright)
+// Set IO_CHROMIUM to the path of a Chromium or Chrome binary to use that
+// one instead of the build Playwright downloads.
 
 import { createServer } from "http";
 import { readFileSync, existsSync } from "fs";
@@ -44,7 +46,9 @@ if (!existsSync(join(BROWSER_DIR, "io_browser.wasm"))) {
 }
 
 const server = await startServer();
-const browser = await chromium.launch();
+const browser = await chromium.launch(
+	process.env.IO_CHROMIUM ? { executablePath: process.env.IO_CHROMIUM } : {}
+);
 
 try {
 	const page = await browser.newPage();

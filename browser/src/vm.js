@@ -3,9 +3,13 @@
 
 import { createWasi } from "./wasi.js";
 import { HandleTable, createJsImports } from "./bridge.js";
-import { makeIoProxy, ioSend } from "./proxy.js";
+import { makeIoProxy, ioSend, ioStart, IoError } from "./proxy.js";
+import { Writer, encode, ioProxyInfo } from "./serialize.js";
 
 const DEFAULT_WASM = new URL("../io_browser.wasm", import.meta.url);
+// What this module and io_browser.wasm must agree on (IO_BROWSER_ABI in
+// io_browser.c): the wasm's exports and imports and the bridge's wire format.
+const ABI_VERSION = 2;
 const BACKGROUND_BUSY_MS = 1000;   // busy this long before onBackgroundBusy listeners hear of it
 const BACKGROUND_CHECK_MS = 250;
 
@@ -23,6 +27,11 @@ export class Io {
 
 		// Reactor model: call _initialize to run static constructors
 		if (vm.wasm.exports._initialize) vm.wasm.exports._initialize();
+		const abi = typeof vm.wasm.exports.io_abi_version === "function" ? vm.wasm.exports.io_abi_version() : 1;
+		if (abi !== ABI_VERSION) {
+			vm.wasm = null;
+			throw new Error(`this Io wasm build doesn't match the JS module (its interface is version ${abi}, the module's is ${ABI_VERSION}): use the io_browser.wasm that came with the module`);
+		}
 		vm.wasm.exports.io_init();
 		if (timeSlice > 0) vm.wasm.exports.io_set_time_slice_ms(timeSlice);
 		return vm;
@@ -44,6 +53,11 @@ export class Io {
 		this.busyListeners = new Set();
 		this.busyReported = false;  // what onBackgroundBusy listeners were last told
 		this.busyTimer = null;
+		this.exitListeners = new Set();
+		this.exitReported = false;  // onExit listeners have been told
+		this.calls = new Set();     // call()s that haven't settled: { reject }
+		this.scheduler = null;      // proxy for Io's Scheduler, once call() needs it
+		this.spareWriter = null;    // a Writer to reuse
 		this.queue = Promise.resolve();
 		// Releases Io objects whose JS proxies were collected. Checks this.wasm
 		// so it never calls into a disposed VM.
@@ -90,6 +104,44 @@ export class Io {
 		return ioSend(this, handle, messageName, ...args);
 	}
 
+	// Send a message to an Io object and wait for the answer:
+	//   await io.call(io.lobby, "greet", "world")
+	// Resolves with what the Io code returns once it has finished, including
+	// code that waits (on `wait`, a JS Promise, an actor future); where
+	// io.lobby.greet("world") would return null as soon as the code waited.
+	// Rejects with an IoError if the code raises. Calls run as coroutines of
+	// their own, so several can be in progress at once, alongside an eval.
+	// What a call prints goes to onOutput listeners (or into the output of an
+	// eval running at the time).
+	call(target, messageName, ...args) {
+		return new Promise((resolve, reject) => {
+			if (!this.wasm) throw new Error("Io VM not loaded");
+			const info = ioProxyInfo(target);
+			if (!info || info.vm !== this) {
+				throw new TypeError("io.call: the target must be an Io object of this VM, such as io.lobby");
+			}
+			if (!this.scheduler) this.scheduler = this.lobby.getSlot("Scheduler");
+
+			// Settled by Io (Scheduler hostCall), or by the VM exiting or
+			// being disposed first
+			const pending = { reject };
+			const done = (settle, value) => {
+				if (this.calls.delete(pending)) settle(value);
+			};
+			this.calls.add(pending);
+			try {
+				ioStart(this, this.scheduler.__ioHandle, "hostCall", target, String(messageName), args,
+					(value) => done(resolve, value),
+					(message, backtrace, ioError) => done(reject, new IoError(String(message), {
+						ioError: ioProxyInfo(ioError) ? ioError : null,
+						backtrace: typeof backtrace === "string" ? backtrace : "",
+					})));
+			} catch (e) {
+				done(reject, e);
+			}
+		});
+	}
+
 	// Stop the eval in progress: it fails with an "interrupted" Io error,
 	// which `try` can't catch. Returns false if no eval is running. Code that
 	// never waits can only be stopped if the VM was loaded with a timeSlice,
@@ -106,6 +158,18 @@ export class Io {
 	get exitCode() {
 		const x = this.wasm && this.wasm.exports;
 		return x && x.io_has_exited && x.io_has_exited() ? x.io_exit_code() : null;
+	}
+
+	// listener(code) once, when Io code calls `System exit`; at once if it
+	// already has. Returns a function that unsubscribes.
+	onExit(listener) {
+		const code = this.exitCode;
+		if (code !== null && this.exitReported) {
+			queueMicrotask(() => listener(code));
+			return () => {};
+		}
+		this.exitListeners.add(listener);
+		return () => this.exitListeners.delete(listener);
 	}
 
 	// How long background code (coroutines other than the eval) has been
@@ -154,6 +218,9 @@ export class Io {
 		this.handles.clear();
 		this.outputListeners.clear();
 		this.busyListeners.clear();
+		this.exitListeners.clear();
+		this.scheduler = null;
+		this.failCalls(new Error("Io VM disposed"));
 		if (this.awaiting) {
 			const resolve = this.awaiting;
 			this.awaiting = null;
@@ -173,13 +240,12 @@ export class Io {
 			return { status: -1, output: "Error: the previous eval is still running" };
 		}
 
-		// Write code into the C-side input buffer
-		const inputBufPtr = this.wasm.exports.io_get_input_buf();
-		const inputBufSize = this.wasm.exports.io_get_input_buf_size();
+		// Write code into the C-side input buffer, which grows to fit it
 		const encoded = new TextEncoder().encode(code);
+		const inputBufPtr = encoded.length < 0x7fffffff ? this.wasm.exports.io_reserve_input(encoded.length) : 0;
 
-		if (encoded.length >= inputBufSize) {
-			return { status: -1, output: "Error: input too long (max " + (inputBufSize - 1) + " bytes)" };
+		if (!inputBufPtr) {
+			return { status: -1, output: "Error: not enough memory in the Io VM for " + encoded.length + " bytes of code" };
 		}
 
 		const bytes = new Uint8Array(this.memory.buffer);
@@ -209,6 +275,7 @@ export class Io {
 		}
 		const result = { status, output: this.takeEvalOutput() };
 		this.schedule();
+		this.checkExit();
 		return result;
 	}
 
@@ -231,6 +298,27 @@ export class Io {
 		}
 		this.schedule();
 		this.checkBackground();
+		this.checkExit();
+	}
+
+	// Once Io has called `System exit`: nothing more will run, so calls still
+	// waiting for an answer fail, and onExit listeners are told. Looked at
+	// after every entry into Io, since any of them may be the one that exits.
+	checkExit() {
+		if (this.exitReported || this.evalDepth > 0) return;
+		const code = this.exitCode;
+		if (code === null) return;
+		this.exitReported = true;
+		this.failCalls(new Error(`the Io VM has exited (System exit, code ${code})`));
+		const listeners = [...this.exitListeners];
+		this.exitListeners.clear();
+		for (const listener of listeners) listener(code);
+	}
+
+	failCalls(error) {
+		const calls = [...this.calls];
+		this.calls.clear();
+		for (const { reject } of calls) reject(error);
 	}
 
 	// Tell onBackgroundBusy listeners when background code becomes busy or
@@ -286,10 +374,18 @@ export class Io {
 	flushCallbackOutput() {
 		if (!this.wasm || this.evalDepth > 0 || this.evalPending) return;
 		const len = this.wasm.exports.io_get_output_len();
-		if (len <= this.outputSeen) return;
-		const text = this.readString(this.wasm.exports.io_get_output() + this.outputSeen, len - this.outputSeen);
-		this.outputSeen = len;
-		for (const listener of this.outputListeners) listener(text);
+		if (len === 0) return;
+		const text = len > this.outputSeen
+			? this.readString(this.wasm.exports.io_get_output() + this.outputSeen, len - this.outputSeen)
+			: "";
+		// Everything in the buffer has been taken now, so empty it. Only an
+		// eval does that otherwise, and a VM that is driven by calls and
+		// background coroutines may never run one.
+		this.wasm.exports.io_clear_output();
+		this.outputSeen = this.wasm.exports.io_get_output_len();
+		if (text) {
+			for (const listener of this.outputListeners) listener(text);
+		}
 	}
 
 	// Give the eval in progress what it has printed since last time.
@@ -324,10 +420,49 @@ export class Io {
 		return makeIoProxy(this, ioHandle);
 	}
 
+	// The bridge buffer as it is now. It moves when it grows and when the
+	// wasm memory does, so take it afresh after anything that runs Io code.
 	bridgeBuf() {
 		const ptr = this.wasm.exports.io_get_bridge_buf();
-		const size = this.wasm.exports.io_get_bridge_buf_size();
+		const size = ptr ? this.wasm.exports.io_get_bridge_buf_size() : 0;
 		return { ptr, size, buf: new Uint8Array(this.memory.buffer, ptr, size) };
+	}
+
+	// A Writer to put values in for the VM; give it back with recycle().
+	writer() {
+		const w = this.spareWriter || new Writer();
+		this.spareWriter = null;
+		return w;
+	}
+
+	recycle(w) {
+		this.spareWriter = w.reset();
+	}
+
+	encode(w, values) {
+		return encode(this, w, values);
+	}
+
+	// Copy what a Writer holds into the bridge buffer, which the VM makes
+	// large enough first. Returns the buffer's address.
+	toBridge(w) {
+		const ptr = w.length < 0x7fffffff ? this.wasm.exports.io_bridge_reserve(w.length) : 0;
+		if (!ptr) {
+			for (const h of w.handles) this.handles.release(h);
+			throw new Error(`bridge error: not enough memory in the Io VM for a value of ${w.length} bytes`);
+		}
+		new Uint8Array(this.memory.buffer, ptr, w.length).set(w.bytes.subarray(0, w.length));
+		return ptr;
+	}
+
+	// Put values in the bridge buffer, one after another.
+	writeBridge(values) {
+		const w = this.writer();
+		try {
+			this.toBridge(encode(this, w, values));
+		} finally {
+			this.recycle(w);
+		}
 	}
 
 	readString(ptr, len) {

@@ -41,7 +41,8 @@ turned out.
 ### Recommended next
 
 Updated 2026-12-08. Everything on master is released as `2026.12.07`,
-except the lookup follow-ups (see "Recently done").
+except the JS bridge work and the lookup follow-ups (see "Recently
+done").
 Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
@@ -593,6 +594,85 @@ Housekeeping:
 
 ### Recently done
 
+- **The JS bridge, after its first outside user** (not yet released;
+  2026-12-08). Discussion #582 is from someone who built a Node worker
+  pool on `@iolanguage/io` and listed what they had to work around.
+  Each item was a fault or a gap in the module, and reproducing them
+  turned up more. This is Direction's "build for a real use": none of
+  it was found by our own tests. Steve agreed the reply on #582 that
+  commits to this (2026-12-08, "post both"); inclusion of the pool in
+  the package was declined for now, to be looked at again once it needs
+  only public API.
+  - Faults fixed (goal 7 for the first two):
+    - Values crossed in a fixed 64 KiB buffer. A larger one read as
+      `null` in JS, or threw a bare `RangeError` going in. An Io error
+      message longer than the buffer was copied past its end, after
+      which every call into the VM trapped. The buffer now grows, and
+      is given back past 1 MiB. `eval`'s input buffer had the same
+      limit and grows too.
+    - A JS function Io called that went back into Io and grew the wasm
+      memory lost its result: the JS side kept a view of the old
+      memory. JS now writes values to a buffer of its own and copies
+      them in last.
+    - Text outside ASCII is held wide in Io, and the bridge sent the
+      raw bytes: strings, Map keys, error messages, and the `==> value`
+      line of an eval (so `"héllo"` typed into the REPL showed
+      garbage).
+    - An Io proxy handed back to Io failed with "does not respond to
+      'then'"; the JS side never wrote `TYPE_IOREF`.
+    - JS errors from get, at, call and jsfunction lost their message,
+      and one from set was ignored. More than 32 arguments to a JS
+      call were dropped silently. A message name over 255 bytes was
+      cut. A result that can't be serialized (a cycle) read as `null`.
+    - The output buffer was only emptied by an eval. And an exception
+      that ended a background coroutine in its first tick was printed
+      twice: `Scheduler hostRun` still printed it, from before
+      coroutines reported their own (`handleException`).
+  - Changed, and able to affect running code (stated in the release
+    notes):
+    - A string from JS now arrives as Io holds a literal of that text
+      (ASCII, UCS-2 or UCS-4), where it was UTF-8 bytes. `size` counts
+      characters and it equals the literal.
+    - A proxy's `then` is `undefined`, so a proxy is not taken for a
+      Promise.
+    - `Io.load` refuses a wasm whose `io_abi_version` differs from the
+      module's (2 now; a build without the export counts as 1).
+  - New:
+    - `io.call(target, name, ...args)`: a Promise for the result of a
+      send, which settles when the Io code has finished, waits
+      included. Built on a new export, `io_start`, which runs the send
+      as a coroutine that time slices apply to, and `Scheduler
+      hostCall`, which reports to JS through the coroutine's
+      `handleException`, so an exception `try` can't catch
+      ("interrupted") is reported too. Calls pending when the VM
+      exits or is disposed reject.
+    - `IoError` with `backtrace`, fetched from the exception by a
+      second send when a send fails. `io.onExit`.
+    - In the core library: `Exception backTraceString`, and
+      `performWithArgList` forwards the message it was asked to send
+      (it forwarded itself).
+  - Measured (Node 22, Apple Silicon), against the `2026.12.07`
+    package, best of five: a send from JS with two numbers 62,000 a
+    second both before and after; with a 100-character string 54,000
+    and 54,000; with a 10,000-character string 46,000 and 46,000 (it
+    was 39,500 until the ASCII check was done a word at a time); Io
+    calling JS and eval within 4%. `io.call` 29,000 a second.
+  - Seen and left (Claude's notes, none asked for):
+    - A send from JS costs about 16 microseconds whatever it does: each
+      one makes a coroutine and runs a scheduler tick written in Io.
+      `io.call` costs about 34. If the pool's users need more, that is
+      where the time is.
+    - A JS error reaches Io as its message only; the Error object is
+      not kept.
+    - An eval that never ends keeps all its output until it does.
+    - An error raised from C with text outside ASCII is UTF-8 bytes in
+      a Symbol marked ASCII, so it prints correctly and does not equal
+      the same literal. Older than this work.
+    - The VM's own UTF-8 converters stop at a zero character
+      (`UArray_asUTF8`, `convertToFixedSizeType`). The bridge uses its
+      own; the embed component still uses the VM's.
+  - Tests: 15 more in `browser/test/vm.test.mjs` (55), 4 more Io tests
+    (460), the npm package test calls `io.call`.
 - **Lookup follow-ups** (not yet released; 2026-12-08). Three things
   from a second pass over the lookup path:
   - A message remembers that its name is not in the locals proto
