@@ -37,6 +37,21 @@ export interface LoadOptions {
 	timeSlice?: number;
 }
 
+/**
+ * An exception raised by Io code that JS called, from a proxy call, `send`
+ * or `call`.
+ */
+export class IoError extends Error {
+	name: "IoError";
+	/** The Io Exception object, as a proxy; null if the VM gave none. */
+	ioError: any;
+	/**
+	 * What Io prints for the exception when nothing catches it: its type and
+	 * message, then the calls that led to it. "" if the VM could not say.
+	 */
+	backtrace: string;
+}
+
 export class Io {
 	/** Load and start a new, independent VM. */
 	static load(options?: LoadOptions): Promise<Io>;
@@ -50,13 +65,29 @@ export class Io {
 
 	/**
 	 * The Lobby as a JS proxy: setting a property sets a slot, calling a
-	 * method sends a message.
+	 * method sends a message and returns what the Io code returns (null if
+	 * the code waits; use `call` to wait for it). An Io exception is thrown
+	 * as an `IoError`. A proxy's `then` is undefined, so that a Promise can
+	 * resolve to one.
 	 */
 	readonly lobby: any;
 
 	/**
-	 * Send a message to the Io object behind a handle. If the Io code waits,
-	 * this returns null and the code finishes later.
+	 * Send a message to an Io object (a proxy, such as `io.lobby`) and wait
+	 * for the answer. Resolves with what the Io code returns once it has
+	 * finished, including code that waits (on `wait`, a JS Promise, an actor
+	 * future). Rejects with an `IoError` if the code raises, and with an
+	 * `Error` if the VM exits or is disposed first. Each call runs as a
+	 * coroutine of its own, so several can be in progress at once, alongside
+	 * an eval. What a call prints goes to `onOutput` listeners, or into the
+	 * output of an eval running at the time.
+	 */
+	call(target: any, messageName: string, ...args: unknown[]): Promise<unknown>;
+
+	/**
+	 * Send a message to the Io object behind a handle (`proxy.__ioHandle`).
+	 * If the Io code waits, this returns null and the code finishes later.
+	 * An Io exception is thrown as an `IoError`.
 	 */
 	send(handle: number, messageName: string, ...args: unknown[]): unknown;
 
@@ -75,6 +106,12 @@ export class Io {
 	 * Load a new VM to carry on.
 	 */
 	readonly exitCode: number | null;
+
+	/**
+	 * `listener(code)` once, when Io code calls `System exit`; at once if it
+	 * already has. Returns a function that unsubscribes.
+	 */
+	onExit(listener: (code: number) => void): () => void;
 
 	/**
 	 * How long background code (coroutines other than the eval) has been
@@ -106,6 +143,6 @@ export class Io {
 	 */
 	onOutput(listener: (text: string) => void): () => void;
 
-	/** Stop the VM. A pending eval resolves with status -1. */
+	/** Stop the VM. A pending eval resolves with status -1, and pending calls reject. */
 	dispose(): void;
 }

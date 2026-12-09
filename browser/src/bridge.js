@@ -1,6 +1,6 @@
 // The `js` import module: calls from Io into JS, plus the handle table they share.
 
-import { serialize, deserialize, serializeError } from "./serialize.js";
+import { deserialize, TYPE_ERROR } from "./serialize.js";
 
 // JS holds real object references; WASM only sees integer handles.
 export class HandleTable {
@@ -29,7 +29,9 @@ export class HandleTable {
 	}
 }
 
-function readArgs(vm, buf, argc) {
+// The arguments Io wrote to the bridge buffer for a call into JS
+function readArgs(vm, argc) {
+	const { buf } = vm.bridgeBuf();
 	const args = [];
 	let offset = 0;
 	for (let i = 0; i < argc; i++) {
@@ -40,33 +42,54 @@ function readArgs(vm, buf, argc) {
 	return args;
 }
 
+// Leave an error in the bridge buffer for Io to raise: the C side looks for
+// TYPE_ERROR there. Returns -1, the status of a failed call.
+function writeError(vm, error) {
+	const message = error instanceof Error ? error.message : String(error);
+	const w = vm.writer();
+	try {
+		w.u8(TYPE_ERROR);
+		w.text(message);
+		w.i32(0);   // no handle
+		vm.toBridge(w);
+	} catch (e) {
+		// Not even room for the message
+		const { buf } = vm.bridgeBuf();
+		if (buf.length >= 9) buf.set([TYPE_ERROR, 0, 0, 0, 0, 0, 0, 0, 0]);
+	} finally {
+		vm.recycle(w);
+	}
+	return -1;
+}
+
 export function createJsImports(vm) {
 	return {
 		// js_call(handle, namePtr, nameLen, argc) — property get (0 args) or method call (1+ args)
 		js_call(handle, namePtr, nameLen, argc) {
 			try {
 				const obj = vm.handles.get(handle);
-				if (obj == null) return serializeError(vm, "js_call: invalid handle");
+				if (obj == null) return writeError(vm, "js_call: invalid handle");
 
+				// Everything Io sent is read before any JS runs: that JS may
+				// call back into Io, which reuses the buffer and can move it
 				const name = vm.readString(namePtr, nameLen);
+				const args = readArgs(vm, argc);
 				const prop = obj[name];
-				const { buf } = vm.bridgeBuf();
-				const args = readArgs(vm, buf, argc);
 
 				let result;
 				if (argc > 0) {
 					// Method call: obj.name(args...)
-					if (typeof prop !== "function") return serializeError(vm, `${name} is not a function`);
+					if (typeof prop !== "function") return writeError(vm, `${name} is not a function`);
 					result = prop.apply(obj, args);
 				} else {
 					// Property get: if function, auto-call with 0 args
 					result = typeof prop === "function" ? prop.call(obj) : prop;
 				}
 
-				serialize(vm, result, buf, 0);
+				vm.writeBridge([result]);
 				return 0;
 			} catch (e) {
-				return serializeError(vm, e.message || String(e), e);
+				return writeError(vm, e);
 			}
 		},
 
@@ -74,13 +97,12 @@ export function createJsImports(vm) {
 		js_get_prop(handle, namePtr, nameLen) {
 			try {
 				const obj = vm.handles.get(handle);
-				if (obj == null) return serializeError(vm, "js_get_prop: invalid handle");
+				if (obj == null) return writeError(vm, "js_get_prop: invalid handle");
 
-				const result = obj[vm.readString(namePtr, nameLen)];
-				serialize(vm, result, vm.bridgeBuf().buf, 0);
+				vm.writeBridge([obj[vm.readString(namePtr, nameLen)]]);
 				return 0;
 			} catch (e) {
-				return serializeError(vm, e.message || String(e), e);
+				return writeError(vm, e);
 			}
 		},
 
@@ -88,11 +110,12 @@ export function createJsImports(vm) {
 		js_set_prop(handle, namePtr, nameLen) {
 			try {
 				const obj = vm.handles.get(handle);
-				if (obj == null) return;
+				if (obj == null) return writeError(vm, "js_set_prop: invalid handle");
 				const name = vm.readString(namePtr, nameLen);
-				obj[name] = deserialize(vm, vm.bridgeBuf().buf, 0).value;
+				obj[name] = readArgs(vm, 1)[0];
+				return 0;
 			} catch (e) {
-				// silently ignore set errors
+				return writeError(vm, e);
 			}
 		},
 
@@ -100,14 +123,12 @@ export function createJsImports(vm) {
 		js_call_func(handle, argc) {
 			try {
 				const fn = vm.handles.get(handle);
-				if (typeof fn !== "function") return serializeError(vm, "js_call_func: not a function");
+				if (typeof fn !== "function") return writeError(vm, "js_call_func: not a function");
 
-				const { buf } = vm.bridgeBuf();
-				const result = fn(...readArgs(vm, buf, argc));
-				serialize(vm, result, buf, 0);
+				vm.writeBridge([fn(...readArgs(vm, argc))]);
 				return 0;
 			} catch (e) {
-				return serializeError(vm, e.message || String(e), e);
+				return writeError(vm, e);
 			}
 		},
 
@@ -131,21 +152,23 @@ export function createJsImports(vm) {
 			const promise = vm.handles.get(promiseHandle);
 			if (!promise || typeof promise.then !== "function") return;
 
-			promise.then(
-				(value) => {
-					if (!vm.wasm) return; // disposed while pending
-					serialize(vm, value, vm.bridgeBuf().buf, 0);
-					vm.wasm.exports.io_resolve_future(futureIoHandle);
-					// Coroutines awaiting this Promise are runnable again
-					vm.pump();
-				},
-				(error) => {
-					if (!vm.wasm) return;
-					const msg = error instanceof Error ? error.message : String(error);
-					serialize(vm, msg, vm.bridgeBuf().buf, 0);
-					vm.wasm.exports.io_reject_future(futureIoHandle);
-					vm.pump();
+			const settle = (exportName, value) => {
+				if (!vm.wasm) return; // disposed while pending
+				try {
+					vm.writeBridge([value]);
+				} catch (e) {
+					// The value can't cross (a cycle, say): the coroutines
+					// waiting must still hear that the Promise has settled
+					exportName = "io_reject_future";
+					vm.writeBridge([e.message]);
 				}
+				vm.wasm.exports[exportName](futureIoHandle);
+				// Coroutines awaiting this Promise are runnable again
+				vm.pump();
+			};
+			promise.then(
+				(value) => settle("io_resolve_future", value),
+				(error) => settle("io_reject_future", error instanceof Error ? error.message : String(error)),
 			);
 		},
 
@@ -154,7 +177,7 @@ export function createJsImports(vm) {
 			try {
 				return vm.handles.register(new Function(vm.readString(codePtr, codeLen)));
 			} catch (e) {
-				serializeError(vm, e.message || String(e), e);
+				writeError(vm, e);
 				return 0;
 			}
 		},

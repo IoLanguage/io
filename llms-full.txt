@@ -1,6 +1,6 @@
 # Io — Full Documentation
 
-Site build: Io · 2026-12-04 · 55d90678
+Site build: Io · 2026-12-07 · 5ea966ff
 
 Io is a dynamic, prototype-based language built on a few simple ideas taken from Smalltalk (all values are objects), Self (prototypes, not classes), NewtonScript (differential inheritance), Act1 (actors and futures for concurrency), Lisp (code is a runtime-inspectable message tree), and Lua (small and embeddable).
 
@@ -7255,6 +7255,35 @@ Source: /Release%20Notes/
 Notable changes in Io over the past twelve months.
 
 Io uses date-based versioning. This page collects the notable changes of the last twelve months — a period in which the VM was rewritten around a stackless evaluator and re-targeted from native binaries to WebAssembly. Entries marked *tagged* correspond to release tags in the [repository](https://github.com/IoLanguage/io); the rest are development milestones on the road between them. For the longer arc, see the [Timeline](../Timeline/index.html).
+
+## Unreleased
+
+*On `master`, not yet tagged.* Faults in how values cross between Io and JavaScript in the browser and Node build (`@iolanguage/io`), and a way to call Io from JavaScript and wait for the answer. Most of these were reported by a user building a Node worker pool on the package ([discussion #582](https://github.com/IoLanguage/io/discussions/582)); the rest turned up while reproducing them. The command line and the component for other languages are not affected, except for the last two items.
+
+**Fixed**
+
+- **Values of any size cross between Io and JS** — values crossed in a fixed 64 KiB buffer. A larger value read from JS came back as `null` with no error, and one passed in threw a bare `RangeError`. The buffer now grows to fit, and gives the memory back afterwards. Source given to `eval` had the same limit and no longer does.
+- **A long error message no longer corrupts the VM** — an Io exception whose message was longer than that buffer, thrown from a method JS called, was copied past the end of it. Every later call into the VM then failed with `memory access out of bounds`.
+- **Text with characters outside ASCII crosses as text** — Io holds such text in a wide encoding (a literal such as `"h&eacute;llo"` is), and the bridge sent its raw bytes, so JS received garbage: for a string, a Map key or an error message. An eval showed the same garbage for its result: `io.eval('"h&eacute;llo"')` did not give `==> h&eacute;llo`. All of these are converted to UTF-8 now.
+- **An Io object handed back to Io arrives as that object** — passing a proxy for an Io object as an argument, or assigning it to a slot from JS, failed with “does not respond to 'then'”. It never worked.
+- **A JS call's result survives the VM's memory growing during the call** — when a JS function that Io called went back into Io, and that made the wasm memory grow, the function's result was lost: Io got an error about a detached buffer, or a wrong value.
+- **JS errors reach Io with their message, from every kind of call** — an error thrown by a property get, an indexed get or a function call was reported as “JS error in get” and the like with the message dropped, and one thrown by a property set was ignored. All now raise `JS error: ` and the message, as a method call did. A call from Io to JS with more than 32 arguments silently dropped the rest, and is now an error. A message name longer than 255 bytes sent from JS was cut short.
+- **A result that can't be sent is an error** — a method called from JS that returned a List containing itself gave `null`. It now throws, saying why.
+- **Output printed outside an eval is not kept** — the VM's output buffer was emptied only when an eval started, so a VM driven by calls from JS and background coroutines kept everything it had ever printed. It is emptied once the output has been handed to `onOutput` listeners.
+- **A background coroutine's exception is printed once** — one raised in the first tick a coroutine ran was printed twice, and a coroutine with its own `handleException` had the exception printed as well.
+**Changed**
+
+- **A string from JS is the same Io value as a literal of that text** — it used to arrive as UTF-8 bytes, so for text outside ASCII `size` counted bytes and the string was not equal to the same literal. It now arrives as Io holds the literal: `size` counts characters and the two are equal. Code that relied on the byte count should use `asUTF8 size`.
+- **A proxy's `then` is `undefined`** — a proxy for an Io object answers any property name with a function that sends that message, which made every proxy look like a Promise to JS: resolving a Promise with one, or returning one from an async function, sent the Io object `then`. To send an Io object the message `then`, use `io.send(proxy.__ioHandle, "then", ...)`.
+- **The wasm build and the JS module check each other** — `Io.load()` refuses a wasm build whose interface doesn't match the module, with an error that says so. This only matters when passing your own `wasm`; use the one that came with the package.
+**New**
+
+- **`io.call(target, name, ...args)`** — sends an Io object a message and returns a Promise for the result. `io.lobby.name(...)` returns `null` as soon as the Io code waits, and nothing said when it finished or whether it failed; `io.call` resolves when the code has finished, however long it waited, and rejects if it raised. Each call runs as a coroutine of its own, so several can be in progress at once, alongside an eval, and with a time slice a long one is paused like any other code. What a call prints goes to `onOutput`. This is new and lightly used so far.
+- **`IoError`, with the Io backtrace** — an Io exception from a proxy call, `send` or `call` is thrown as an `IoError`, which is an `Error`. Its `backtrace` is the text Io prints for the exception, the error and the calls that led to it, and `ioError` is the Io Exception object as before.
+- **`io.onExit(listener)`** — calls `listener(code)` when Io code calls `System exit`, so nothing has to poll `io.exitCode`. Calls still waiting reject.
+- **`Exception backTraceString`** — the text `showStack` prints for an exception, from the exception itself. `coroutine backTraceString` describes whatever the coroutine raised last.
+- **`performWithArgList` forwards the message it was given** — for a name the receiver has no slot for, it forwarded itself, so the error said the object does not respond to `performWithArgList` and a `forward` method saw that name and the wrong arguments. It now behaves as `perform` does.
+Measured in Node on Apple Silicon, against `2026.12.07`: a call from JS into Io (about 62,000 a second with two numbers, 46,000 with a 10,000-character string), a call from Io into JS and an eval all take the same time as before. `io.call` manages about 29,000 a second for a method that adds two numbers.
 
 ## 2026.12.07 — Each object gets its own method from the lookup cache
 

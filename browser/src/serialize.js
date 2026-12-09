@@ -1,6 +1,6 @@
 // Binary serialization across the bridge buffer.
 // Values by reference (JS objects, promises, Io objects) go through the VM's
-// handle table and proxy factory, so both functions take the VM.
+// handle table and proxy factory, so both directions take the VM.
 
 export const TYPE_NIL        = 0;
 export const TYPE_TRUE       = 1;
@@ -32,118 +32,188 @@ const TYPED_ARRAY_CTORS = [
 const TYPED_ARRAY_MAP = new Map();
 TYPED_ARRAY_CTORS.forEach((ctor, i) => TYPED_ARRAY_MAP.set(ctor, i));
 
-export function serialize(vm, val, buf, offset, visited) {
-	if (val === null) {
-		buf[offset] = TYPE_NIL;
-		return offset + 1;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+// The JS proxies that stand for Io objects, and which VM and handle each is
+// for. A proxy answers any property name with a function, so this is the
+// only way to tell one from an ordinary JS object.
+const ioProxies = new WeakMap();
+
+export function noteIoProxy(proxy, vm, handle) {
+	ioProxies.set(proxy, { vm, handle });
+}
+
+// { vm, handle } if value is a proxy for an Io object, else undefined.
+export function ioProxyInfo(value) {
+	return (typeof value === "function") ? ioProxies.get(value) : undefined;
+}
+
+// Bytes on their way to the VM. Values are written here first and copied
+// into the bridge buffer in one piece, so a value can be any size: the VM
+// is asked for a buffer that fits once the size is known.
+export class Writer {
+	constructor() {
+		this.bytes = new Uint8Array(256);
+		this.view = new DataView(this.bytes.buffer);
+		this.length = 0;
+		this.handles = [];   // JS handles registered for what was written
 	}
 
-	if (val === undefined) {
-		buf[offset] = TYPE_UNDEFINED;
-		return offset + 1;
+	reset() {
+		this.length = 0;
+		this.handles.length = 0;
+		// Don't hold on to a buffer that one large value left big
+		if (this.bytes.length > 1024 * 1024) {
+			this.bytes = new Uint8Array(256);
+			this.view = new DataView(this.bytes.buffer);
+		}
+		return this;
 	}
 
-	if (val === true) {
-		buf[offset] = TYPE_TRUE;
-		return offset + 1;
+	// Make room for n more bytes; returns where they go
+	grow(n) {
+		const at = this.length;
+		const need = at + n;
+		if (need > this.bytes.length) {
+			const bigger = new Uint8Array(Math.max(need, this.bytes.length * 2));
+			bigger.set(this.bytes.subarray(0, at));
+			this.bytes = bigger;
+			this.view = new DataView(bigger.buffer);
+		}
+		this.length = need;
+		return at;
 	}
 
-	if (val === false) {
-		buf[offset] = TYPE_FALSE;
-		return offset + 1;
+	// grow() first, on its own line: it can replace this.bytes and this.view
+	u8(v) { const at = this.grow(1); this.bytes[at] = v; }
+	u32(v) { const at = this.grow(4); this.view.setUint32(at, v, true); }
+	i32(v) { const at = this.grow(4); this.view.setInt32(at, v, true); }
+	f64(v) { const at = this.grow(8); this.view.setFloat64(at, v, true); }
+	raw(bytes) { const at = this.grow(bytes.length); this.bytes.set(bytes, at); }
+
+	// [length:u32][UTF-8 bytes]
+	text(str) {
+		if (str.length > 4096) {
+			// Long: encode to its exact size first
+			const encoded = encoder.encode(str);
+			this.u32(encoded.length);
+			return this.raw(encoded);
+		}
+		// Short: encode in place. A character takes at most 3 bytes per
+		// UTF-16 unit.
+		const at = this.grow(4 + str.length * 3);
+		const { written } = encoder.encodeInto(str, this.bytes.subarray(at + 4));
+		this.view.setUint32(at, written, true);
+		this.length = at + 4 + written;
 	}
+}
+
+function write(vm, w, val, visited) {
+	if (val === null) return w.u8(TYPE_NIL);
+	if (val === undefined) return w.u8(TYPE_UNDEFINED);
+	if (val === true) return w.u8(TYPE_TRUE);
+	if (val === false) return w.u8(TYPE_FALSE);
 
 	if (typeof val === "number") {
-		buf[offset] = TYPE_NUMBER;
-		const view = new DataView(buf.buffer, buf.byteOffset);
-		view.setFloat64(offset + 1, val, true);
-		return offset + 9;
+		w.u8(TYPE_NUMBER);
+		return w.f64(val);
 	}
 
 	if (typeof val === "string") {
-		const encoded = new TextEncoder().encode(val);
-		buf[offset] = TYPE_STRING;
-		const view = new DataView(buf.buffer, buf.byteOffset);
-		view.setUint32(offset + 1, encoded.length, true);
-		buf.set(encoded, offset + 5);
-		return offset + 5 + encoded.length;
+		w.u8(TYPE_STRING);
+		return w.text(val);
 	}
 
 	// BigInt → TYPE_BIGINT (decimal string wire format)
 	if (typeof val === "bigint") {
-		const encoded = new TextEncoder().encode(val.toString());
-		buf[offset] = TYPE_BIGINT;
-		const view = new DataView(buf.buffer, buf.byteOffset);
-		view.setUint32(offset + 1, encoded.length, true);
-		buf.set(encoded, offset + 5);
-		return offset + 5 + encoded.length;
+		w.u8(TYPE_BIGINT);
+		return w.text(val.toString());
 	}
 
 	if (typeof val === "symbol") {
 		throw new Error("bridge error: JS Symbol cannot cross the bridge");
 	}
 
+	// A proxy for an Io object goes back as that object. One from another
+	// VM means nothing to this one, and goes as an opaque JS object.
+	const proxy = ioProxyInfo(val);
+	if (proxy) {
+		if (proxy.vm === vm) {
+			w.u8(TYPE_IOREF);
+			return w.i32(proxy.handle);
+		}
+		w.u8(TYPE_JSREF);
+		return w.i32(register(vm, w, val));
+	}
+
 	// TypedArray → TYPE_TYPEDARRAY
 	if (ArrayBuffer.isView(val) && !(val instanceof DataView)) {
 		const itemType = TYPED_ARRAY_MAP.get(val.constructor);
 		if (itemType !== undefined) {
-			const view = new DataView(buf.buffer, buf.byteOffset);
-			buf[offset] = TYPE_TYPEDARRAY;
-			buf[offset + 1] = itemType;
-			view.setUint32(offset + 2, val.length, true);
-			buf.set(new Uint8Array(val.buffer, val.byteOffset, val.byteLength), offset + 6);
-			return offset + 6 + val.byteLength;
+			w.u8(TYPE_TYPEDARRAY);
+			w.u8(itemType);
+			w.u32(val.length);
+			return w.raw(new Uint8Array(val.buffer, val.byteOffset, val.byteLength));
 		}
 	}
 
 	// Containers: Array, Map, Set — deep copy with cycle detection
-	if (!visited) visited = new Set();
-
 	if (Array.isArray(val) || val instanceof Set) {
-		if (visited.has(val)) {
-			throw new Error("bridge error: cyclic structure cannot be serialized");
-		}
-		visited.add(val);
+		visited = enter(visited, val);
 		const items = Array.isArray(val) ? val : Array.from(val);
-		buf[offset] = TYPE_ARRAY;
-		const view = new DataView(buf.buffer, buf.byteOffset);
-		view.setUint32(offset + 1, items.length, true);
-		let pos = offset + 5;
-		for (const item of items) {
-			pos = serialize(vm, item, buf, pos, visited);
-		}
+		w.u8(TYPE_ARRAY);
+		w.u32(items.length);
+		for (let i = 0; i < items.length; i++) write(vm, w, items[i], visited);
 		visited.delete(val);
-		return pos;
+		return;
 	}
 
 	if (val instanceof Map) {
-		if (visited.has(val)) {
-			throw new Error("bridge error: cyclic structure cannot be serialized");
-		}
-		visited.add(val);
-		buf[offset] = TYPE_OBJECT;
-		const view = new DataView(buf.buffer, buf.byteOffset);
-		const entries = Array.from(val.entries());
-		view.setUint32(offset + 1, entries.length, true);
-		let pos = offset + 5;
-		for (const [k, v] of entries) {
-			const keyEncoded = new TextEncoder().encode(String(k));
-			view.setUint32(pos, keyEncoded.length, true);
-			pos += 4;
-			buf.set(keyEncoded, pos);
-			pos += keyEncoded.length;
-			pos = serialize(vm, v, buf, pos, visited);
+		visited = enter(visited, val);
+		w.u8(TYPE_OBJECT);
+		w.u32(val.size);
+		for (const [k, v] of val) {
+			w.text(String(k));
+			write(vm, w, v, visited);
 		}
 		visited.delete(val);
-		return pos;
+		return;
 	}
 
 	// Promise/thenable → TYPE_FUTURE (pass Promise by handle, C side creates IoFuture)
 	// All other objects pass by reference JS→Io
-	buf[offset] = typeof val.then === "function" ? TYPE_FUTURE : TYPE_JSREF;
-	const view = new DataView(buf.buffer, buf.byteOffset);
-	view.setInt32(offset + 1, vm.handles.register(val), true);
-	return offset + 5;
+	w.u8(typeof val.then === "function" ? TYPE_FUTURE : TYPE_JSREF);
+	w.i32(register(vm, w, val));
+}
+
+function enter(visited, val) {
+	if (!visited) visited = new Set();
+	if (visited.has(val)) {
+		throw new Error("bridge error: cyclic structure cannot be serialized");
+	}
+	visited.add(val);
+	return visited;
+}
+
+function register(vm, w, val) {
+	const h = vm.handles.register(val);
+	w.handles.push(h);
+	return h;
+}
+
+// Write values one after another into a Writer (take it from vm.writer()
+// and give it back with vm.recycle()). If one of them can't be written,
+// nothing is: the handles the others were given are released.
+export function encode(vm, w, values) {
+	try {
+		for (let i = 0; i < values.length; i++) write(vm, w, values[i], null);
+	} catch (e) {
+		for (const h of w.handles) vm.handles.release(h);
+		w.handles.length = 0;
+		throw e;
+	}
+	return w;
 }
 
 export function deserialize(vm, buf, offset) {
@@ -169,7 +239,7 @@ export function deserialize(vm, buf, offset) {
 		const view = new DataView(buf.buffer, buf.byteOffset);
 		const len = view.getUint32(offset, true);
 		offset += 4;
-		const str = new TextDecoder().decode(buf.subarray(offset, offset + len));
+		const str = decoder.decode(buf.subarray(offset, offset + len));
 		return { value: str, offset: offset + len };
 	}
 
@@ -194,7 +264,7 @@ export function deserialize(vm, buf, offset) {
 		for (let i = 0; i < count; i++) {
 			const klen = view.getUint32(offset, true);
 			offset += 4;
-			const key = new TextDecoder().decode(buf.subarray(offset, offset + klen));
+			const key = decoder.decode(buf.subarray(offset, offset + klen));
 			offset += klen;
 			const r = deserialize(vm, buf, offset);
 			map.set(key, r.value);
@@ -234,43 +304,26 @@ export function deserialize(vm, buf, offset) {
 		const view = new DataView(buf.buffer, buf.byteOffset);
 		const len = view.getUint32(offset, true);
 		offset += 4;
-		const str = new TextDecoder().decode(buf.subarray(offset, offset + len));
+		const str = decoder.decode(buf.subarray(offset, offset + len));
 		return { value: BigInt(str), offset: offset + len };
 	}
 
 	case TYPE_ERROR: {
+		// { error: { message, handle } }: the caller makes the Error
 		const view = new DataView(buf.buffer, buf.byteOffset);
 		const len = view.getUint32(offset, true);
 		offset += 4;
-		const msg = new TextDecoder().decode(buf.subarray(offset, offset + len));
+		const message = decoder.decode(buf.subarray(offset, offset + len));
 		offset += len;
-		// Read error handle (exception proxy)
-		let ioError = null;
+		let handle = 0;
 		if (offset + 4 <= buf.length) {
-			const errHandle = view.getInt32(offset, true);
+			handle = view.getInt32(offset, true);
 			offset += 4;
-			if (errHandle) ioError = vm.proxy(errHandle);
 		}
-		const err = new Error(msg);
-		if (ioError) err.ioError = ioError;
-		return { value: err, offset };
+		return { value: null, error: { message, handle }, offset };
 	}
 
 	default:
 		return { value: null, offset };
 	}
-}
-
-// Write an error into the bridge buffer; the C side sees TYPE_ERROR.
-export function serializeError(vm, msg, originalError) {
-	const { buf } = vm.bridgeBuf();
-	const encoded = new TextEncoder().encode(msg);
-	buf[0] = TYPE_ERROR;
-	const view = new DataView(buf.buffer, buf.byteOffset);
-	view.setUint32(1, encoded.length, true);
-	buf.set(encoded, 5);
-	// Write error handle for exception proxy
-	const errHandle = originalError != null ? vm.handles.register(originalError) : 0;
-	view.setInt32(5 + encoded.length, errHandle, true);
-	return -1;
 }
