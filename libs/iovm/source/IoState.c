@@ -391,6 +391,7 @@ void IoState_setupQuickAccessSymbols(IoState *self) {
     // self->referenceIdSymbol    = IoState_retainedSymbol(self, "referenceId");
     self->semicolonSymbol = IoState_retainedSymbol(self, ";");
     self->selfSymbol = IoState_retainedSymbol(self, "self");
+    self->slotChangedSymbol = IoState_retainedSymbol(self, "slotChanged");
     self->setSlotSymbol = IoState_retainedSymbol(self, "setSlot");
     self->setSlotWithTypeSymbol =
         IoState_retainedSymbol(self, "setSlotWithType");

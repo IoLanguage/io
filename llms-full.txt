@@ -1,6 +1,6 @@
 # Io — Full Documentation
 
-Site build: Io · 2026-12-09 · a1cbee66
+Site build: Io · 2026-12-08 · 811548b2
 
 Io is a dynamic, prototype-based language built on a few simple ideas taken from Smalltalk (all values are objects), Self (prototypes, not classes), NewtonScript (differential inheritance), Act1 (actors and futures for concurrency), Lisp (code is a runtime-inspectable message tree), and Lua (small and embeddable).
 
@@ -7257,6 +7257,12 @@ Source: /Release%20Notes/
 Notable changes in Io over the past twelve months.
 
 Io uses date-based versioning. This page collects the notable changes of the last twelve months — a period in which the VM was rewritten around a stackless evaluator and re-targeted from native binaries to WebAssembly. Entries marked *tagged* correspond to release tags in the [repository](https://github.com/IoLanguage/io); the rest are development milestones on the road between them. For the longer arc, see the [Timeline](../Timeline/index.html).
+
+## Unreleased
+
+*On `master`, not yet tagged.* A first, experimental hook on slot writes.
+
+- **Experimental: an object can watch its own slots** — after `obj setWatchesSlots(true)`, each write to one of `obj`’s slots (`:=`, `=`, `newSlot` and its setters, and writes the VM makes) is followed by the message `slotChanged(name, oldValue, newValue)` to `obj`, if it has such a slot. Clones made afterwards watch too. This is the first step towards change notification and saving objects without code to do it; the names and the details may change. An object that doesn’t watch pays nothing measurable. Limits for now: `removeSlot` is not reported, the locals of a method can’t watch, and in browsers and Node the handler can’t wait.
 
 ## 2026.12.09 — Any value crosses the JS bridge, and JS can wait for Io
 

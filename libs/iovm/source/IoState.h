@@ -59,6 +59,7 @@ struct IoState {
     // IoSymbol *referenceIdSymbol;
     IoSymbol *semicolonSymbol;
     IoSymbol *selfSymbol;
+    IoSymbol *slotChangedSymbol;
     IoSymbol *setSlotSymbol;
     IoSymbol *setSlotWithTypeSymbol;
     IoSymbol *stackSizeSymbol;

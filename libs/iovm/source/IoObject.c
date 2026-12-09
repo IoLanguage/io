@@ -279,6 +279,8 @@ IoObject *IoObject_protoFinish(void *state) {
         {"proto", IoObject_objectProto},
         {"setIsActivatable", IoObject_setIsActivatableMethod},
         {"isActivatable", IoObject_isActivatableMethod},
+        {"setWatchesSlots", IoObject_setWatchesSlotsMethod},
+        {"watchesSlots", IoObject_watchesSlotsMethod},
         {"argIsActivationRecord", IoObject_argIsActivationRecord},
         {"argIsCall", IoObject_argIsCall},
         {"become", IoObject_become},
@@ -474,6 +476,7 @@ IoObject *IoObject_rawClone(IoObject *proto) {
     */
     IoObject_setProtoTo_(self, proto);
     IoObject_isActivatable_(self, IoObject_isActivatable(proto));
+    IoObject_watchesSlots_(self, IoObject_watchesSlots(proto));
 
     // IoObject_protos(self)[0] = proto;
     // IoObject_setDataPointer_(self, IoObject_dataPointer(proto)); // is this
@@ -495,6 +498,7 @@ IoObject *IoObject_rawClonePrimitive(IoObject *proto) {
     IoObject_setProtoTo_(self, proto);
     IoObject_setDataPointer_(self, NULL);
     IoObject_isActivatable_(self, IoObject_isActivatable(proto));
+    IoObject_watchesSlots_(self, IoObject_watchesSlots(proto));
     IoObject_isDirty_(self, 1);
     return self;
 }
@@ -810,6 +814,7 @@ void IoObject_free(IoObject *self) // prepare for io_free and possibly recycle
         IoObject_isSymbol_(self, 0);
         IoObject_isLocals_(self, 0);
         IoObject_isProto_(self, 0);
+        IoObject_watchesSlots_(self, 0);
         IoObject_isActivatable_(self, 0);
 
         // if (IoObject_ownsSlots(self))
@@ -1437,7 +1442,10 @@ IO_METHOD(IoObject, localsUpdateSlot) {
     if (obj) {
         // IoObject *slotValue = IoMessage_locals_valueArgAt_(m, locals, 1);
         IoObject *slotValue = IoMessage_locals_quickValueArgAt_(m, locals, 1);
-        IoObject_inlineSetSlot_to_(self, slotName, slotValue);
+        // Locals never watch their slots (setWatchesSlots refuses them),
+        // so this skips the test: here, and only here, it measured as a
+        // few percent on a loop of local updates.
+        IoObject_rawWriteSlot_to_(self, slotName, slotValue);
         return slotValue;
     } else {
         IoObject *theSelf = IoObject_rawGetSlot_(self, IOSTATE->selfSymbol);
@@ -2284,6 +2292,72 @@ IO_METHOD(IoObject, setIsActivatableMethod) {
                         (IoTagActivateFunc *)IoObject_activateFunc);
 
     IoObject_isActivatable_(self, ISTRUE(v)) return self;
+}
+
+/*cdoc Object IoObject_setWatchedSlot_to_(self, slotName, value)
+The slot write for an object that watches its slots: does the write,
+then sends self slotChanged(name, oldValue, newValue) if self has such
+a slot. oldValue is what a lookup of the name on self gave before the
+write (so an inherited value, the first time), or nil. The handler runs
+as a nested eval, like any Io code called from a primitive.
+*/
+void IoObject_setWatchedSlot_to_(IoObject *self, IoSymbol *slotName,
+                                 IoObject *value) {
+    IoState *state = IOSTATE;
+    IoObject *oldValue = IoObject_rawGetSlot_(self, slotName);
+
+    IoObject_rawWriteSlot_to_(self, slotName, value);
+
+    // Not during VM setup, and not on top of an error that is already
+    // unwinding
+    if (!state->slotChangedSymbol || state->errorRaised) return;
+
+    if (IoObject_rawGetSlot_(self, state->slotChangedSymbol)) {
+        IoMessage *m;
+
+        if (!oldValue) oldValue = state->ioNil;
+        // The write may have dropped the last reference to the old value
+        IoState_stackRetain_(state, oldValue);
+        m = IoMessage_newWithName_(state, state->slotChangedSymbol);
+        IoMessage_setCachedArg_to_(m, 0, slotName);
+        IoMessage_setCachedArg_to_(m, 1, oldValue);
+        IoMessage_setCachedArg_to_(m, 2, value);
+        IoMessage_locals_performOn_(m, self, self);
+    }
+}
+
+IO_METHOD(IoObject, setWatchesSlotsMethod) {
+    /*doc Object setWatchesSlots(aValue)
+    Experimental. With a non-nil, non-false aValue, each later write to one
+    of the receiver's slots (setSlot, updateSlot, newSlot and its setters,
+    and writes made by the VM) is followed by the message
+    slotChanged(name, oldValue, newValue) to the receiver, if it has a
+    slotChanged slot. oldValue is what the name gave before the write, or
+    nil. Clones made afterwards watch too. The locals of a method or block
+    can't watch. Returns self.
+    */
+
+    IoObject *v = IoMessage_locals_valueArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+
+    if (ISTRUE(v) &&
+        (IoObject_isLocals(self) || self == IOSTATE->localsProto)) {
+        IoState_error_(IOSTATE, m,
+                       "the locals of a method or block can't watch their slots");
+        return IONIL(self);
+    }
+
+    IoObject_watchesSlots_(self, ISTRUE(v) ? 1 : 0);
+    return self;
+}
+
+IO_METHOD(IoObject, watchesSlotsMethod) {
+    /*doc Object watchesSlots
+    Experimental. Returns true if writes to the receiver's slots send it
+    slotChanged. See setWatchesSlots.
+    */
+
+    return IoObject_watchesSlots(self) ? IOTRUE(self) : IOFALSE(self);
 }
 
 IO_METHOD(IoObject, isActivatableMethod) {
