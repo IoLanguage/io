@@ -174,10 +174,19 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-11; not started):
     it does not fail a Future other coroutines share. The building
     block that is missing: ending a parked coroutine's wait with an
     exception.
-  - **An object can deadlock on itself**: an Io method handling an
-    `asyncCall` awaits a JS function, which makes another `asyncCall`
-    to the same Io object and awaits it. Document it, and leave the
-    timeout and cancel as the way out; don't try to detect it.
+  - **An object can deadlock on itself.** The Guide ("Auto Deadlock
+    Detection") says a future checks, before it waits, whether the
+    wait would deadlock, by following the connected futures, and
+    raises an exception if so. The code does not do this, on master or
+    on `native`: `Future waitOnResult` only parks the coroutine. Tried
+    2026-12-11 under wasmtime, an actor waiting on its own later
+    message ends the program with "Scheduler: nothing left to resume".
+    So either the check is restored or the Guide is corrected. Claude
+    would restore it for chains made only of Io Futures, and raise the
+    exception in the waiter. A chain that passes through JS (an Io
+    method awaits a JS function, which makes another `asyncCall` to
+    the same Io object) can't be followed in general; there the
+    timeout and cancel are the way out.
   - The names `cancel`, `setError` and the timeout's are placeholders.
 
   Raised by Steve on 2026-12-11, to be discussed (the notes under each
@@ -206,11 +215,30 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-11; not started):
     e.g. fetch this array of urls". This fits `become`: under 2 and 3
     the Future resolves, to the Exception object or to the given
     value, and the proxy becomes it like any result. Throwing stays
-    the default, so that a failure is not silent. The choice has to be
-    made on something other than the proxy, which forwards every
-    message it is sent: on the send itself, or on a slot the proxy
-    holds under a name no result would use. The same choice should
-    exist on a `JSFuture`.
+    the default, so that a failure is not silent. The same choice
+    should exist on a `JSFuture`.
+  - **Messages meant for the Future carry a prefix**, "to make it clear
+    that it's a future method, like futureSetErrorBehavior() or
+    something". The proxy forwards every message it does not hold a
+    slot for, and waits, so what is meant for the Future needs names
+    no result would use. What exists today: the proxy's own slots
+    start with an underscore (`_future`, which returns the Future
+    object behind it, `_become`, `_forward`); `Object` uses the words
+    as prefixes (`futureSend`, `futureSetMessage`, `actorRun`,
+    `handleActorException`); and the Guide says a future implements
+    "two methods" without naming them. A `future` prefix on a small
+    fixed set of slots the proxy answers itself reads better than the
+    underscore and matches `futureSend`. Two things found while
+    checking:
+    - A message written after an `@` send goes to the actor, not to
+      the Future: `obj @foo(1) bar(2)` parses as
+      `obj @(foo(1) bar(2))`. To address the Future, use
+      `obj futureSend(foo(1)) futureSetErrorBehavior(...)`, or a
+      second statement.
+    - Once the proxy has become its result, its own slots are gone. If
+      `Object` answers the same `future` messages as an already
+      resolved value would, code can send them without knowing
+      whether the Future has resolved.
 
   What changes for code written against `2026.12.09`, to be named in
   the release notes and told to the author of #582 (the follow-up
