@@ -73,17 +73,17 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-11; not started):
     Promise and whose Io method may wait.
   - **`io.asyncCall` is an actor send** (2026-12-10: "asyncCall seems
     like it should make an actor call to the receiving object on the Io
-    side"). `io.asyncCall(target, "foo", x)` in JS does `target @foo(x)`
-    in Io. The call joins the Io object's actor queue and runs on that
+    side"). `io.asyncCall(target, "foo", x)` in JS does
+    `target futureSend(foo(x))` in Io. The call joins the Io object's actor queue and runs on that
     object's one actor coroutine, and the JS Promise settles when the
-    Io Future that `@` made does. Calls to one Io object run one after
+    Io Future that `futureSend` made does. Calls to one Io object run one after
     the other; calls to different objects overlap.
   - **Cancelling is a message to Io** (2026-12-09: "shouldn't we have
     JS's cancel of the promise send a message to Io to tell it that
     request was cancelled?"). The JS Promise that `io.asyncCall`
     returns has a `cancel()`. It sends a cancel message across the
     bridge to the Io Future of that call ("sounds good", 2026-12-09).
-    With the actor send, that Io Future is the one `@` already makes.
+    With the actor send, that Io Future is the one `futureSend` already makes.
   - **A callback handed to JS need not be a block** (2026-12-10: "do we
     have to use a block? Why not an actor object with a standard
     activation method?", and "doesn't have to be used as an actor (all
@@ -91,13 +91,14 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-11; not started):
     to JS arrives as a callable JS proxy, and JS calling it sends the
     Io message `call`. A handler that needs to wait queues the work on
     itself, in plain Io:
-    `Handler call := method(event, self @@clicked(event); nil)`.
+    `Handler call := method(event, self asyncSend(clicked(event)); nil)`.
     Tried with Node's `EventEmitter`: two events emitted back to back
     were handled in order, the second starting after the first had
     finished its wait.
   - **An actor Future can hold an error** (2026-12-10: "sounds good -
     please add that to the plan"). Today, and on the `native` branch
-    too, a message sent with `@` that raises never settles its Future:
+    too, a message sent with `futureSend` that raises never settles its
+    Future:
     the actor loop hands the exception to `handleActorException`, which
     prints the stack, and whatever waits on the Future waits for good.
     The change, in `libs/iovm/io/Actor.io`, for every host:
@@ -106,11 +107,12 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-11; not started):
       raises.
     - Waiting coroutines are resumed either way. One that was waiting
       on the result gets the exception raised where it touched the
-      Future, so `try` around the use of `obj @foo` works as it does
+      Future, so `try` around the use of `obj futureSend(foo)` works as
+      it does
       around a plain send.
     - `handleActorException` is still called, so an object can log or
       recover. Its default prints the stack only when nothing can be
-      waiting (a `@@` send); otherwise the waiter receives the error.
+      waiting (an `asyncSend`); otherwise the waiter receives the error.
     - A `FutureProxy` whose Future failed has no result to become. It
       stays a proxy and raises the stored exception each time it is
       touched, as a rejected JS Promise rejects for every `await`.
@@ -120,9 +122,11 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-11; not started):
     (`JSFuture`). It applies wherever a value crosses: the return value
     of a JS-to-Io call, and an argument Io passes to a JS function.
     With it, a handler written
-    `call := method(event, self @clicked(event))` gives its JS caller a
+    `call := method(event, self futureSend(clicked(event)))` gives its
+    JS caller a
     Promise, `io.asyncCall(target, "foo")` is a synchronous call that
-    returns `target @foo`, and the bridge has one rule, which is JS's
+    returns `target futureSend(foo)`, and the bridge has one rule, which
+    is JS's
     own: a JS-to-Io call may not wait, but it may return a Future.
     Found while trying it (2026-12-10), and told to Steve before his
     yes:
@@ -141,7 +145,7 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-11; not started):
     - A failed Future that JS ignores is an unhandled rejection, which
       ends a Node process by default. Claude's recommendation, not
       separately agreed: follow JS and don't hide it; a handler whose
-      result nobody wants uses `@@`.
+      result nobody wants uses `asyncSend`.
     - A Promise handed back to Io should arrive as the Io Future it
       was made from, as an Io object's proxy does.
   - **`io.asyncCall` always returns a JS Promise at once, never a
@@ -230,15 +234,25 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-11; not started):
     fixed set of slots the proxy answers itself reads better than the
     underscore and matches `futureSend`. Two things found while
     checking:
-    - A message written after an `@` send goes to the actor, not to
-      the Future: `obj @foo(1) bar(2)` parses as
-      `obj @(foo(1) bar(2))`. To address the Future, use
-      `obj futureSend(foo(1)) futureSetErrorBehavior(...)`, or a
-      second statement.
+    - With `futureSend` a message for the Future follows the send:
+      `obj futureSend(foo(1)) futureSetErrorBehavior(...)`. With the
+      `@` form it would not: `obj @foo(1) bar(2)` parses as
+      `obj @(foo(1) bar(2))`, so `bar` goes to the actor.
     - Once the proxy has become its result, its own slots are gone. If
       `Object` answers the same `future` messages as an already
       resolved value would, code can send them without knowing
       whether the Future has resolved.
+
+  The `@` and `@@` forms (Steve, 2026-12-11: "I thought I deprecated
+  the @ and @@ syntax"). The Guide teaches only `futureSend` and
+  `asyncSend`. The code does not follow it: `Actor.io` defines `@` and
+  `@@` and makes the two words aliases of them, nothing warns, and the
+  Tutorial, both READMEs and the tests use the symbols. This item is
+  written with the words. What deprecated should mean in the code
+  (keep the symbols working, warn, or remove them) is Steve's to say;
+  Claude would make the words the definitions, keep the symbols
+  working without a warning, and move the Tutorial and READMEs to the
+  words.
 
   What changes for code written against `2026.12.09`, to be named in
   the release notes and told to the author of #582 (the follow-up
