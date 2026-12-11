@@ -248,11 +248,30 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-11; not started):
   `asyncSend`. The code does not follow it: `Actor.io` defines `@` and
   `@@` and makes the two words aliases of them, nothing warns, and the
   Tutorial, both READMEs and the tests use the symbols. This item is
-  written with the words. What deprecated should mean in the code
-  (keep the symbols working, warn, or remove them) is Steve's to say;
-  Claude would make the words the definitions, keep the symbols
-  working without a warning, and move the Tutorial and READMEs to the
-  words.
+  written with the words. What deprecated should mean in the code is
+  Steve's to say. He suggested the operator table (2026-12-11: "how
+  about changing the operator table for @ and @@?"). Tried that day:
+  - The level an operator has in the table decides only how it groups
+    against other operators. Any operator takes the whole run of
+    messages after it, so no level makes `obj @foo(1) bar(2)` send
+    `bar` to the Future.
+  - Taken out of the table, `@` is an ordinary message name.
+    `obj @(foo(1)) bar(2)` then means what
+    `obj futureSend(foo(1)) bar(2)` means: the actor runs `foo` and
+    the sender sends `bar` to the Future. The old spelling
+    `obj @foo(1)` fails, today with "nil does not respond to 'name'",
+    which would need to become a message that says what to write.
+  - Today `obj @foo(1) bar(2)` hands the whole chain to the actor,
+    which runs `bar` as well. Its equivalent in words is
+    `obj futureSend(foo(1) bar(2))`.
+  - The table can be changed while a program runs, so code that wants
+    the operator back can add it.
+  Claude's recommendation, not agreed: make the words the definitions
+  and move the Tutorial, READMEs and tests to them; for one release
+  warn when `@` or `@@` is used as an operator; then take both out of
+  the table. Removing them makes old code fail where it stands; it
+  does not change what any line means, which a new grouping rule for
+  `@` would.
 
   What changes for code written against `2026.12.09`, to be named in
   the release notes and told to the author of #582 (the follow-up
