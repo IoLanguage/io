@@ -248,9 +248,9 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-11; not started):
   `asyncSend`. The code does not follow it: `Actor.io` defines `@` and
   `@@` and makes the two words aliases of them, nothing warns, and the
   Tutorial, both READMEs and the tests use the symbols. This item is
-  written with the words. What deprecated should mean in the code is
-  Steve's to say. He suggested the operator table (2026-12-11: "how
-  about changing the operator table for @ and @@?"). Tried that day:
+  written with the words. Steve suggested the operator table
+  (2026-12-11: "how about changing the operator table for @ and
+  @@?"). Tried that day:
   - The level an operator has in the table decides only how it groups
     against other operators. Any operator takes the whole run of
     messages after it, so no level makes `obj @foo(1) bar(2)` send
@@ -266,12 +266,20 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-11; not started):
     `obj futureSend(foo(1) bar(2))`.
   - The table can be changed while a program runs, so code that wants
     the operator back can add it.
-  Claude's recommendation, not agreed: make the words the definitions
-  and move the Tutorial, READMEs and tests to them; for one release
-  warn when `@` or `@@` is used as an operator; then take both out of
-  the table. Removing them makes old code fail where it stands; it
-  does not change what any line means, which a new grouping rule for
-  `@` would.
+  Decided (Steve, 2026-12-11: "Ok, I agree with your recommendation"):
+  make the words the definitions and move the Tutorial, READMEs and
+  tests to them; for one release warn when `@` or `@@` is used as an
+  operator; then take both out of the table, with an error for the
+  old spelling that says what to write. `?` stays. Removing them
+  makes old code fail where it stands; it does not change what any
+  line means, which a new grouping rule for `@` would.
+  Why they were there, as far as the history shows: the table had
+  them at level 0 in the first commit (2007), and that year's Guide
+  describes "placing a @ or @@ before the message name". The table
+  was the only way to spell a prefix, and level 0 makes it bind
+  tightest. Taking the whole chain is what every operator does, not
+  something chosen for `@`. The Guide moved to the words on
+  2010-04-15 (54721698).
 
   What changes for code written against `2026.12.09`, to be named in
   the release notes and told to the author of #582 (the follow-up
