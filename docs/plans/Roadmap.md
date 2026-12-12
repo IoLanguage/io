@@ -177,6 +177,20 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-12; not started):
     without waiting, and when the call itself is wrong (not an Io
     object of this VM, the VM gone): the Promise rejects, and
     `asyncCall` does not throw.
+  - **A cancel belongs to the caller that made it, and a plain send
+    skips the queue** (2026-12-12, on the cached-load example above:
+    "that's exactly the behavior we want").
+    - A synchronous send does not go through the actor queue: "There
+      shouldn't be any expectation of going through the queue if
+      you're doing a synchronous call. And we wouldn't want it to, as
+      it would make it trivially easy to get stuck in a deadlock
+      situation."
+    - Cancelling one call ends that call and nothing else: "We also
+      don't want an abort to prevent future use of the method. It
+      might be that it was aborted because it took too long or
+      something changed for that caller that wouldn't apply to other
+      ones." The object, its queue and the other callers' Futures are
+      untouched, and the next caller runs the method afresh.
   - **`proxy.call(a, b)` stays the Io message `call`** ("ok for now",
     2026-12-09), where a JS function's `call` would take `a` as `this`.
 
@@ -198,10 +212,10 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-12; not started):
     its JS Promise rejects. A call that is running and parked gets an
     Io exception at its wait point, so its own handlers run, and the JS
     Promise rejects only when the Io code has finished unwinding. The
-    actor then takes its next message. Cancelling ends one call's wait;
-    it does not fail a Future other coroutines share. The building
-    block that is missing: ending a parked coroutine's wait with an
-    exception.
+    actor then takes its next message. That a cancel ends one call
+    and nothing else is decided (above); the rest of this is Claude's.
+    The building block that is missing: ending a parked coroutine's
+    wait with an exception.
   - **An object can deadlock on itself.** The Guide ("Auto Deadlock
     Detection") says a future checks, before it waits, whether the
     wait would deadlock, by following the connected futures, and
