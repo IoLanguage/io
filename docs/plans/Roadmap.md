@@ -87,6 +87,21 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-12; not started):
     go." The JS caller chooses what overlaps by choosing the target;
     the README is to say so beside `asyncCall`, with the Guide's
     idiom of a clone per request.
+    Steve's example of what the queue gives (2026-12-12): a method
+    that loads a value asynchronously and caches it. In JS, callers
+    that arrive together each start the load, and the logic to make
+    them wait for the first, with cancel and errors handled, is "a
+    bit of a pain to add". Tried that day with five callers at once
+    and a 30 ms load: 5 loads when each call has its own coroutine
+    (`io.call` now), 1 load through the actor queue, the same total
+    time, and the method is the plain
+    `if(cached isNil, cached = JS load await); cached`. Notes
+    (Claude's): each caller has a Future of its own, so one caller
+    cancelling, or the load failing for it, leaves the others queued
+    and the next one loads again. The queue holds every message to
+    the object, not only that method, so an unrelated call waits
+    behind a load; and a caller inside Io gets the queue only by
+    using `futureSend`, since a plain send runs the method at once.
   - **Cancelling is a message to Io** (2026-12-09: "shouldn't we have
     JS's cancel of the promise send a message to Io to tell it that
     request was cancelled?"). The JS Promise that `io.asyncCall`
