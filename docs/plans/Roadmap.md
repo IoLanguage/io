@@ -48,7 +48,7 @@ and #353 (no memory limit for a Sandbox).
 One item is queued, below. The five items listed here on 2026-11-23 are
 done (see "Recently done").
 
-Queued (designed with Steve from 2026-12-09 to 2026-12-11; not started):
+Queued (designed with Steve from 2026-12-09 to 2026-12-12; not started):
 
 - **Futures that can fail, and JS-to-Io calls that follow JS's rules.**
   Three requests from the first outside user of the bridge are open (see
@@ -78,6 +78,15 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-11; not started):
     object's one actor coroutine, and the JS Promise settles when the
     Io Future that `futureSend` made does. Calls to one Io object run one after
     the other; calls to different objects overlap.
+    Confirmed 2026-12-12, after Claude suggested asking the bridge's
+    one known user how they call it before shipping: "I don't think we
+    should make this decision based on what the one existing user
+    does. I think we should make it based on what makes the most
+    sense in terms of how we can make the most out of IO's concurrency
+    patterns. And for that, I would say the actor model is the way to
+    go." The JS caller chooses what overlaps by choosing the target;
+    the README is to say so beside `asyncCall`, with the Guide's
+    idiom of a clone per request.
   - **Cancelling is a message to Io** (2026-12-09: "shouldn't we have
     JS's cancel of the promise send a message to Io to tell it that
     request was cancelled?"). The JS Promise that `io.asyncCall`
