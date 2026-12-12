@@ -241,6 +241,32 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-12; not started):
     about that waiter and leaves the Future as it was. For an
     `asyncCall` the JS Promise, the Io Future and the actor message are
     one to one, so the first applies.
+  - **Timeouts** (2026-12-12). Steve asked which direction a timeout
+    is for, pointed again at strvct's promise (`beginTimeout(ms)`
+    starts a timer on the promise; when it runs out the promise
+    rejects with its label and the time; settling the promise stops
+    the timer), and on the Io coroutine doing the work said: "It
+    seems like it should raise an exception that it gets a chance to
+    deal with, maybe." Claude's proposal: a timeout is a cancel that a
+    timer makes, with an error that says it timed out, so it needs no
+    mechanism of its own. It is set by whoever holds the Future, in
+    any of three places:
+    - JS waiting on Io: on the JS Promise from `io.asyncCall`. The
+      cancel goes to the call's Io Future, and the Io coroutine
+      running the method gets the exception at its wait point.
+    - Io waiting on Io: on the Future from `obj futureSend(foo)`. The
+      same, with no JS involved.
+    - Io waiting on JS: on the Io Future (`JSFuture`) for a JS
+      Promise. The waiting Io coroutine gets the exception at its
+      wait. The JS work can't be told, since a JS Promise has no
+      cancel, and carries on with its result unused.
+    Where strvct differs: its timeout rejects the promise, which tells
+    the waiters; in JS there is no running task to tell. In Io there
+    is a coroutine, and it is told first. Limits: the exception
+    arrives where the Io code waits, so code that never waits runs to
+    its end and its result is dropped; and a method that catches the
+    exception and returns normally has still been cancelled, so its
+    caller gets the timeout error.
   - **`io.asyncEval(code)`, separate from `io.eval(code)`.** Today
     `io.eval` returns a JS Promise, so by the naming above it is the
     async form under the plain name. `asyncEval` can be added as its
