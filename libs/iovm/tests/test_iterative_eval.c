@@ -430,17 +430,17 @@ int test_coro_yield(IoState *state) {
 	return 1;
 }
 
-// Test @@ async dispatch (actor pattern)
+// Test asyncSend dispatch (actor pattern)
 int test_coro_async(IoState *state) {
-	printf("Test 21: @@ async dispatch... ");
+	printf("Test 21: asyncSend dispatch... ");
 
-	// @@ creates a future and runs in an actor coroutine
+	// asyncSend creates a future and runs in an actor coroutine
 	// Use Lobby setSlot since the method's locals don't inherit from Lobby
 	IoObject *result = testEvalCode(state,
 		"asyncResult := nil; "
 		"o := Object clone; "
 		"o test := method(Lobby setSlot(\"asyncResult\", \"async done\")); "
-		"o @@test; yield; "
+		"o asyncSend(test); yield; "
 		"asyncResult");
 
 	if (!ISSEQ(result)) {

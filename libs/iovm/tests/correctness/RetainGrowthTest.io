@@ -56,9 +56,9 @@ RetainGrowthTest := UnitTest clone do(
 
 	testActorDoesNotAccumulate := method(
 		a := Object clone do(total := 0; add := method(x, total = total + x))
-		a @@add(1); 3 repeat(yield)
+		a asyncSend(add(1)); 3 repeat(yield)
 		b := liveObjects
-		5000 repeat(a @@add(1); yield)
+		5000 repeat(a asyncSend(add(1)); yield)
 		while(a actorQueue ?size > 0, yield)
 		assertEquals(5001, a total)
 		assertTrue(liveObjects - b < 100)
