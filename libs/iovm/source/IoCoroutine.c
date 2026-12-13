@@ -103,6 +103,9 @@ IoCoroutine *IoCoroutine_proto(void *state) {
     DATA(self)->frameDepth = 0;
     DATA(self)->hasFinished = 0;
     DATA(self)->handlingException = 0;
+    DATA(self)->resumedBy = NULL;
+    DATA(self)->resumedAs = NULL;
+    DATA(self)->ownsEvalLoop = 0;
 
     return self;
 }
@@ -154,6 +157,9 @@ IoCoroutine *IoCoroutine_rawClone(IoCoroutine *proto) {
     DATA(self)->frameDepth = 0;
     DATA(self)->hasFinished = 0;
     DATA(self)->handlingException = 0;
+    DATA(self)->resumedBy = NULL;
+    DATA(self)->resumedAs = NULL;
+    DATA(self)->ownsEvalLoop = 0;
     return self;
 }
 
@@ -204,6 +210,9 @@ void IoCoroutine_mark(IoCoroutine *self) {
         frame = state->currentFrame;
     }
     IoObject_shouldMarkIfNonNull(frame);
+
+    IoObject_shouldMarkIfNonNull(DATA(self)->resumedBy);
+    IoObject_shouldMarkIfNonNull(DATA(self)->resumedAs);
 
     // Mark pooled frames so GC doesn't collect them while parked.
     // Only do this when marking the current coroutine (avoids redundant work).
@@ -796,6 +805,9 @@ void IoCoroutine_rawRun(IoCoroutine *self) {
         DATA(self)->returnValue = NULL;
         DATA(self)->hasFinished = 0;
         DATA(self)->handlingException = 0;
+        DATA(self)->resumedBy = NULL;
+        DATA(self)->resumedAs = NULL;
+        DATA(self)->ownsEvalLoop = 1;
 
         IoState_setCurrentCoroutine_(state, self);
         state->currentFrame = NULL;
@@ -863,6 +875,9 @@ void IoCoroutine_rawRun(IoCoroutine *self) {
     DATA(self)->returnValue = NULL;
     DATA(self)->hasFinished = 0;
     DATA(self)->handlingException = 0;
+    DATA(self)->resumedBy = NULL;
+    DATA(self)->resumedAs = NULL;
+    DATA(self)->ownsEvalLoop = 0;
 
     // Switch to child coroutine
 #ifdef DEBUG_CORO_EVAL
@@ -992,6 +1007,9 @@ void IoCoroutine_try(IoCoroutine *self, IoObject *target, IoObject *locals,
         DATA(self)->returnValue = NULL;
         DATA(self)->hasFinished = 0;
         DATA(self)->handlingException = 0;
+        DATA(self)->resumedBy = NULL;
+        DATA(self)->resumedAs = NULL;
+        DATA(self)->ownsEvalLoop = 1;
 
         // Switch to try coroutine
         IoState_setCurrentCoroutine_(state, self);
@@ -1125,7 +1143,13 @@ IoObject *IoCoroutine_rawResume(IoCoroutine *self) {
         IoEvalFrameData *callerFd = FRAME_DATA(callerFrame);
         if (callerFrame) {
             callerFd->state = FRAME_STATE_CORO_YIELDED;
+            // Which coroutine this frame switched to. If that one runs to
+            // its end while this frame is still parked here, the eval loop
+            // hands control back to it.
+            callerFd->controlFlow.coroInfo.childCoroutine = self;
         }
+        DATA(self)->resumedBy = current;
+        DATA(self)->resumedAs = self;
 
         // Save current coroutine's state
         IoCoroutine_saveState_(current, state);
@@ -1161,6 +1185,7 @@ IoObject *IoCoroutine_rawResume(IoCoroutine *self) {
                 IoCoroutine_rawSetParentCoroutine_(self, current);
                 DATA(self)->hasFinished = 0;
                 DATA(self)->handlingException = 0;
+                DATA(self)->ownsEvalLoop = 0;
                 IoEvalFrame *frame = IoState_pushFrame_(state);
                 IoEvalFrameData *fd = FRAME_DATA(frame);
                 fd->message = runMessage;
@@ -1181,7 +1206,10 @@ IoObject *IoCoroutine_rawResume(IoCoroutine *self) {
 IO_METHOD(IoCoroutine, resume) {
     /*doc Coroutine resume
     Yields to the receiver. Runs the receiver if it is not running yet.
-    Returns self.
+    Returns self when another coroutine resumes this one. Returns nil if
+    control came back because the receiver ran to its end with this
+    coroutine still parked here: nothing has resumed this coroutine, the
+    one it switched to has only finished.
     */
 
     return IoCoroutine_rawResume(self);

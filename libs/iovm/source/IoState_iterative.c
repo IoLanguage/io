@@ -442,6 +442,90 @@ IoObject *IoState_evalLoop_(IoState *state) {
             // can drop stale run-queue entries instead of restarting it.
             ((IoCoroutineData *)IoObject_dataPointer(current))->hasFinished = 1;
 
+            // Where control goes now. Two coroutines can be expecting it:
+            //
+            // - One that ran this one (`run`, which `try` uses) and is
+            //   parked in that call until this one ends.
+            // - One that switched to this one (`resume`, which `yield` and
+            //   `pause` use) and is still parked in that call. Its `resume`
+            //   answers nil, which tells it that nothing has resumed it:
+            //   the coroutine it switched to has only finished. `yield` and
+            //   `pause` then go on to the next coroutine on the run queue.
+            //
+            // The coroutine that first started this one is not one of them
+            // unless it is also one of these. It may be parked somewhere
+            // else by now: on the run queue after a `yield`, in a `wait`,
+            // in a `try` whose body is waiting. Handing it control there
+            // made its `try` return before the body had finished (losing
+            // the body's exception), and left its run-queue entry behind
+            // to resume it once more at some later wait.
+            //
+            // A coroutine that C code started with an eval loop of its own
+            // (the main coroutine, the one a script runs in, a host's
+            // scheduler) is not handed back to whoever switched to it
+            // last: its loop returns to that C code, further down. A
+            // coroutine with no parent is treated the same way, since Io
+            // code gives every coroutine it starts a parent.
+            {
+                IoCoroutineData *cd = (IoCoroutineData *)IoObject_dataPointer(current);
+                IoCoroutine *resumer = cd->resumedBy;
+                IoCoroutine *resumedAs = cd->resumedAs;
+                IoCoroutine *to = NULL;
+                int byResume = 0;
+
+                cd->resumedBy = NULL;
+                cd->resumedAs = NULL;
+
+                if (parent && ISCOROUTINE(parent) && parent != current) {
+                    IoEvalFrame *pf = ((IoCoroutineData *)IoObject_dataPointer(parent))->frameStack;
+                    if (pf && FRAME_DATA(pf)->state == FRAME_STATE_CORO_WAIT_CHILD &&
+                        FRAME_DATA(pf)->controlFlow.coroInfo.childCoroutine == (IoObject *)current) {
+                        to = parent;
+                        // Whoever switched to this one was switching to the
+                        // chain of coroutines it is the end of. The parent
+                        // is the end of that chain now.
+                        if (resumer) {
+                            IoCoroutineData *pd = (IoCoroutineData *)IoObject_dataPointer(parent);
+                            pd->resumedBy = resumer;
+                            pd->resumedAs = resumedAs;
+                        }
+                    }
+                }
+
+                if (!to && !cd->ownsEvalLoop && current != state->mainCoroutine &&
+                    parent && ISCOROUTINE(parent) &&
+                    resumer && ISCOROUTINE(resumer) && resumer != current) {
+                    IoCoroutineData *rd = (IoCoroutineData *)IoObject_dataPointer(resumer);
+                    IoEvalFrame *rf = rd->frameStack;
+                    if (!rd->hasFinished && rf &&
+                        FRAME_DATA(rf)->state == FRAME_STATE_CORO_YIELDED &&
+                        FRAME_DATA(rf)->controlFlow.coroInfo.childCoroutine == (IoObject *)resumedAs) {
+                        to = resumer;
+                        byResume = 1;
+                    }
+                }
+
+                if (to) {
+                    IoCoroutine_rawSetResult_(current, result);
+                    IoCoroutine_saveState_(current, state);
+
+                    IoCoroutine_restoreState_(to, state);
+                    IoState_setCurrentCoroutine_(state, to);
+
+                    frame = state->currentFrame;
+                    fd = FRAME_DATA(frame);
+                    fd->result = byResume ? state->ioNil : result;
+                    fd->state = FRAME_STATE_CONTINUE_CHAIN;
+                    continue;
+                }
+            }
+
+            // Neither is there. What follows is the older rule, kept for
+            // what those two don't cover (a host that switched coroutines
+            // itself, a coroutine resumed out of a `run` it was parked
+            // in): the nearest coroutine up the parentCoroutine chain that
+            // is parked in a `run` or a `resume`.
+
             // Walk up past dead ancestors (no saved frames). A coroutine
             // can finish after its parent already finished — e.g. scheduler
             // timer wakeups resume coros whose starting coro is long dead —
@@ -478,9 +562,12 @@ IoObject *IoState_evalLoop_(IoState *state) {
                     // Parent's top frame: transition to CONTINUE_CHAIN
                     frame = state->currentFrame;
                     fd = FRAME_DATA(frame);
-                    if (frame && (fd->state == FRAME_STATE_CORO_WAIT_CHILD ||
-                                  fd->state == FRAME_STATE_CORO_YIELDED)) {
+                    if (frame && fd->state == FRAME_STATE_CORO_WAIT_CHILD) {
                         fd->result = result;
+                        fd->state = FRAME_STATE_CONTINUE_CHAIN;
+                    } else if (frame && fd->state == FRAME_STATE_CORO_YIELDED) {
+                        // nil: see above
+                        fd->result = state->ioNil;
                         fd->state = FRAME_STATE_CONTINUE_CHAIN;
                     }
                     continue;  // Continue with parent's frames
