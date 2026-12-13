@@ -1,6 +1,7 @@
 // The `js` import module: calls from Io into JS, plus the handle table they share.
 
-import { deserialize, TYPE_ERROR } from "./serialize.js";
+import { deserialize, TYPE_ERROR, ioProxyInfo, noteIoPromise, forgetIoPromise } from "./serialize.js";
+import { IoError } from "./proxy.js";
 
 // JS holds real object references; WASM only sees integer handles.
 export class HandleTable {
@@ -170,6 +171,57 @@ export function createJsImports(vm) {
 				(value) => settle("io_resolve_future", value),
 				(error) => settle("io_reject_future", error instanceof Error ? error.message : String(error)),
 			);
+		},
+
+		// js_new_promise(ioHandle) — an Io Future is on its way to JS: make
+		// the Promise that stands for it and return its handle. ioHandle is
+		// the Io object that is crossing (the Future, or its proxy).
+		js_new_promise(ioHandle) {
+			let resolve, reject;
+			const promise = new Promise((res, rej) => {
+				resolve = res;
+				reject = rej;
+			});
+			const handle = vm.handles.register(promise);
+			const entry = { promise, resolve, reject, ioHandle, asked: false };
+			vm.futures.set(handle, entry);
+			vm.futureEntries.set(promise, entry);
+			noteIoPromise(promise, vm, ioHandle);
+			return handle;
+		},
+
+		// js_settle_promise(promiseHandle, how, argc) — that Future has
+		// settled; what it settled with is in the bridge buffer.
+		//   how 0: resolved, with one value
+		//   how 1: rejected by an Io exception: its message, its backtrace, the exception
+		//   how 2: its result can't cross the bridge: the reason
+		js_settle_promise(promiseHandle, how, argc) {
+			const entry = vm.futures.get(promiseHandle);
+			if (!entry) return;
+			vm.futures.delete(promiseHandle);
+			forgetIoPromise(entry.promise);
+
+			let args;
+			try {
+				args = readArgs(vm, argc);
+			} catch (e) {
+				entry.reject(e);
+				return;
+			}
+			// The Io object was held for the Promise's round trip back to Io
+			if (vm.wasm) vm.wasm.exports.io_release(entry.ioHandle);
+
+			if (how === 0) {
+				entry.resolve(args[0]);
+			} else if (how === 1) {
+				const [message, backtrace, ioError] = args;
+				entry.reject(new IoError(typeof message === "string" ? message : "Io error", {
+					ioError: ioProxyInfo(ioError) ? ioError : null,
+					backtrace: typeof backtrace === "string" ? backtrace : "",
+				}));
+			} else {
+				entry.reject(new Error(typeof args[0] === "string" ? args[0] : "bridge error: the result can't be sent to JS"));
+			}
 		},
 
 		// js_new_function(codePtr, codeLen) — create Function from code string, return handle

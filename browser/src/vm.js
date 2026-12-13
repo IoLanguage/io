@@ -3,13 +3,13 @@
 
 import { createWasi } from "./wasi.js";
 import { HandleTable, createJsImports } from "./bridge.js";
-import { makeIoProxy, ioSend, ioStart, IoError } from "./proxy.js";
-import { Writer, encode, ioProxyInfo } from "./serialize.js";
+import { makeIoProxy, ioSend } from "./proxy.js";
+import { Writer, encode, ioProxyInfo, forgetIoPromise } from "./serialize.js";
 
 const DEFAULT_WASM = new URL("../io_browser.wasm", import.meta.url);
 // What this module and io_browser.wasm must agree on (IO_BROWSER_ABI in
 // io_browser.c): the wasm's exports and imports and the bridge's wire format.
-const ABI_VERSION = 2;
+const ABI_VERSION = 3;
 const BACKGROUND_BUSY_MS = 1000;   // busy this long before onBackgroundBusy listeners hear of it
 const BACKGROUND_CHECK_MS = 250;
 
@@ -55,7 +55,11 @@ export class Io {
 		this.busyTimer = null;
 		this.exitListeners = new Set();
 		this.exitReported = false;  // onExit listeners have been told
-		this.calls = new Set();     // call()s that haven't settled: { reject }
+		// JS Promises that stand for Io Futures which haven't settled, by
+		// the Promise's handle: { promise, resolve, reject, ioHandle, asked }.
+		// asked: asyncCall returned it, so its caller is expecting an answer.
+		this.futures = new Map();
+		this.futureEntries = new WeakMap();   // the same, by Promise
 		this.scheduler = null;      // proxy for Io's Scheduler, once call() needs it
 		this.spareWriter = null;    // a Writer to reuse
 		this.queue = Promise.resolve();
@@ -104,42 +108,52 @@ export class Io {
 		return ioSend(this, handle, messageName, ...args);
 	}
 
-	// Send a message to an Io object and wait for the answer:
-	//   await io.call(io.lobby, "greet", "world")
-	// Resolves with what the Io code returns once it has finished, including
-	// code that waits (on `wait`, a JS Promise, an actor future); where
-	// io.lobby.greet("world") would return null as soon as the code waited.
-	// Rejects with an IoError if the code raises. Calls run as coroutines of
-	// their own, so several can be in progress at once, alongside an eval.
+	// Send a message to an Io object and return a Promise for the answer:
+	//   await io.asyncCall(io.lobby, "greet", "world")
+	// The Io code may wait (on `wait`, a JS Promise, an actor future), which
+	// code called as io.lobby.greet("world") may not. The Promise resolves
+	// with what the code returns once it has finished, and rejects with an
+	// IoError if it raises.
+	//
+	// It is an actor send: in Io, `target futureSend(greet("world"))`. The
+	// message joins the target's queue and runs on the target's own
+	// coroutine, so calls to one Io object run one after the other, in the
+	// order they were made, and calls to different objects overlap. To have
+	// two calls overlap, send them to two objects (a clone for each request).
+	//
+	// Always returns a Promise, at once. If the call can't be made (the
+	// target is not an Io object of this VM, the VM has exited or been
+	// disposed) the Promise rejects; asyncCall does not throw.
 	// What a call prints goes to onOutput listeners (or into the output of an
 	// eval running at the time).
-	call(target, messageName, ...args) {
-		return new Promise((resolve, reject) => {
+	asyncCall(target, messageName, ...args) {
+		try {
 			if (!this.wasm) throw new Error("Io VM not loaded");
 			const info = ioProxyInfo(target);
 			if (!info || info.vm !== this) {
-				throw new TypeError("io.call: the target must be an Io object of this VM, such as io.lobby");
+				throw new TypeError("io.asyncCall: the target must be an Io object of this VM, such as io.lobby");
 			}
 			if (!this.scheduler) this.scheduler = this.lobby.getSlot("Scheduler");
 
-			// Settled by Io (Scheduler hostCall), or by the VM exiting or
-			// being disposed first
-			const pending = { reject };
-			const done = (settle, value) => {
-				if (this.calls.delete(pending)) settle(value);
-			};
-			this.calls.add(pending);
-			try {
-				ioStart(this, this.scheduler.__ioHandle, "hostCall", target, String(messageName), args,
-					(value) => done(resolve, value),
-					(message, backtrace, ioError) => done(reject, new IoError(String(message), {
-						ioError: ioProxyInfo(ioError) ? ioError : null,
-						backtrace: typeof backtrace === "string" ? backtrace : "",
-					})));
-			} catch (e) {
-				done(reject, e);
-			}
-		});
+			// Scheduler hostAsyncCall answers the Io Future for the message,
+			// which arrives here as a Promise (js_new_promise)
+			const promise = ioSend(this, this.scheduler.__ioHandle, "hostAsyncCall", target, String(messageName), args);
+			const entry = this.futureEntries.get(promise);
+			if (entry) entry.asked = true;
+			// The message is queued. Run Io now, so that it starts (and, if
+			// it doesn't wait, finishes) without waiting for a timer.
+			if (this.evalDepth === 0) this.pump();
+			return Promise.resolve(promise);
+		} catch (e) {
+			return Promise.reject(e);
+		}
+	}
+
+	// The old name of asyncCall, kept for code written before it. One
+	// difference from what it did then: two calls to the same Io object no
+	// longer run at the same time (see asyncCall).
+	call(target, messageName, ...args) {
+		return this.asyncCall(target, messageName, ...args);
 	}
 
 	// Stop the eval in progress: it fails with an "interrupted" Io error,
@@ -315,10 +329,20 @@ export class Io {
 		for (const listener of listeners) listener(code);
 	}
 
+	// The VM will run nothing more: every Promise that stands for an Io
+	// Future rejects. One that asyncCall returned rejects like any other
+	// failed call. The rest were handed to JS along the way (a handler's
+	// return value, say) and JS may never have looked at them, so those are
+	// marked as handled first: whoever is awaiting one hears of it, and one
+	// that nobody holds does not become an unhandled rejection.
 	failCalls(error) {
-		const calls = [...this.calls];
-		this.calls.clear();
-		for (const { reject } of calls) reject(error);
+		const pending = [...this.futures.values()];
+		this.futures.clear();
+		for (const { promise, reject, asked } of pending) {
+			forgetIoPromise(promise);
+			if (!asked) promise.catch(() => {});
+			reject(error);
+		}
 	}
 
 	// Tell onBackgroundBusy listeners when background code becomes busy or
