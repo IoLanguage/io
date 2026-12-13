@@ -65,7 +65,7 @@ io.dispose();
 ```
 
 - `eval` resolves to `{ status, output }`: status 0 on success, 1 on an Io exception, -1 if the VM couldn't run the code. Evals run one at a time, in call order.
-- Io never blocks the JS thread. An eval that waits (`wait(1)`, a JS Promise, an actor future) resolves when it finishes, and Io coroutines and `@` actors keep running between evals, driven by JS timers.
+- Io never blocks the JS thread. An eval that waits (`wait(1)`, a JS Promise, an actor future) resolves when it finishes, and Io coroutines and actors keep running between evals, driven by JS timers.
 - `io.eval(code, { onOutput })` also delivers the eval's output as it is produced: what it prints while it runs, then the rest when it ends. The pieces add up to `output`. The REPL uses this to show a long eval's output live.
 - `io.lobby` is a proxy for the Lobby: setting a property sets a slot, calling a method sends a message.
 - `await io.call(io.lobby, "name", ...args)` sends a message and resolves with the result once the Io code has finished, however long it waits; see below.
@@ -111,7 +111,7 @@ try {
 ```js
 await io.eval('wait(1); "done"');                       // resolves after a second; the page stays live
 await io.eval('Worker := Object clone do(job := method(n, wait(0.1); n * 2))');
-await io.eval('a := Worker @job(1); b := Worker @job(2); (a + 1) + (b + 1)');   // actors, "==> 8"
+await io.eval('a := Worker futureSend(job(1)); b := Worker futureSend(job(2)); (a + 1) + (b + 1)');   // actors, "==> 8"
 await io.eval('coroDoLater(loop(wait(1); "tick" println))');   // keeps running; output goes to onOutput
 ```
 

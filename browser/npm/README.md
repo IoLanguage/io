@@ -56,7 +56,7 @@ Io never blocks the JS thread. An eval that waits resolves when it finishes, and
 ```js
 await io.eval('wait(1); "done"');   // resolves after a second
 await io.eval('Worker := Object clone do(job := method(n, wait(0.1); n * 2))');
-await io.eval('a := Worker @job(1); b := Worker @job(2); (a + 1) + (b + 1)');   // "==> 8\n"
+await io.eval('a := Worker futureSend(job(1)); b := Worker futureSend(job(2)); (a + 1) + (b + 1)');   // "==> 8\n"
 await io.eval('coroDoLater(loop(wait(1); "tick" println))');   // runs on; output goes to onOutput
 ```
 

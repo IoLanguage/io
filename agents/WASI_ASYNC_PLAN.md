@@ -100,7 +100,7 @@ from "timers only" to "timers + host futures".
    calling coroutine parks on the paired completion future and re-enters the
    run queue when the host completes it. No Asyncify, no transform: parking
    is the same heap-frame operation as a coroutine switch.
-3. `@`/`@@` actor futures (`Actor.io`) optionally back `Future setResult` with
+3. Actor futures (`futureSend`/`asyncSend`, `Actor.io`) optionally back `Future setResult` with
    host-future completion so an actor awaiting host I/O consumes no VM
    scheduling at all.
 4. Export the VM's eval entry as an async component function so embedders can

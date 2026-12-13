@@ -352,9 +352,10 @@ Io> File with("hello.txt") openForReading foreachLine(line, line println)
 Coroutines are cooperative, scheduled in-process. `yield` hands control back to the scheduler.
 
 ```
-Io> task := method(n, for(i, 1, n, writeln("tick ", i); yield))
+Io> Ticker := Object clone
+Io> Ticker run := method(n, for(i, 1, n, writeln("tick ", i); yield))
 
-Io> task(3) @@; task(3) @@
+Io> Ticker clone asyncSend(run(3)); Ticker clone asyncSend(run(3))
 Io> Scheduler waitForCorosToComplete
 tick 1
 tick 1
@@ -366,13 +367,13 @@ tick 3
 
 ## Actors and Futures
 
-Send a message asynchronously with `@` (returns a future) or `@@` (no return).
+Send a message asynchronously with `futureSend` (returns a future) or `asyncSend` (returns nil).
 
 ```
 Io> slow := Object clone
 Io> slow compute := method(x, System sleep(1); x * x)
 
-Io> f := slow @compute(5)
+Io> f := slow futureSend(compute(5))
 Io> "doing other work..." println
 Io> f                          // blocks until ready
 ==> 25

@@ -12,7 +12,7 @@ sum := 0
 
 Thread := Object clone do(
 	foo := method(n, 
-		if(next, next @@foo(n + 1), Lobby sum = sum + n + 1)
+		if(next, next asyncSend(foo(n + 1)), Lobby sum = sum + n + 1)
 	)
 )
 
@@ -25,7 +25,7 @@ last := nil
 )
 
 first := t
-System args at(1) asNumber repeat(first @@foo(0))
+System args at(1) asNumber repeat(first asyncSend(foo(0)))
 
 while(Coroutine yieldingCoros size > 0, yield)
 
