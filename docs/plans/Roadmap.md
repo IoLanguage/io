@@ -191,6 +191,32 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-12; not started):
       something changed for that caller that wouldn't apply to other
       ones." The object, its queue and the other callers' Futures are
       untouched, and the next caller runs the method afresh.
+  - **Timeouts** (2026-12-12). Steve asked which direction a timeout
+    is for, pointed again at strvct's promise (`beginTimeout(ms)`
+    starts a timer on the promise; when it runs out the promise
+    rejects with its label and the time; settling the promise stops
+    the timer), and on the Io coroutine doing the work said: "It
+    seems like it should raise an exception that it gets a chance to
+    deal with, maybe." Decided ("Yes, that sounds good", 2026-12-12):
+    a timeout is a cancel that a timer makes, with an error that says
+    it timed out, so it needs no mechanism of its own. It is set by
+    whoever holds the Future, in any of three places:
+    - JS waiting on Io: on the JS Promise from `io.asyncCall`. The
+      cancel goes to the call's Io Future, and the Io coroutine
+      running the method gets the exception at its wait point.
+    - Io waiting on Io: on the Future from `obj futureSend(foo)`. The
+      same, with no JS involved.
+    - Io waiting on JS: on the Io Future (`JSFuture`) for a JS
+      Promise. The waiting Io coroutine gets the exception at its
+      wait. The JS work can't be told, since a JS Promise has no
+      cancel, and carries on with its result unused.
+    Where strvct differs: its timeout rejects the promise, which tells
+    the waiters; in JS there is no running task to tell. In Io there
+    is a coroutine, and it is told first. Limits: the exception
+    arrives where the Io code waits, so code that never waits runs to
+    its end and its result is dropped; and a method that catches the
+    exception and returns normally has still been cancelled, so its
+    caller gets the timeout error.
   - **`proxy.call(a, b)` stays the Io message `call`** ("ok for now",
     2026-12-09), where a JS function's `call` would take `a` as `this`.
 
@@ -241,32 +267,6 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-12; not started):
     about that waiter and leaves the Future as it was. For an
     `asyncCall` the JS Promise, the Io Future and the actor message are
     one to one, so the first applies.
-  - **Timeouts** (2026-12-12). Steve asked which direction a timeout
-    is for, pointed again at strvct's promise (`beginTimeout(ms)`
-    starts a timer on the promise; when it runs out the promise
-    rejects with its label and the time; settling the promise stops
-    the timer), and on the Io coroutine doing the work said: "It
-    seems like it should raise an exception that it gets a chance to
-    deal with, maybe." Claude's proposal: a timeout is a cancel that a
-    timer makes, with an error that says it timed out, so it needs no
-    mechanism of its own. It is set by whoever holds the Future, in
-    any of three places:
-    - JS waiting on Io: on the JS Promise from `io.asyncCall`. The
-      cancel goes to the call's Io Future, and the Io coroutine
-      running the method gets the exception at its wait point.
-    - Io waiting on Io: on the Future from `obj futureSend(foo)`. The
-      same, with no JS involved.
-    - Io waiting on JS: on the Io Future (`JSFuture`) for a JS
-      Promise. The waiting Io coroutine gets the exception at its
-      wait. The JS work can't be told, since a JS Promise has no
-      cancel, and carries on with its result unused.
-    Where strvct differs: its timeout rejects the promise, which tells
-    the waiters; in JS there is no running task to tell. In Io there
-    is a coroutine, and it is told first. Limits: the exception
-    arrives where the Io code waits, so code that never waits runs to
-    its end and its result is dropped; and a method that catches the
-    exception and returns normally has still been cancelled, so its
-    caller gets the timeout error.
   - **`io.asyncEval(code)`, separate from `io.eval(code)`.** Today
     `io.eval` returns a JS Promise, so by the naming above it is the
     async form under the plain name. `asyncEval` can be added as its
@@ -344,6 +344,41 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-12; not started):
   tightest. Taking the whole chain is what every operator does, not
   something chosen for `@`. The Guide moved to the words on
   2010-04-15 (54721698).
+
+  Found on 2026-12-12 while checking whether this is ready to build
+  (Claude's, told to Steve):
+  - **An actor whose coroutine is ended never runs again.** Tried: a
+    queued message that loops, stopped with `interruptBackground()`.
+    Its Future never settled, and a later message to the same object
+    was never run, because the object still holds the finished
+    coroutine. With `asyncCall` on the Lobby as the usual entry from
+    JS, one stopped method would end every later call. The actor must
+    notice a finished coroutine and start another, and the message
+    that was running must fail with the error that ended it.
+  - **A JS Promise that Io received does not go back to JS as itself.**
+    Handed back, the Io Future for it arrives in JS as a proxy. It
+    should arrive as the original Promise, the mirror of the round
+    trip already listed for an Io Future.
+  - **Cancel from JS, and JS's own idiom.** A `cancel()` on the Promise
+    that `asyncCall` returns is lost on the Promise that `.then`
+    returns from it, so the caller has to keep the first. JS code that
+    cancels usually holds an `AbortSignal`; one line connects it
+    (`signal.addEventListener("abort", () => p.cancel())`), so
+    taking a signal directly is a convenience to consider, not a need.
+  - **A cancel is not passed on.** A method that is cancelled while it
+    waits on another object's Future gets the exception; the other
+    object's work carries on unless the method cancels it. JS's
+    `AbortSignal` works the same way: it reaches only what it was
+    handed to.
+  - **Stale wake-ups.** A coroutine taken out of a wait by a cancel
+    must also be taken off whatever it was waiting on (a timer, a JS
+    Promise's waiters, a Future's waiters), or the later arrival
+    resumes it at some other wait. The fault fixed in the bridge
+    follow-ups was of this family, so each kind of wait gets a test.
+  - **The bridge's wire format changes** (a Future crossing as a
+    Promise), so `io_abi_version` goes up.
+  - Checked and fine: one Exception can be raised to several waiters
+    (`pass` twice gave the same object and message both times).
 
   What changes for code written against `2026.12.09`, to be named in
   the release notes and told to the author of #582 (the follow-up
