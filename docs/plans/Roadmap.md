@@ -40,15 +40,17 @@ turned out.
 
 ### Recommended next
 
-Updated 2026-12-11. Everything on master is released as `2026.12.09`,
-except the two bridge follow-ups (see "Recently done").
+Updated 2026-12-13. Everything on master is released as `2026.12.09`,
+except the two bridge follow-ups and the actor Futures that can fail
+(see "Recently done").
 Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
-One item is queued, below. The five items listed here on 2026-11-23 are
-done (see "Recently done").
+One item is queued, below, and its first step is built. The five items
+listed here on 2026-11-23 are done (see "Recently done").
 
-Queued (designed with Steve from 2026-12-09 to 2026-12-12; not started):
+Queued (designed with Steve from 2026-12-09 to 2026-12-12; building
+started 2026-12-13, see "Order of work" at the end of the item):
 
 - **Futures that can fail, and JS-to-Io calls that follow JS's rules.**
   Three requests from the first outside user of the bridge are open (see
@@ -404,14 +406,48 @@ Queued (designed with Steve from 2026-12-09 to 2026-12-12; not started):
   is that the present answers are a silent `null` and a wait nobody can
   end, the release is days old, and its one known user asked for both.
 
-  Order of work (Claude's suggestion):
-  1. The actor Future's error state, with tests in the Io suite. It
-     stands on its own and every host gains from it.
-  2. Ending a parked coroutine's wait with an exception; then the
-     timeout and cancel on both kinds of Future.
-  3. The bridge: an Io Future crossing to JS as a Promise, `asyncCall`
-     as an actor send, the synchronous rule and its error text.
-  4. README, `index.d.ts`, `agents/wasm/subplans/Async.md`, release
+  Found on 2026-12-13 while building step 1 (Claude's, told to Steve
+  that day; he said yes to fixing it next):
+  - **A coroutine that finishes returns to the coroutine that started
+    it, wherever that one is.** The starter may be on the run queue
+    (it called `yield`) or waiting on something else (a timer, a
+    Future). It is resumed in the middle of that wait, and its entry
+    on the run queue is left behind, to resume it once more at some
+    later wait. Both of these are so on master before step 1:
+    - `coroDoLater(1); yield; e := try(wait(0.01); Exception raise("x"))`
+      leaves `e` nil. The `try` returns before its body has finished
+      and the exception is lost.
+    - Two coroutines started with `coroDoLater` that each `yield` a
+      few times, followed by `Scheduler waitForCorosToComplete`: it
+      never returns.
+    It is of the stale wake-up family above, and cancel and timeout
+    will depend on waits that end only for their own reason. Step 1
+    avoids it in one place (a handler that raises no longer ends the
+    actor's coroutine) and does not fix it. The likely fix (Claude's,
+    to be worked out while building): `yield` takes its own entry off
+    the run queue when it is resumed some other way, and a finished
+    coroutine returns to the coroutine that last resumed it. Part of
+    it is in the C coroutine code.
+
+  Order of work (Claude's suggestion, put to Steve on 2026-12-12; he
+  said to start building that day):
+  1. **Built 2026-12-13** (see "Actor Futures that can fail" under
+     "Recently done"): the actor Future's error state, the words as
+     the definitions with a warning for `@` and `@@`, and an actor
+     that outlives its coroutine. Inside Io only, so every host gains
+     from it.
+  2. The scheduler fault above, in a PR of its own (Steve, 2026-12-13:
+     yes to doing it next).
+  3. Ending a parked coroutine's wait with an exception; then the
+     timeout and cancel on both kinds of Future. Decided in principle;
+     the names are open.
+  4. The bridge: an Io Future crossing to JS as a Promise, `asyncCall`
+     as an actor send, the synchronous rule and its error text. It
+     waits on two answers from Steve (2026-12-13: "I'll think about
+     4"): whether an Io block that JS calls follows the synchronous
+     rule, and whether a failed Future that JS ignores is left to end
+     a Node process. Steps 3 and 4 can be done in either order.
+  5. README, `index.d.ts`, `agents/wasm/subplans/Async.md`, release
      notes.
 
   Also measured, and not part of this item: a JS-to-Io proxy call of a
@@ -964,6 +1000,50 @@ Housekeeping:
   branch, `native-coroutines-arm64`.
 
 ### Recently done
+
+- **Actor Futures that can fail** (not yet released; 2026-12-13). Step
+  1 of the queued item under "Recommended next". All of it is in
+  `libs/iovm/io/Actor.io`, inside Io, for every host.
+  - A message sent with `futureSend` that raises settles its Future
+    with the exception. A coroutine that uses the result has the
+    exception raised at that point, so `try` around the use works;
+    every waiter gets it, and the proxy raises the same exception each
+    time it is used. A Future answers `state` ("pending", "resolved"
+    or "rejected", the words a `JSFuture` uses), `isReady`, `result`
+    and `error`, and settles once. `waitOnResult` returns the result.
+  - `handleActorException` is sent the exception and the Future. The
+    default prints the stack only for an `asyncSend`, where nothing
+    can be waiting. A handler that raises is printed, and the actor
+    goes on.
+  - An actor whose coroutine is ended (the fault found on 2026-12-12)
+    fails the message it was running with the error that ended it,
+    and a new coroutine takes the rest of the queue. In Node, a
+    JS-to-Io call stopped with `interruptBackground()` now rejects
+    with "interrupted", and the next call to the same Io object runs.
+  - A `return` in code passed to an actor
+    (`list futureSend(foreach(v, return v))`) ended the actor's loop
+    for good. It now ends that message only.
+  - `futureSend` and `asyncSend` are the definitions. `@` and `@@`
+    work as before and warn on standard error, once for each place in
+    the source. The tests, Tutorial, FAQ, both READMEs and the samples
+    use the words, and the Guide and the Book have a section
+    "Exceptions in Futures". The Tutorial's coroutine example
+    (`task(3) @@`) ran the task at once and then failed; it is
+    replaced with one that runs.
+  - Cost, measured under wasmtime: a `futureSend` and the use of its
+    result 47 to 53 µs, an `asyncSend` and a `yield` 37 to 40 µs.
+  - Claude's choices, which are Steve's to change: the names
+    (`setError`, `state`, `result`, `error` on a Future; `actorSend`,
+    `actorStart`, `actorFailed` on `Object`); the warnings going to
+    standard error, where `deprecatedWarning` writes to standard
+    output; and that a `futureSend` which fails and whose result
+    nobody uses prints nothing. The last follows the default as
+    decided, and is the same question as a failed Future that JS
+    ignores.
+  - Not done: the Reference pages are not regenerated from the changed
+    doc comments.
+  - Tests: `ActorFutureTest.io`, 21 tests (485 in the Io suite), and 1
+    more in `browser/test/vm.test.mjs` (58).
 
 - **Bridge follow-ups from the first user's own list** (not yet
   released; 2026-12-09). After `2026.12.09` the author of #582 pointed
