@@ -6,10 +6,10 @@
         "why": "Anthropic calls Claude Fable 5.2, released November 9, 2026, its most capable generally available model for technical fields, and Mythos 5.2 (the same model for verified organizations only) is not on this list."
     },
     "ChatGPT": {
-        "id": "gpt-6-astra",
-        "name": "GPT-6 Astra",
-        "source": "https://openai.com/index/gpt-6-astra/",
-        "why": "OpenAI calls GPT-6 Astra its most intelligent model and recommends it for the most demanding work, while the newer GPT-6.1 Sol is a cheaper model that only nearly matches it."
+        "id": "gpt-6.3-astra",
+        "name": "GPT-6.3 Astra",
+        "source": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+        "why": "OpenAI's model docs label GPT-6.3 Astra, released December 11, 2026, as its newest flagship and 'state-of-the-art intelligence' model for the hardest coding, research and professional work; it's available in the API as gpt-6.3-astra and outranks the Sol (balanced) and Luna (low-cost) tiers, the healthcare variant and older Pro models."
     },
     "Gemini": {
         "id": "gemini-4-carbon",
