@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { EventEmitter } from "node:events";
 import { Io, IoError } from "../src/index.js";
 
 const io = await Io.load();
@@ -861,4 +862,45 @@ test("a wasm build that doesn't match the module is refused", async () => {
 	// The smallest module there is: no io_abi_version, as builds before it had none
 	const empty = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
 	await assert.rejects(Io.load({ wasm: empty }), /doesn't match the JS module \(its interface is version 1, the module's is 2\)/);
+});
+
+test("a wait that is refused leaves the coroutines as they were", async () => {
+	const vm = await Io.load();
+	globalThis.callNow = (f) => f();
+
+	// The eval catches the refusal and then waits where waiting is allowed
+	for (const body of ["wait(0.01)", "yield", "JS later(1) await", "Coroutine currentCoroutine pause"]) {
+		const src = `e := try(JS callNow(block(${body}; 1))); wait(0.005); v := JS later(5) await; list(e error containsSeq("can't wait"), v)`;
+		assert.deepEqual(await vm.eval(src), { status: 0, output: "==> list(true, 5)\n" }, body);
+	}
+	// The same from a block run by a primitive
+	assert.deepEqual(await vm.eval("e := try(list(2, 1) sortBy(block(a, b, wait(0.01); a < b))); wait(0.005); list(e isNil, JS later(7) await)"),
+		{ status: 0, output: "==> list(false, 7)\n" });
+
+	// A coroutine that was waiting for its turn still gets it
+	assert.equal((await vm.eval("Lobby ran := 0; coroDoLater(Lobby ran = 1); try(JS callNow(block(yield))); yield; ran")).output, "==> 1\n");
+
+	// In a call
+	await vm.eval("T := Object clone; T both := method(try(JS callNow(block(wait(0.01)))); JS later(6) await)");
+	assert.equal(await vm.call(vm.lobby.T(), "both"), 6);
+	vm.dispose();
+});
+
+test("an Io block handed to JS can be called with apply and bind", async () => {
+	await io.eval("Lobby heard := list(); Lobby hear := block(a, b, heard append(a + b); a + b)");
+	const hear = io.lobby.getSlot("hear");
+	assert.equal(hear.apply(null, [1, 2]), 3);
+	assert.equal(hear.bind(null, 10)(5), 15);
+	assert.equal(Reflect.apply(hear, null, [2, 2]), 4);
+
+	// Node's EventEmitter calls its listeners with apply
+	const emitter = new EventEmitter();
+	emitter.on("sum", hear);
+	emitter.emit("sum", 20, 1);
+	globalThis.emitter = emitter;
+	assert.equal((await io.eval('JS emitter emit("sum", 30, 1)')).status, 0);
+	assert.equal((await io.eval("heard")).output, "==> list(3, 15, 4, 21, 31)\n");
+
+	// call is still the Io message: every argument goes to the block
+	assert.equal(hear.call(1, 2), 3);
 });

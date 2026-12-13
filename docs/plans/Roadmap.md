@@ -40,12 +40,385 @@ turned out.
 
 ### Recommended next
 
-Updated 2026-12-09. Everything on master is released as `2026.12.09`.
+Updated 2026-12-11. Everything on master is released as `2026.12.09`,
+except the two bridge follow-ups (see "Recently done").
 Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
-Nothing is queued. The five items listed here on 2026-11-23 are done (see
-"Recently done").
+One item is queued, below. The five items listed here on 2026-11-23 are
+done (see "Recently done").
+
+Queued (designed with Steve from 2026-12-09 to 2026-12-12; not started):
+
+- **Futures that can fail, and JS-to-Io calls that follow JS's rules.**
+  Three requests from the first outside user of the bridge are open (see
+  "Bridge follow-ups" under "Recently done"): a call from JS returns
+  `null` when the Io method waits, nothing can cancel a call that is
+  waiting, and a sort's block can't wait. Steve and Claude went through
+  the first two. The sorts are still to be discussed. In what follows,
+  "JS-to-Io" is JS code calling Io and "Io-to-JS" is Io code calling JS.
+
+  Decided by Steve:
+  - **A synchronous JS-to-Io call follows JS's rules** (2026-12-10: "if
+    Io is called synchronously, we should follow JS rules about then
+    doing async", with the choice made "explicit in the API"). A plain
+    call through a proxy, `io.lobby.foo(1, 2)`, returns the value and
+    may not wait. A wait inside it raises an Io exception at that
+    point, which Io code can catch with `try`. Uncaught, it ends the
+    method and the JS caller gets a thrown `IoError` with the Io
+    backtrace. The method no longer runs on after JS has been handed
+    `null`.
+  - **`io.call` becomes `io.asyncCall`** (2026-12-10: "how about io.call
+    -> io.asyncCall"). It is the JS-to-Io form that returns a JS
+    Promise and whose Io method may wait.
+  - **`io.asyncCall` is an actor send** (2026-12-10: "asyncCall seems
+    like it should make an actor call to the receiving object on the Io
+    side"). `io.asyncCall(target, "foo", x)` in JS does
+    `target futureSend(foo(x))` in Io. The call joins the Io object's actor queue and runs on that
+    object's one actor coroutine, and the JS Promise settles when the
+    Io Future that `futureSend` made does. Calls to one Io object run one after
+    the other; calls to different objects overlap.
+    Confirmed 2026-12-12, after Claude suggested asking the bridge's
+    one known user how they call it before shipping: "I don't think we
+    should make this decision based on what the one existing user
+    does. I think we should make it based on what makes the most
+    sense in terms of how we can make the most out of IO's concurrency
+    patterns. And for that, I would say the actor model is the way to
+    go." The JS caller chooses what overlaps by choosing the target;
+    the README is to say so beside `asyncCall`, with the Guide's
+    idiom of a clone per request.
+    Steve's example of what the queue gives (2026-12-12): a method
+    that loads a value asynchronously and caches it. In JS, callers
+    that arrive together each start the load, and the logic to make
+    them wait for the first, with cancel and errors handled, is "a
+    bit of a pain to add". Tried that day with five callers at once
+    and a 30 ms load: 5 loads when each call has its own coroutine
+    (`io.call` now), 1 load through the actor queue, the same total
+    time, and the method is the plain
+    `if(cached isNil, cached = JS load await); cached`. Notes
+    (Claude's): each caller has a Future of its own, so one caller
+    cancelling, or the load failing for it, leaves the others queued
+    and the next one loads again. The queue holds every message to
+    the object, not only that method, so an unrelated call waits
+    behind a load; and a caller inside Io gets the queue only by
+    using `futureSend`, since a plain send runs the method at once.
+  - **Cancelling is a message to Io** (2026-12-09: "shouldn't we have
+    JS's cancel of the promise send a message to Io to tell it that
+    request was cancelled?"). The JS Promise that `io.asyncCall`
+    returns has a `cancel()`. It sends a cancel message across the
+    bridge to the Io Future of that call ("sounds good", 2026-12-09).
+    With the actor send, that Io Future is the one `futureSend` already makes.
+  - **A callback handed to JS need not be a block** (2026-12-10: "do we
+    have to use a block? Why not an actor object with a standard
+    activation method?", and "doesn't have to be used as an actor (all
+    objects are actors in Io)"). This works today: any Io object handed
+    to JS arrives as a callable JS proxy, and JS calling it sends the
+    Io message `call`. A handler that needs to wait queues the work on
+    itself, in plain Io:
+    `Handler call := method(event, self asyncSend(clicked(event)); nil)`.
+    Tried with Node's `EventEmitter`: two events emitted back to back
+    were handled in order, the second starting after the first had
+    finished its wait.
+  - **An actor Future can hold an error** (2026-12-10: "sounds good -
+    please add that to the plan"). Today, and on the `native` branch
+    too, a message sent with `futureSend` that raises never settles its
+    Future:
+    the actor loop hands the exception to `handleActorException`, which
+    prints the stack, and whatever waits on the Future waits for good.
+    The change, in `libs/iovm/io/Actor.io`, for every host:
+    - `Future` gets an error slot and a way to set it (`setError`; the
+      name is open), which the actor loop calls when the message
+      raises.
+    - Waiting coroutines are resumed either way. One that was waiting
+      on the result gets the exception raised where it touched the
+      Future, so `try` around the use of `obj futureSend(foo)` works as
+      it does
+      around a plain send.
+    - `handleActorException` is still called, so an object can log or
+      recover. Its default prints the stack only when nothing can be
+      waiting (an `asyncSend`); otherwise the waiter receives the error.
+    - A `FutureProxy` whose Future failed has no result to become. It
+      stays a proxy and raises the stored exception each time it is
+      touched, as a rejected JS Promise rejects for every `await`.
+  - **An Io Future that crosses to JS arrives as a JS Promise**
+    (2026-12-11: "yes on returning a promise"). It is the mirror of
+    what exists: a JS Promise returned to Io arrives as an Io Future
+    (`JSFuture`). It applies wherever a value crosses: the return value
+    of a JS-to-Io call, and an argument Io passes to a JS function.
+    With it, a handler written
+    `call := method(event, self futureSend(clicked(event)))` gives its
+    JS caller a
+    Promise, `io.asyncCall(target, "foo")` is a synchronous call that
+    returns `target futureSend(foo)`, and the bridge has one rule, which
+    is JS's
+    own: a JS-to-Io call may not wait, but it may return a Future.
+    Found while trying it (2026-12-10), and told to Steve before his
+    yes:
+    - Today a pending actor Future reaches JS as a proxy for the Io
+      reference. When the Future becomes its result the proxy follows,
+      since the handle is to the reference, but JS still holds a proxy
+      where a number would have crossed by value. A message JS sends
+      it while it is pending waits, so that call returns `null`.
+    - A Future that has already resolved is its result, and crosses as
+      that value. So a plain call that returns a Future Io stored
+      earlier can give JS a value where it expected a Promise. JS's
+      `await` accepts both.
+    - The bridge must tell a pending Future without sending it a
+      message, since any message makes it wait: a raw look at its
+      slots from C.
+    - A failed Future that JS ignores is an unhandled rejection, which
+      ends a Node process by default. Claude's recommendation, not
+      separately agreed: follow JS and don't hide it; a handler whose
+      result nobody wants uses `asyncSend`.
+    - A Promise handed back to Io should arrive as the Io Future it
+      was made from, as an Io object's proxy does.
+  - **`io.asyncCall` always returns a JS Promise at once, never a
+    value** (2026-12-11). That holds when the Io method finishes
+    without waiting, and when the call itself is wrong (not an Io
+    object of this VM, the VM gone): the Promise rejects, and
+    `asyncCall` does not throw.
+  - **A cancel belongs to the caller that made it, and a plain send
+    skips the queue** (2026-12-12, on the cached-load example above:
+    "that's exactly the behavior we want").
+    - A synchronous send does not go through the actor queue: "There
+      shouldn't be any expectation of going through the queue if
+      you're doing a synchronous call. And we wouldn't want it to, as
+      it would make it trivially easy to get stuck in a deadlock
+      situation."
+    - Cancelling one call ends that call and nothing else: "We also
+      don't want an abort to prevent future use of the method. It
+      might be that it was aborted because it took too long or
+      something changed for that caller that wouldn't apply to other
+      ones." The object, its queue and the other callers' Futures are
+      untouched, and the next caller runs the method afresh.
+  - **Timeouts** (2026-12-12). Steve asked which direction a timeout
+    is for, pointed again at strvct's promise (`beginTimeout(ms)`
+    starts a timer on the promise; when it runs out the promise
+    rejects with its label and the time; settling the promise stops
+    the timer), and on the Io coroutine doing the work said: "It
+    seems like it should raise an exception that it gets a chance to
+    deal with, maybe." Decided ("Yes, that sounds good", 2026-12-12):
+    a timeout is a cancel that a timer makes, with an error that says
+    it timed out, so it needs no mechanism of its own. It is set by
+    whoever holds the Future, in any of three places:
+    - JS waiting on Io: on the JS Promise from `io.asyncCall`. The
+      cancel goes to the call's Io Future, and the Io coroutine
+      running the method gets the exception at its wait point.
+    - Io waiting on Io: on the Future from `obj futureSend(foo)`. The
+      same, with no JS involved.
+    - Io waiting on JS: on the Io Future (`JSFuture`) for a JS
+      Promise. The waiting Io coroutine gets the exception at its
+      wait. The JS work can't be told, since a JS Promise has no
+      cancel, and carries on with its result unused.
+    Where strvct differs: its timeout rejects the promise, which tells
+    the waiters; in JS there is no running task to tell. In Io there
+    is a coroutine, and it is told first. Limits: the exception
+    arrives where the Io code waits, so code that never waits runs to
+    its end and its result is dropped; and a method that catches the
+    exception and returns normally has still been cancelled, so its
+    caller gets the timeout error.
+  - **`proxy.call(a, b)` stays the Io message `call`** ("ok for now",
+    2026-12-09), where a JS function's `call` would take `a` as `this`.
+
+  Proposed by Claude, not yet agreed:
+  - **An Io block that JS calls follows the synchronous rule too.**
+    With Futures crossing as Promises (decided above) the rule needs no
+    exception, and Claude reads Steve's yes of 2026-12-11 as covering
+    this, but he has not said so in words. The cost: a block used as an
+    event handler that waits works today (JS gets `null`) and would
+    raise. The replacement is an object with `call`.
+  - **One protocol for both kinds of Io Future**, the actor `Future` and
+    the `JSFuture` (state, label, a way for the holder to fail it, a
+    timeout), drawing on the Promise category in strvct that Steve
+    pointed to on 2026-12-09 (`Promise_ideal.js`: a promise its holder
+    can settle, a label, `beginTimeout`). Where Claude would differ
+    from strvct: the npm package does not change the global `Promise`
+    (`cancel()` is on the Promise that `io.asyncCall` returns).
+  - **What cancel does.** A call still in the actor queue is removed and
+    its JS Promise rejects. A call that is running and parked gets an
+    Io exception at its wait point, so its own handlers run, and the JS
+    Promise rejects only when the Io code has finished unwinding. The
+    actor then takes its next message. That a cancel ends one call
+    and nothing else is decided (above); the rest of this is Claude's.
+    The building block that is missing: ending a parked coroutine's
+    wait with an exception.
+  - **An object can deadlock on itself.** The Guide ("Auto Deadlock
+    Detection") says a future checks, before it waits, whether the
+    wait would deadlock, by following the connected futures, and
+    raises an exception if so. The code does not do this, on master or
+    on `native`: `Future waitOnResult` only parks the coroutine. Tried
+    2026-12-11 under wasmtime, an actor waiting on its own later
+    message ends the program with "Scheduler: nothing left to resume".
+    So either the check is restored or the Guide is corrected. Claude
+    would restore it for chains made only of Io Futures, and raise the
+    exception in the waiter. A chain that passes through JS (an Io
+    method awaits a JS function, which makes another `asyncCall` to
+    the same Io object) can't be followed in general; there the
+    timeout and cancel are the way out.
+  - The names `cancel`, `setError` and the timeout's are placeholders.
+
+  Raised by Steve on 2026-12-11, to be discussed (the notes under each
+  are Claude's first thoughts, not agreed):
+  - **A cancelled status on a Future**: "setting some kind of cancelled
+    status on a future (might be one per waiting coroutine or
+    something)". Two things could be meant by cancel, and the status
+    differs: the work is abandoned, which is a state of the Future that
+    every waiter sees; or one coroutine stops waiting, which is a fact
+    about that waiter and leaves the Future as it was. For an
+    `asyncCall` the JS Promise, the Io Future and the actor message are
+    one to one, so the first applies.
+  - **`io.asyncEval(code)`, separate from `io.eval(code)`.** Today
+    `io.eval` returns a JS Promise, so by the naming above it is the
+    async form under the plain name. `asyncEval` can be added as its
+    name at once, with `eval` kept working. Making plain `eval`
+    synchronous is a second step with a cost: `await io.eval(...)` is
+    in every program written so far, and today's eval resolves with a
+    record of status and printed output where a synchronous one would
+    more naturally return the value. `io.lobby.doString(code)` is a
+    synchronous eval today.
+  - **What a Future does when its message fails, chosen by whoever made
+    the send**: "1) throw on error 2) return the error value as the
+    result 3) return some other value on error, such as null. My
+    concern is other code that might indirectly be waiting on a future
+    e.g. fetch this array of urls". This fits `become`: under 2 and 3
+    the Future resolves, to the Exception object or to the given
+    value, and the proxy becomes it like any result. Throwing stays
+    the default, so that a failure is not silent. The same choice
+    should exist on a `JSFuture`.
+  - **Messages meant for the Future carry a prefix**, "to make it clear
+    that it's a future method, like futureSetErrorBehavior() or
+    something". The proxy forwards every message it does not hold a
+    slot for, and waits, so what is meant for the Future needs names
+    no result would use. What exists today: the proxy's own slots
+    start with an underscore (`_future`, which returns the Future
+    object behind it, `_become`, `_forward`); `Object` uses the words
+    as prefixes (`futureSend`, `futureSetMessage`, `actorRun`,
+    `handleActorException`); and the Guide says a future implements
+    "two methods" without naming them. A `future` prefix on a small
+    fixed set of slots the proxy answers itself reads better than the
+    underscore and matches `futureSend`. Two things found while
+    checking:
+    - With `futureSend` a message for the Future follows the send:
+      `obj futureSend(foo(1)) futureSetErrorBehavior(...)`. With the
+      `@` form it would not: `obj @foo(1) bar(2)` parses as
+      `obj @(foo(1) bar(2))`, so `bar` goes to the actor.
+    - Once the proxy has become its result, its own slots are gone. If
+      `Object` answers the same `future` messages as an already
+      resolved value would, code can send them without knowing
+      whether the Future has resolved.
+
+  The `@` and `@@` forms (Steve, 2026-12-11: "I thought I deprecated
+  the @ and @@ syntax"). The Guide teaches only `futureSend` and
+  `asyncSend`. The code does not follow it: `Actor.io` defines `@` and
+  `@@` and makes the two words aliases of them, nothing warns, and the
+  Tutorial, both READMEs and the tests use the symbols. This item is
+  written with the words. Steve suggested the operator table
+  (2026-12-11: "how about changing the operator table for @ and
+  @@?"). Tried that day:
+  - The level an operator has in the table decides only how it groups
+    against other operators. Any operator takes the whole run of
+    messages after it, so no level makes `obj @foo(1) bar(2)` send
+    `bar` to the Future.
+  - Taken out of the table, `@` is an ordinary message name.
+    `obj @(foo(1)) bar(2)` then means what
+    `obj futureSend(foo(1)) bar(2)` means: the actor runs `foo` and
+    the sender sends `bar` to the Future. The old spelling
+    `obj @foo(1)` fails, today with "nil does not respond to 'name'",
+    which would need to become a message that says what to write.
+  - Today `obj @foo(1) bar(2)` hands the whole chain to the actor,
+    which runs `bar` as well. Its equivalent in words is
+    `obj futureSend(foo(1) bar(2))`.
+  - The table can be changed while a program runs, so code that wants
+    the operator back can add it.
+  Decided (Steve, 2026-12-11: "Ok, I agree with your recommendation"):
+  make the words the definitions and move the Tutorial, READMEs and
+  tests to them; for one release warn when `@` or `@@` is used as an
+  operator; then take both out of the table, with an error for the
+  old spelling that says what to write. `?` stays. Removing them
+  makes old code fail where it stands; it does not change what any
+  line means, which a new grouping rule for `@` would.
+  Why they were there, as far as the history shows: the table had
+  them at level 0 in the first commit (2007), and that year's Guide
+  describes "placing a @ or @@ before the message name". The table
+  was the only way to spell a prefix, and level 0 makes it bind
+  tightest. Taking the whole chain is what every operator does, not
+  something chosen for `@`. The Guide moved to the words on
+  2010-04-15 (54721698).
+
+  Found on 2026-12-12 while checking whether this is ready to build
+  (Claude's, told to Steve):
+  - **An actor whose coroutine is ended never runs again.** Tried: a
+    queued message that loops, stopped with `interruptBackground()`.
+    Its Future never settled, and a later message to the same object
+    was never run, because the object still holds the finished
+    coroutine. With `asyncCall` on the Lobby as the usual entry from
+    JS, one stopped method would end every later call. The actor must
+    notice a finished coroutine and start another, and the message
+    that was running must fail with the error that ended it.
+  - **A JS Promise that Io received does not go back to JS as itself.**
+    Handed back, the Io Future for it arrives in JS as a proxy. It
+    should arrive as the original Promise, the mirror of the round
+    trip already listed for an Io Future.
+  - **Cancel from JS, and JS's own idiom.** A `cancel()` on the Promise
+    that `asyncCall` returns is lost on the Promise that `.then`
+    returns from it, so the caller has to keep the first. JS code that
+    cancels usually holds an `AbortSignal`; one line connects it
+    (`signal.addEventListener("abort", () => p.cancel())`), so
+    taking a signal directly is a convenience to consider, not a need.
+  - **A cancel is not passed on.** A method that is cancelled while it
+    waits on another object's Future gets the exception; the other
+    object's work carries on unless the method cancels it. JS's
+    `AbortSignal` works the same way: it reaches only what it was
+    handed to.
+  - **Stale wake-ups.** A coroutine taken out of a wait by a cancel
+    must also be taken off whatever it was waiting on (a timer, a JS
+    Promise's waiters, a Future's waiters), or the later arrival
+    resumes it at some other wait. The fault fixed in the bridge
+    follow-ups was of this family, so each kind of wait gets a test.
+  - **The bridge's wire format changes** (a Future crossing as a
+    Promise), so `io_abi_version` goes up.
+  - Checked and fine: one Exception can be raised to several waiters
+    (`pass` twice gave the same object and message both times).
+
+  What changes for code written against `2026.12.09`, to be named in
+  the release notes and told to the author of #582 (the follow-up
+  posted there names `io.call` and says several calls can be in
+  flight):
+  - `io.call` keeps working as an old name for a release or two.
+  - Two calls to the same Io object no longer overlap. Measured
+    2026-12-10, each call waiting 40 ms on a JS Promise: 43 ms for both
+    as `io.call` does it now, 83 ms as actor sends to one object, 42 ms
+    as actor sends to two objects. Methods on the Lobby show this most.
+  - A plain proxy call whose method waits throws, where it returned
+    `null`.
+  - If blocks follow the rule (see above), a block used as a handler
+    that waits raises, where it waited. `browser/README.md` says it
+    may wait, and one test covers it.
+
+  How this sits with Direction (Claude's reading, not agreed): inside
+  Io, code that waits and code that doesn't are still written the same
+  way; the new limit is at the boundary, where a JS caller that wants a
+  value at once is under JS's rule. "Don't break what running code
+  expects" is the principle under strain, since two of the changes
+  above alter the meaning of code that runs today. The case for them
+  is that the present answers are a silent `null` and a wait nobody can
+  end, the release is days old, and its one known user asked for both.
+
+  Order of work (Claude's suggestion):
+  1. The actor Future's error state, with tests in the Io suite. It
+     stands on its own and every host gains from it.
+  2. Ending a parked coroutine's wait with an exception; then the
+     timeout and cancel on both kinds of Future.
+  3. The bridge: an Io Future crossing to JS as a Promise, `asyncCall`
+     as an actor send, the synchronous rule and its error text.
+  4. README, `index.d.ts`, `agents/wasm/subplans/Async.md`, release
+     notes.
+
+  Also measured, and not part of this item: a JS-to-Io proxy call of a
+  method that returns `1` costs about 14 µs and an `io.call` about 19
+  µs, where making a coroutine and running the method on it costs
+  about 2 µs and an Io-to-Io send 0.04 µs. If call overhead comes to
+  matter, the crossing is where the time goes, not the coroutine.
 
 Parked, worth doing only if a real use turns up:
 
@@ -592,6 +965,38 @@ Housekeeping:
 
 ### Recently done
 
+- **Bridge follow-ups from the first user's own list** (not yet
+  released; 2026-12-09). After `2026.12.09` the author of #582 pointed
+  to their tracking list of eight upstream requests (io-nodejs issue
+  #8, section 3). Run against the release: three were fixed by it (the
+  error text at the JS boundary, the output buffer, the bridge size),
+  two were faults still there and are fixed here, and three are open.
+  - Fixed: code that caught "can't wait or switch coroutines here"
+    failed at its next wait with "nothing left to resume", and a
+    coroutine waiting for its turn could be dropped for good. `yield`
+    and `pause` had taken the next coroutine off the run queue before
+    `resume` refused. They now check first (`Scheduler
+    hostCheckSwitch`), and `pause` takes back the timer `wait` had set.
+  - Fixed: `apply` and `bind` on a proxy were sent to the Io object as
+    messages, so a block given to Node's `EventEmitter` failed. They
+    now call the Io object, as they would a JS function.
+  - Open, and now planned: the `null` a plain call from JS returns when
+    the Io method waits, and cancelling a call that is waiting. See
+    "Queued" under "Recommended next" for what Steve decided on
+    2026-12-09 and 2026-12-10.
+  - Open, still to be discussed with Steve (Claude's note, not agreed):
+    a block given to `sortBy` or `sortInPlaceBy` can't wait, because it
+    runs inside the C sort. Their case is a lazy getter that sometimes
+    has to load. Doing the block-taking sorts on frames, or in Io,
+    would remove the last common primitive with this limit; the cost
+    is a slower sort when the block never waits, unless the C sort is
+    kept for that case.
+  - Left as it is ("ok for now", Steve, 2026-12-09): `proxy.call(a, b)`
+    sends the Io message `call` with both arguments, where a JS
+    function's `call` would take `a` as `this`. Io blocks answer `call`
+    and code may rely on it; a JS library that calls a callback with
+    `.call(this, x)` will pass one argument too many.
+  - Tests: 2 more in `browser/test/vm.test.mjs` (57).
 - **The JS bridge, after its first outside user** (released
   `2026.12.09`). Discussion #582 is from someone who built a Node worker
   pool on `@iolanguage/io` and listed what they had to work around.

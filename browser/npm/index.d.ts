@@ -68,7 +68,8 @@ export class Io {
 	 * method sends a message and returns what the Io code returns (null if
 	 * the code waits; use `call` to wait for it). An Io exception is thrown
 	 * as an `IoError`. A proxy's `then` is undefined, so that a Promise can
-	 * resolve to one.
+	 * resolve to one, and its `apply` and `bind` are a JS function's, so that
+	 * an Io block works as a callback wherever JS calls one.
 	 */
 	readonly lobby: any;
 
