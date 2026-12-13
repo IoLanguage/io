@@ -21,23 +21,23 @@ Io is a dynamic, prototype-based language built on a few simple ideas taken from
 
 Its guiding design principle is simplicity and power through conceptual unification — a handful of primitives stand in for features most languages keep separate:
 
-conceptunifiesscopable blocksfunctions, methods, closuresprototypesobjects, classes, namespaces, localsmessagesoperators, calls, assigns, var accessThe VM is written in portable C and now targets WebAssembly (WASI) by default. The same binary runs under wasmtime, Node.js, or directly in the browser via a bidirectional Io↔JavaScript bridge.
+conceptunifiesscopable blocksfunctions, methods, closuresprototypesobjects, classes, namespaces, localsmessagesoperators, calls, assigns, var accessThe VM is written in portable C and compiles to WebAssembly. The command-line build runs under wasmtime (WASI); the browser build runs in browsers and Node.js, with a bidirectional Io↔JavaScript bridge.
 
 ## Key Features
 
-- **Minimal Syntax** — Expressions only. No keywords, no statements, no special forms. Every expression is a message send, including assignment, operators, and control flow.
+- **Minimal Syntax** — Expressions only. No keywords and no statements. Every expression is a message send, including assignment, operators, and control flow.
 - **Prototype-Based Objects** — No classes. New objects are clones of existing ones, slots are created on write, and any object can be used as a prototype for any other.
 - **Differential Inheritance** — Clones inherit by reference until a slot is assigned, so most objects carry only the deltas that distinguish them from their parents.
 - **Multiple Inheritance** — Every object has a list of protos; lookup is depth-first with runtime loop detection.
-- **Messages as Code** — Messages form trees that can be inspected and rewritten at runtime. Argument evaluation can be deferred, so `if`, `while`, and `for` are implementable in Io itself.
+- **Messages as Code** — Messages form trees that can be inspected and rewritten at runtime. A method can take its arguments unevaluated and decide which to evaluate, so `if`, `while`, and `for` are ordinary messages, and a program can define control structures of its own.
 - **Runtime Introspection** — Slots, protos, message trees, and block source code are all inspectable and modifiable at runtime.
 - **Actors and Futures** — Any object can receive `asyncSend` or `futureSend` messages and run its own coroutine. Futures are transparent (they become their result) and detect deadlocks automatically.
 - **Coroutines Everywhere** — Concurrency uses cooperative user-level coroutines rather than OS threads, scaling to thousands of active tasks without thread-level overhead.
-- **First-Class Continuations** — the VM is callcc-capable: the current computation can be captured as a first-class value and later resumed, stored, or serialized.
+- **Stackless Evaluator** — Execution state lives in heap-allocated frames, not on the C stack. That gives portable coroutines, tail-call optimization, and exception unwinding without `setjmp`/`longjmp`. First-class continuations (`callcc`) are a build option, off by default.
 - **Unified Sequences** — Strings, buffers, and numeric vectors share one `Sequence` primitive, with multiple item types, text encodings, and SIMD acceleration on float vectors.
-- **WASM/WASI Target** — The default build produces a single WebAssembly module that runs under wasmtime, Node.js, or in browsers, with full access to the DOM when hosted in a page.
+- **WASM/WASI Target** — The VM compiles to WebAssembly: a WASI module for the command line, run under wasmtime, and a module for browsers and Node.js, with full access to the DOM when hosted in a page.
 - **Io↔JS Bridge** — Host integration on the browser target is bidirectional: Io can call JavaScript functions and JavaScript can call Io methods, replacing the native-addon model of earlier Io releases.
-- **Embeddable Core** — The VM ships as a single WebAssembly module under a BSD license, embeddable in any WASM host — browsers, Node.js, or native apps via wasmtime or wasmer.
+- **Embeddable Core** — The VM is BSD-licensed and embeds as WebAssembly: an npm package for browsers and Node.js, and a component with a typed interface that programs in other languages call through a runtime such as wasmtime.
 
 - [Live Interpreter](repl/index.html) — Try Io right now — the full VM compiled to WebAssembly, running in your browser.
 - [npm Package](https://www.npmjs.com/package/@iolanguage/io) — npm install @iolanguage/io — run Io from JavaScript in Node and browsers, with Promises, coroutines and actors.
@@ -329,11 +329,11 @@ It's also possible to pause and resume an object. See the concurrency methods of
 
 ## Continuations
 
-Because evaluation state lives in heap-allocated frames rather than on the C stack, Io supports first-class continuations. `callcc` captures the current computation — its frame chain and local state — as a first-class object that can be stored, invoked later, or even serialized and resumed in another process.
+Because evaluation state lives in heap-allocated frames rather than on the C stack, the VM can support first-class continuations. `callcc` copies the current computation — its frame chain and local state — into a first-class object that can be stored, invoked later, or copied to be invoked more than once.
 
-The same property also makes it possible to model resumable exceptions: a handler can choose to resume the computation at the point of the raise, rather than unwinding past it, enabling Smalltalk- or Common-Lisp-style condition systems.
+The same property is what makes resumable exceptions possible: a handler installed with `withHandler` can supply a value at the point of a `signal`, and the computation carries on from there rather than unwinding. See Resumable Exceptions under Control Flow.
 
-Because `callcc` is easy to misuse, it is not exposed in the top-level Lobby. It is available where needed through the VM's reflective interface.
+`callcc` is left out of the default build, because a continuation invoked late can jump back past cleanup code and leave exception handlers in a wrong state. Building the VM with `-DIO_CALLCC` adds it.
 
 
 ---
@@ -620,16 +620,26 @@ MyErrorType := Error clone
 
 ### Resumable Exceptions
 
-Because evaluation state lives in heap-allocated frames, the frame that raised an exception is still a live, inspectable object when a handler runs. A handler can choose to *resume* the computation at the point of the raise — returning a value in place of the exception — instead of unwinding past it. This enables Smalltalk- or Common-Lisp-style condition handling where the handler decides whether to retry, substitute a value, or abort.
+`raise` unwinds: control leaves the point of the raise for good. `signal` is its resumable counterpart. A handler installed with `withHandler` is called while the signalling code is still in place, and the value it supplies becomes the value of the `signal` expression, so the computation carries on from there:
+
+```io
+result := withHandler(Exception,
+    block(e, resume, resume invoke(42)),
+    Exception signal("need a value") + 1
+)
+result println  // 43
+```
+
+A `signal` that no handler takes behaves as a `raise`. This is the resuming half of Smalltalk- or Common-Lisp-style condition handling; there are no named restarts.
 
 
 
 
 ## Continuations
 
-The iterative evaluator makes first-class continuations straightforward: `callcc` snapshots the current frame chain as an ordinary Io object. That object can be stored, invoked later, or — because it's just a graph of Io values — serialized and resumed in another process.
+The iterative evaluator makes first-class continuations straightforward: `callcc` copies the current frame chain into an ordinary Io object, a Continuation. That object can be stored, invoked later, or copied to be invoked more than once.
 
-`callcc` is not exposed in the top-level Lobby because it's easy to misuse. Where continuations are needed, they're reachable through the VM's reflective interface.
+`callcc` is left out of the default build, because a continuation invoked late can jump back past cleanup code and leave exception handlers in a wrong state. Building the VM with `-DIO_CALLCC` adds it.
 
 
 ---
@@ -659,7 +669,7 @@ In Io, all values are objects (of which, anything can change at runtime, includi
 
 ## Getting Started
 
-Io is distributed as a single WebAssembly module (`io_static.wasm`) that runs under any WASM host — [wasmtime](https://wasmtime.dev), Node.js, or a browser. Source and build instructions live at [github.com/IoLanguage/io](https://github.com/IoLanguage/io).
+Io is distributed as WebAssembly: `io_static.wasm` runs from the command line under [wasmtime](https://wasmtime.dev), and the `@iolanguage/io` npm package runs in Node.js and browsers. Source and build instructions live at [github.com/IoLanguage/io](https://github.com/IoLanguage/io).
 
 
 
@@ -2076,7 +2086,7 @@ Running:
 wasmtime --dir=. build/bin/io_static
 ```
 
-will open the Io interpreter prompt. The same binary can also be invoked under Node.js, or loaded into a browser REPL that talks to the VM through the Io↔JavaScript bridge.
+will open the Io interpreter prompt. The browser REPL runs the same VM from a separate build, `io_browser.wasm`, which talks to the page through the Io↔JavaScript bridge.
 
 You can evaluate code by entering it directly. Example:
 
@@ -3110,16 +3120,26 @@ MyErrorType := Error clone
 
 ### Resumable Exceptions
 
-Because evaluation state lives in heap-allocated frames, the frame that raised an exception is still a live, inspectable object when a handler runs. A handler can choose to *resume* the computation at the point of the raise — returning a value in place of the exception — instead of unwinding past it. This enables Smalltalk- or Common-Lisp-style condition handling where the handler decides whether to retry, substitute a value, or abort.
+`raise` unwinds: control leaves the point of the raise for good. `signal` is its resumable counterpart. A handler installed with `withHandler` is called while the signalling code is still in place, and the value it supplies becomes the value of the `signal` expression, so the computation carries on from there:
+
+```
+result := withHandler(Exception,
+    block(e, resume, resume invoke(42)),
+    Exception signal("need a value") + 1
+)
+result println  // 43
+```
+
+A `signal` that no handler takes behaves as a `raise`. This is the resuming half of Smalltalk- or Common-Lisp-style condition handling; there are no named restarts.
 
 
 
 
 ## Continuations
 
-The iterative evaluator makes first-class continuations straightforward: `callcc` snapshots the current frame chain as an ordinary Io object. That object can be stored, invoked later, or — because it's just a graph of Io values — serialized and resumed in another process.
+The iterative evaluator makes first-class continuations straightforward: `callcc` copies the current frame chain into an ordinary Io object, a Continuation. That object can be stored, invoked later, or copied to be invoked more than once.
 
-`callcc` is not exposed in the top-level Lobby because it's easy to misuse. Where continuations are needed, they're reachable through the VM's reflective interface.
+`callcc` is left out of the default build, because a continuation invoked late can jump back past cleanup code and leave exception handlers in a wrong state. Building the VM with `-DIO_CALLCC` adds it.
 
 
 
@@ -3661,7 +3681,7 @@ asUCS4
 
 ## Embedding
 
-On the default WASM target, the "embedding" surface is a single WebAssembly module: a host (wasmtime, Node.js, a browser) loads `io_static.wasm`, imports its few WASI functions, and drives it by feeding source strings or messages. The Io↔JavaScript bridge on browser/Node hosts plays the role that native addons and direct C embedding played in earlier Io releases.
+On the WASM target, a host embeds Io by loading a WebAssembly module and sending it source strings or messages. There are two such modules. In browsers and Node.js it is `io_browser.wasm` (the `@iolanguage/io` npm package), where the Io↔JavaScript bridge plays the role that native addons and direct C embedding played in earlier Io releases. For other languages it is `io_embed.wasm`, a WebAssembly component with a typed interface, loaded with a component runtime such as wasmtime. `io_static.wasm` is the command-line program, not an embedding interface.
 
 The C-level embedding API described below still reflects how the VM is structured internally, and is accurate if you build the VM as a plain C library rather than a WASM module. Use it as a reference for the shape of the API and the relationship between `IoState`, coroutines, and Io objects.
 
@@ -4188,7 +4208,7 @@ Parsing produces a tree of `IoMessage` nodes, each holding a `name` symbol, an a
 
 Then `IoMessage_opShuffle.c` rewrites the tree by operator precedence using the table in `libs/iovm/io/OperatorTable.io`. After shuffling, an expression like `1 + 2 × 3` has become `1 +(2 ×(3))` — the same tree shape you'd get from an explicit method call.
 
-Because messages are first-class objects, the shuffle is just tree rewriting on live data. Programs can read, rewrite, and evaluate messages the same way. This is what makes `if`, `while`, `for`, and `method` implementable in Io itself rather than as compiler built-ins.
+Because messages are first-class objects, the shuffle is just tree rewriting on live data. Programs can read, rewrite, and evaluate messages the same way. This is what lets `if`, `while`, `for`, and `method` be ordinary messages rather than compiler built-ins.
 
 ## Evaluation
 
@@ -4224,7 +4244,7 @@ if  while  loop  for  callcc  method  block
 foreach  reverseForeach  foreachLine
 ```
 
-The iterative evaluator checks for these by name in two places in `IoState_iterative.c` and skips pre-evaluation. The method then evaluates its argument messages explicitly with the evaluator APIs.
+Each of these is a CFunction tagged with an `isLazyArgs` flag when the VM starts (`IoState_markLazyArgsCFunctions_` in `IoState.c`). The eval loop checks the flag on the function a message resolves to, at every activation, and skips pre-evaluation; the function then evaluates the argument messages it wants. The flag is on the function, not the name, so an alias (`elseif := getSlot("if")`) behaves the same, and a slot of one of these names that holds something else is treated as what it holds. The control-flow ones also run as states of the eval loop rather than as nested C calls, which is what lets a loop body switch coroutines.
 
 ## The Standard Library
 
@@ -5548,7 +5568,7 @@ Rough scorecard against the current interpreter on the [micro set](/bench/): a m
 
 ## The Suspension Problem
 
-Coroutines, `callcc`, and resumable exceptions are where both JIT stories get uncomfortable, because the optimization that makes calls fast — using the host's native stack — is the same one that makes suspension expensive. The current interpreter is near-optimal on this axis: a coroutine switch is a couple of pointer swaps and `callcc` capture is O(1), because frames already live on the heap. The [bench suite](/bench/) tracks this directly (`coroutineSwitches` in the micro set, `cheapconcurrency` in the program set) so neither path can regress it silently.
+Coroutines, `callcc`, and resumable exceptions are where both JIT stories get uncomfortable, because the optimization that makes calls fast — using the host's native stack — is the same one that makes suspension expensive. The current interpreter is near-optimal on this axis: a coroutine switch is a couple of pointer swaps, and `callcc` capture copies the frame chain (a cost in proportion to its depth) with no native stack to unwind, because frames already live on the heap. The [bench suite](/bench/) tracks this directly (`coroutineSwitches` in the micro set, `cheapconcurrency` in the program set) so neither path can regress it silently.
 
 The options, per path:
 
@@ -5580,11 +5600,11 @@ A **C-stackless** evaluator moves all evaluation state into heap-allocated *fram
 
 ### Why it matters
 
-- **First-class continuations** — `callcc` becomes a simple matter of snapshotting the frame chain. No `makecontext`, no copying raw C stack bytes, no fragile reassembly. Continuations become ordinary Io objects that can be stored and invoked later.
+- **First-class continuations** — `callcc` becomes a simple matter of snapshotting the frame chain. No `makecontext`, no copying raw C stack bytes, no fragile reassembly. Continuations become ordinary Io objects that can be stored and invoked later. `callcc` is a build option (`-DIO_CALLCC`), off by default.
 - **Portable coroutines** — switching coroutines is just swapping which frame chain the eval loop is running. No platform-specific assembly, no ucontext, no fibers. The same C code works on macOS, Linux, Windows, ARM64, and WASM.
 - **Tail-call optimization** — reusing the current frame instead of pushing a new one is trivial when frames are explicit heap objects. Deep tail-recursive Io programs no longer blow the host stack.
 - **Robust exception unwinding** — raising an exception becomes a loop that pops frames until a handler is found. No `longjmp` hopping over C code that expected to run cleanup, and no reliance on C++-style unwinding.
-- **Resumable exceptions** — because the raising frame is a live, inspectable object, a handler can choose to *resume* the computation at the point of the raise instead of unwinding past it. This lets you model Smalltalk- or Common-Lisp-style condition systems where the handler decides whether to retry, substitute a value, or abort.
+- **Resumable exceptions** — because the raising frame is a live, inspectable object, a handler can choose to *resume* the computation at the point of a `signal` (the resumable counterpart to `raise`) instead of unwinding past it. This lets you model Smalltalk- or Common-Lisp-style condition systems where the handler decides whether to retry, substitute a value, or abort.
 - **Serializable execution state** — the full active computation — frame chain, local slots, pending messages — is a reachable graph of Io objects. It can be serialized to disk or sent over the network, then deserialized and resumed in another process, letting a running task migrate hosts, checkpoint and recover, or survive a VM restart.
 - **WASM compatibility** — WebAssembly intentionally hides the native call stack, which makes classical coroutine implementations impossible. A C-stackless design ports cleanly because it never depended on the C stack in the first place.
 - **Introspection and debugging** — the entire call stack is a reachable chain of Io objects. A debugger can walk it, print it, modify it, or resume from any point, without needing to reach into native memory.
@@ -6246,12 +6266,12 @@ Running Io in the browser via WebAssembly.
 
 Historically the Io VM was a native C binary with a per-platform build matrix (macOS, Linux, Windows, BSD), platform-specific coroutine assembly, and a native addon model that compiled C extensions against the host toolchain. That model works, but every new platform multiplies the work: new assembly for coroutines, new build recipes, new binary artifacts, new ways for addons to break.
 
-Compiling the VM to **WebAssembly** collapses that matrix to a single portable module. The same `io_static.wasm` runs under [wasmtime](https://wasmtime.dev), Node.js, and directly in the browser, with no platform-specific code paths in the VM itself.
+Compiling the VM to **WebAssembly** collapses that matrix. The command-line build, `io_static.wasm`, runs under [wasmtime](https://wasmtime.dev) on any platform, and the browser build, `io_browser.wasm`, runs in browsers and Node.js. Both compile the same VM source, with no platform-specific code paths in the VM itself.
 
 ### Why it matters
 
-- **One binary, every host** — a single WASM module replaces the per-OS and per-architecture build matrix. No cross-compilation toolchains, no CI jobs for each target, no separate releases. If your environment has a WASM runtime, it can run Io.
-- **Runs in the browser** — the same VM that runs on the command line loads as a script tag. Io programs get direct access to the DOM, `fetch`, Web Audio, WebGL — any capability the host page exposes — without a separate “web Io” fork.
+- **No per-platform builds** — a WASM module replaces the per-OS and per-architecture build matrix. No cross-compilation toolchains, no CI jobs for each target, no separate releases. If your environment has a WASM runtime, it can run Io.
+- **Runs in the browser** — the same VM that runs on the command line loads as an ES module. Io programs get direct access to the DOM, `fetch`, Web Audio, WebGL — any capability the host page exposes — without a separate “web Io” fork.
 - **Bidirectional Io&harr;JavaScript bridge** — the old native-addon model is replaced by a symmetric bridge: Io can call any JavaScript function and receive JS objects as Io values; JavaScript can call Io methods and pass JS values as arguments. One mechanism replaces what used to require a per-library C addon.
 - **Access to the JavaScript ecosystem** — through the bridge, Io programs can reach the roughly two million packages on npm and every Web API the browser exposes. The classic Io distribution shipped a few dozen hand-written addons covering networking, databases, graphics, crypto, and serialization; the JS ecosystem already covers all of those, plus machine learning, 3D rendering, audio synthesis, protocol implementations, cloud SDKs, and much more — without anyone writing a line of binding code. Io inherits decades of JavaScript library work as a side effect of the port.
 - **Embeddable by design** — a WASM module is an embeddable artifact. Native apps can host Io through wasmtime or wasmer; server-side JS can host it through Node; the browser hosts it directly. Embedding no longer means linking C libraries and matching ABIs.
@@ -6284,72 +6304,94 @@ Source: /docs/Technical%20Notes/WASM/Browser%20Target/
 
 # Browser Target
 
-Io runs in the browser as a WebAssembly module. The browser build compiles the full VM into a WASM reactor module that JS loads and drives via exported functions.
+Io runs in browsers and in Node.js as a WebAssembly module, `io_browser.wasm`, loaded and driven by a JavaScript module. It is a separate build from the command-line VM (`io_static`, a WASI program run under wasmtime). Both compile the same VM source; the browser build has no `main()` and adds the Io↔JavaScript bridge.
+
+This page describes how the build is put together. For the JavaScript API, with examples, see [`browser/README.md`](https://github.com/IoLanguage/io/blob/master/browser/README.md). The module is on npm as [`@iolanguage/io`](https://www.npmjs.com/package/@iolanguage/io).
 
 ## Building
 
 ```bash
-make browser        # build browser/io_browser.wasm
-make serve          # serve REPL at http://localhost:8000
-make check-browser  # run headless Playwright tests
+make browser             # build browser/io_browser.wasm
+make serve               # serve the REPL at http://localhost:8000
+make check-browser-node  # test the JS module in Node
+make check-browser       # that, plus browser/test.html in headless Chromium
 ```
 
-Requires [wasi-sdk](https://github.com/WebAssembly/wasi-sdk) for cross-compilation and [Node.js](https://nodejs.org/) + Playwright for headless tests.
+Requires [wasi-sdk](https://github.com/WebAssembly/wasi-sdk) to compile, [Node.js](https://nodejs.org/) for the tests, and Playwright for the Chromium test.
 
 ## Architecture
 
 ```
-┌──────────────────────────────────────────────┐
-│  Browser (JS)                                │
-│                                              │
-│  src/ (ES module)                            │
-│  ├── WASI shim (fd_write, clock, etc.)       │
-│  ├── DOM handle table (Map<int, Element>)    │
-│  ├── DOM bridge functions (dom namespace)    │
-│  ├── WASM loader (Io.load / io.eval)         │
-│  └── REPL UI wiring                          │
-│                                              │
-│  ┌────────────────────────────────────────┐  │
-│  │  WebAssembly (io_browser.wasm)         │  │
-│  │                                        │  │
-│  │  io_browser.c — init, eval, I/O        │  │
-│  │  io_dom.c    — DOM/Element protos      │  │
-│  │  iovm/*      — full Io VM              │  │
-│  └────────────────────────────────────────┘  │
-└──────────────────────────────────────────────┘
+┌────────────────────────────────────────────────┐
+│  Browser or Node (JS)                          │
+│                                                │
+│  browser/src/ (ES module, no DOM dependency)   │
+│  ├── vm.js         class Io: load, eval, call  │
+│  ├── bridge.js     calls from Io into JS       │
+│  ├── proxy.js      JS proxies for Io objects   │
+│  ├── serialize.js  values across the bridge    │
+│  └── wasi.js       WASI shim                   │
+│                                                │
+│  ┌──────────────────────────────────────────┐  │
+│  │  WebAssembly (io_browser.wasm)           │  │
+│  │                                          │  │
+│  │  io_browser.c     init, eval, scheduler  │  │
+│  │  io_js_bridge.c   JSObject, handles      │  │
+│  │  io_future.c      JS Promises in Io      │  │
+│  │  iovm/*           the Io VM              │  │
+│  └──────────────────────────────────────────┘  │
+└────────────────────────────────────────────────┘
 ```
 
-The WASM module is built with `-mexec-model=reactor` (no `main()`). JS calls exported functions:
+The module is built with `-mexec-model=reactor`: it doesn't run a `main()` and exit, it exports functions that JS calls again and again. Each `Io.load()` instantiates the module once, so a page can run several independent VMs.
 
 | Export | Purpose |
 |--------|---------|
-| `io_init()` | Initialize the Io VM (call once) |
-| `io_get_input_buf()` | Pointer to 64KB input buffer |
-| `io_eval_input()` | Evaluate code written to input buffer |
-| `io_get_output()` | Pointer to output string |
-| `io_get_output_len()` | Length of output |
+| `io_init()` | Create the Io VM (called once) |
+| `io_abi_version()` | A number the JS module checks, so a wasm file from another version is refused |
+| `io_reserve_input(size)` | Make room for that much source code; returns where to write it |
+| `io_eval_input()` | Evaluate the code in the input buffer |
+| `io_get_output()`, `io_get_output_len()` | What Io printed |
+| `io_tick()` | Run the coroutines that are ready, for one time slice |
+| `io_next_wake_ms()` | When `io_tick` should next be called |
+| `io_set_time_slice_ms(ms)` | The longest Io runs before returning to JS |
+| `io_interrupt()`, `io_interrupt_background()` | Stop the eval in progress, or a background coroutine that never waits |
+| `io_has_exited()`, `io_exit_code()` | Whether Io called `System exit`, and with what code |
+
+The bridge adds exports of its own for sending messages to Io objects and for the buffer values cross in. They are listed in [`agents/wasm/Bridge.md`](https://github.com/IoLanguage/io/blob/master/agents/wasm/Bridge.md).
+
+## Buffers
+
+Source code and bridge values are written into buffers inside the module's memory. Both grow to fit: `io_reserve_input` and the bridge's `io_bridge_reserve` enlarge them on request, so neither the code given to `eval` nor a value crossing the bridge has a size limit. (Both were once fixed at 64 KiB.)
+
+## Scheduling
+
+Io never blocks the JS thread. An eval that waits (on `wait`, a JS Promise, or an actor's future) returns to JS with its coroutines parked. The JS module then asks `io_next_wake_ms()` when the next one is due and sets a timer for `io_tick()`, which runs whatever is ready. A Promise that settles, or a call from JS, also wakes the VM. Coroutines and actors therefore keep running between evals.
+
+With a time slice set, code that never waits is paused when the slice runs out and continued from a timer, so the page stays responsive and `io.interrupt()` can stop it. The design is described in [`agents/wasm/subplans/Async.md`](https://github.com/IoLanguage/io/blob/master/agents/wasm/subplans/Async.md).
 
 ## WASI Shim
 
-The browser has no filesystem or OS. `io.js` provides a minimal WASI shim:
+The module still imports WASI functions, because the VM is compiled against wasi-libc. `src/wasi.js` supplies only what the VM calls:
 
-- **stdout/stderr** — captured to a JS string
-- **clock** — `performance.now()` in nanoseconds
-- **filesystem** — all path operations return `ENOTCAPABLE`
-- **proc_exit** — throws a JS Error
-- **random** — `crypto.getRandomValues()`
+- **stdout/stderr**: collected as text; Io's own printing goes through the VM's print callback into the output buffer
+- **clock**: `performance.now()`
+- **random**: the host's `crypto` random source
+- **filesystem**: none; opening a path fails
+- **proc_exit**: ends that VM, not the page or the Node process
 
 ## Files
 
 | File | Purpose |
 |------|---------|
-| `browser/io_browser.c` | Reactor entry point: init, eval, output capture |
-| `browser/io_dom.c` | DOM and Element proto implementation |
-| `browser/io_dom.h` | Header for DOM protos |
-| `browser/io.js` | WASI shim, DOM bridge, WASM loader, REPL UI |
-| `browser/index.html` | REPL page |
-| `browser/test.html` | Automated test page |
-| `browser/run_tests.mjs` | Headless Playwright test runner |
+| `browser/io_browser.c` | The module's entry points: init, eval, output, the scheduler tick |
+| `browser/io_js_bridge.c`, `.h` | The `JS` object and `JSObject` proto, value serialization, handle tables |
+| `browser/io_future.c`, `.h` | JS Promises as Io futures |
+| `browser/src/` | The JS module (see the diagram above) |
+| `browser/npm/` | The `@iolanguage/io` package: `package.json`, README, types |
+| `browser/repl/repl.js`, `browser/index.html` | The REPL |
+| `browser/test/vm.test.mjs` | Node tests for the module |
+| `browser/test.html`, `browser/run_tests.mjs` | The page tests and their headless Chromium runner |
 
 
 ---
@@ -6515,132 +6557,134 @@ Source: /docs/Technical%20Notes/WASM/DOM%20Interop/
 
 # DOM Interop
 
-Io code running in the browser can query, create, and manipulate HTML elements through the `DOM` object and `Element` instances.
+Io code running in a page reaches the DOM through the Io↔JavaScript bridge. There are no DOM-specific bindings: the `JS` object stands for JavaScript's `globalThis`, and every element, event and Web API is an ordinary JS object that Io sends messages to. (An earlier build had its own `DOM` and `Element` objects. The bridge replaced them.)
 
 ## Quick Start
 
 ```io
-// Get the page body
-body := DOM body
-body tagName println   // ==> BODY
+// The page body
+body := JS document body
+body tagName println                    // BODY
 
 // Create and attach an element
-div := DOM createElement("div")
-div setTextContent("Hello from Io!")
-div setStyle("color", "blue")
-div addClassName("greeting")
+div := JS document createElement("div")
+div set("textContent", "Hello from Io!")
+div style setProperty("color", "blue")
+div classList add("greeting")
 body appendChild(div)
 
-// Query existing elements
-el := DOM getElementById("myId")
+// Find an element and change it
+el := JS document getElementById("myId")
 el setAttribute("data-count", "42")
-el getAttribute("data-count") println  // ==> 42
-
-// Chaining (setters return self)
-DOM createElement("p") setTextContent("chained") setStyle("font-weight", "bold")
+el getAttribute("data-count") println   // 42
 ```
 
-## DOM Object
+## How a message becomes a JS operation
 
-The `DOM` singleton provides document-level queries and element creation.
+A JS object in Io is a `JSObject`. A message it doesn't understand itself is forwarded to JavaScript:
 
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `querySelector(selector)` | Element or nil | First element matching CSS selector |
-| `querySelectorAll(selector)` | List of Elements | All elements matching CSS selector |
-| `getElementById(id)` | Element or nil | Element with given id attribute |
-| `createElement(tagName)` | Element | Create a new detached element |
-| `body` | Element | The document body |
+| Io | JavaScript | Notes |
+|----|------------|-------|
+| `el tagName` | `el.tagName` | No arguments: read the property |
+| `el click` | `el.click()` | No arguments and the property is a function: call it |
+| `el setAttribute("id", "demo")` | `el.setAttribute("id", "demo")` | With arguments: call the method |
+| `el set("textContent", "hi")` | `el.textContent = "hi"` | Set a property; returns the object |
+| `el get("onclick")` | `el.onclick` | Read a property and never call it |
+| `nodes at(0)` | `nodes[0]` | Index |
+| `fn call(1, 2)` | `fn(1, 2)` | Call a function object |
+
+Two cases need `get`:
+
+- **A property that holds a function you want, not its result.** `JS Array` calls `Array()` and answers an empty list. `JS get("Array")` answers the function, so `JS get("Array") from(nodes)` calls `Array.from`.
+- **A name Io already answers.** A `JSObject` is an Io object, so `type`, `clone`, `print` and the other slots every Io object has are not forwarded. `event type` answers `"JSObject"`; `event get("type")` answers `"click"`.
+
+## Values
+
+- Numbers, strings, booleans, `nil`/`null`, Lists and arrays, and Maps are copied across. Everything else, including every DOM node, crosses by reference: Io holds a `JSObject` for it, and the same node always compares equal.
+- A lookup that finds nothing answers `nil`: `JS document querySelector("h7") isNil` is `true`.
+- An error thrown by JS is an Io exception, which `try` catches. Its error text starts with `JS error: `.
+
+A `NodeList` or `HTMLCollection` is a JS object, not an array, so it arrives by reference. Read it with `length` and `at`, or copy it into an Io List:
 
 ```io
-DOM querySelector("h1") textContent println
-DOM querySelectorAll("li") foreach(el, el textContent println)
-DOM getElementById("app") setInnerHTML("<p>replaced</p>")
+items := JS document querySelectorAll("li")
+items length println
+items at(0) textContent println
+
+JS get("Array") from(items) foreach(el, el textContent println)
 ```
 
-## Element Object
-
-Element wraps a DOM element handle. Methods fall into three categories: content, attributes, and tree manipulation.
-
-### Content
-
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `tagName` | Sequence | Tag name (e.g. "DIV", "SPAN") |
-| `textContent` | Sequence | Text content of element and descendants |
-| `setTextContent(text)` | self | Set text content |
-| `innerHTML` | Sequence | HTML markup of children |
-| `setInnerHTML(html)` | self | Set inner HTML |
-
-### Attributes & Style
-
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `getAttribute(name)` | Sequence or nil | Get attribute value |
-| `setAttribute(name, value)` | self | Set attribute |
-| `removeAttribute(name)` | self | Remove attribute |
-| `getStyle(property)` | Sequence | Get inline style property |
-| `setStyle(property, value)` | self | Set inline style property |
-| `addClassName(name)` | self | Add CSS class |
-| `removeClassName(name)` | self | Remove CSS class |
-| `hasClassName(name)` | true/false | Check for CSS class |
+Building a tree:
 
 ```io
-el := DOM createElement("div")
-el setAttribute("id", "demo")
-el setStyle("background-color", "#eee")
-el addClassName("card")
-el hasClassName("card") println  // ==> true
-```
-
-### Tree Manipulation
-
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `appendChild(child)` | self | Append a child element |
-| `remove` | self | Remove element from its parent |
-| `children` | List of Elements | Direct child elements |
-
-```io
-list := DOM createElement("ul")
+ul := JS document createElement("ul")
 3 repeat(i,
-    li := DOM createElement("li")
-    li setTextContent("Item " .. (i + 1) asString)
-    list appendChild(li)
+    li := JS document createElement("li")
+    li set("textContent", "Item " .. (i + 1))
+    ul appendChild(li)
 )
-DOM body appendChild(list)
-list children size println  // ==> 3
+JS document body appendChild(ul)
+ul children length println   // 3
 ```
+
+## Events and callbacks
+
+An Io block passed to JavaScript arrives there as a function. Calling it runs the block:
+
+```io
+button := JS document createElement("button")
+button set("textContent", "Click me")
+button addEventListener("click", block(event,
+    writeln("clicked: ", event get("type"), " on ", event target tagName)
+))
+JS document body appendChild(button)
+
+JS setTimeout(block("fired!" println), 100)
+```
+
+The handler runs inside the browser's event dispatch, as a JS handler would, so `event preventDefault` works when it is sent during the handler. What a handler may do when it needs to wait is described in [`browser/README.md`](https://github.com/IoLanguage/io/blob/master/browser/README.md).
+
+## Promises: fetch and other async APIs
+
+A JS Promise arrives in Io as a future. `await` waits for it without blocking the page, and other coroutines run meanwhile:
+
+```io
+response := JS fetch("data.json") await
+response status println
+text := response text await
+```
+
+A rejected Promise raises an Io exception at the `await`.
 
 ## Architecture
 
-### Handle Table
+### Handles
 
-JS maintains a `Map<int, Element>`. WASM C code only sees integer handles (ints stored as the Element object's data pointer). Handle 0 means null/not found and maps to `nil` in Io.
+Neither side holds a pointer into the other. JS keeps a table from integers to JS values; an Io `JSObject` holds one of those integers. Io keeps a table from integers to Io objects; a JS proxy for an Io object (a block passed as a callback, for example) holds one of those.
 
 ```
-Io code           C (WASM)              JS
-─────────        ──────────           ──────
-DOM body    →    dom_getBody()    →   registerHandle(document.body) → 7
-el tagName  →    dom_getTagName(7) →  handles.get(7).tagName → "BODY"
+Io code              C (WASM)                    JS
+─────────           ──────────                  ──────
+JS document body →  js_call(global, "document") → handle 7
+                    js_call(7, "body")          → handle 8
+el tagName       →  js_call(8, "tagName")       → "BODY" (copied)
 ```
 
-### String Passing
+### Garbage collection
 
-- **C→JS**: `(pointer, length)` pairs. JS reads UTF-8 from WASM linear memory.
-- **JS→C**: JS writes into a C-exported 64KB buffer (`dom_buf`), null-terminates, returns length. C reads the buffer as a C string.
+When Io's collector frees a `JSObject`, its handle is released and JS can collect the value. When JS collects a proxy for an Io object, a `FinalizationRegistry` releases the Io handle. Io objects that JS still refers to are roots for Io's collector.
 
-### GC Integration
+### Buffer
 
-When the Io garbage collector frees an Element object, the Element's `freeFunc` calls `dom_release(handle)`, which removes the entry from the JS handle map. This prevents the JS-side Map from growing without bound.
+Values cross in a buffer inside the WebAssembly memory that grows to fit, so strings and lists have no size limit.
 
-## Limitations
+The wire format, the handle tables and the full list of imports and exports are in [`agents/wasm/Bridge.md`](https://github.com/IoLanguage/io/blob/master/agents/wasm/Bridge.md).
 
-- **Max 256 results** from `querySelectorAll`, `children` (fixed-size buffer on stack)
-- **Max 64KB** per string transfer (shared buffer size)
-- **No events** — event listeners are deferred to a future phase
-- **No fetch/async** — network requests are deferred to a future phase
-- **Inline styles only** — `getStyle`/`setStyle` operate on `element.style`, not computed styles
+## Limits
+
+- **JS iterators are not walked for you.** They arrive by reference. Convert on the JS side (`JS get("Array") from(x)`) to get an Io List.
+- **A call from Io to JS takes at most 32 arguments.**
+- **Every access crosses the bridge.** A loop that touches the DOM thousands of times pays for each crossing; where that matters, do the loop in a JS function made with `jsfunction("...")` and call it once.
 
 
 ---
@@ -7058,7 +7102,7 @@ Every object is a prototype. There are no classes, no distinction between instan
 
 Concurrency is built around actors and futures rather than threads. Any object can receive `asyncSend` or `futureSend` messages and run its own coroutine; futures are transparent (they become their result when touched) and the VM detects deadlocks by walking the future graph.
 
-The evaluator is stackless — execution runs on a heap-allocated frame state machine instead of the C stack — enabling first-class continuations (`callcc`), portable coroutines without platform-specific assembly, and robust exception unwinding without `setjmp`/`longjmp`.
+The evaluator is stackless — execution runs on a heap-allocated frame state machine instead of the C stack — enabling portable coroutines without platform-specific assembly, tail-call optimization, and robust exception unwinding without `setjmp`/`longjmp`. First-class continuations (`callcc`) are a build option, off by default.
 
 ## Is Io production-ready?
 
@@ -7070,15 +7114,15 @@ The new WASM target (and the stackless evaluator it is built on) is not yet well
 
 JavaScript has classes, `new`, statements, keywords, and a sharp distinction between primitives and objects. Io has none of these. Inheritance is differential — clones share their proto's slots until written — and multiple inheritance falls out naturally because every object carries a list of protos.
 
-Control flow is not built in. In Io, `if`, `while`, and `for` are regular methods written in Io itself, made possible because messages receive their arguments as unevaluated message trees.
+Control flow has no syntax of its own. In Io, `if`, `while`, and `for` are ordinary messages: a method can take its arguments as unevaluated message trees and decide which to evaluate. The built-in ones are primitives written in C, and a program can define others of its own in Io.
 
 Concurrency is coroutine-based rather than callback- or `async`/`await`-based. There is no function coloring — any method can yield, and any object can be sent asynchronously with `@` (futures) or `@@` (fire-and-forget). Code that waits on a future reads like straight-line code; there is no separate async function type or await keyword to propagate through call sites.
 
-The evaluator is stackless — execution runs on heap-allocated frames rather than the C stack — so Io also has first-class continuations (`callcc`), something JavaScript does not expose at all.
+The evaluator is stackless — execution runs on heap-allocated frames rather than the C stack — so a computation can be captured as a first-class continuation (`callcc`), something JavaScript does not expose at all. `callcc` is a build option, off by default.
 
 ## Why a WASM/WASI target?
 
-WebAssembly gives Io a single portable binary that runs under wasmtime, Node.js, or a browser — without platform-specific build matrices, coroutine assembly, or native addons. Hosting Io in a browser unlocks direct DOM access, and the bidirectional Io↔JavaScript bridge replaces the old native-addon model with something that works the same everywhere the host does.
+WebAssembly gives Io portable binaries without platform-specific build matrices, coroutine assembly, or native addons: one build runs from the command line under wasmtime, another in browsers and Node.js. Hosting Io in a browser unlocks direct DOM access, and the bidirectional Io↔JavaScript bridge replaces the old native-addon model with something that works the same everywhere the host does.
 
 ## Can Io still embed in a C or native application?
 
