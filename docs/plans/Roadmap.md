@@ -169,9 +169,9 @@ started 2026-12-13, see "Order of work" at the end of the item):
       message, since any message makes it wait: a raw look at its
       slots from C.
     - A failed Future that JS ignores is an unhandled rejection, which
-      ends a Node process by default. Claude's recommendation, not
-      separately agreed: follow JS and don't hide it; a handler whose
-      result nobody wants uses `asyncSend`.
+      ends a Node process by default. Claude's recommendation: follow
+      JS and don't hide it; a handler whose result nobody wants uses
+      `asyncSend`. Agreed "for now" on 2026-12-13 (below).
     - A Promise handed back to Io should arrive as the Io Future it
       was made from, as an Io object's proxy does.
   - **`io.asyncCall` always returns a JS Promise at once, never a
@@ -222,13 +222,29 @@ started 2026-12-13, see "Order of work" at the end of the item):
   - **`proxy.call(a, b)` stays the Io message `call`** ("ok for now",
     2026-12-09), where a JS function's `call` would take `a` as `this`.
 
+  - **An Io block that JS calls follows the synchronous rule too, and
+    a failed Future that JS ignores is left to JS** (2026-12-13, to
+    the two questions the bridge step was waiting on: "On 4, let's say
+    yes for now. But eventually it would be nice if we supported
+    promises somehow.").
+    - A block used as an event handler that waits works today (JS gets
+      `null`) and will raise. The replacement is an object with `call`
+      that queues the work on itself, or a block that returns a Future,
+      which JS receives as a Promise.
+    - A failed Io Future that reached JS as a Promise and that nothing
+      in JS handles is an unhandled rejection, which ends a Node
+      process by default. A handler whose result nobody wants uses
+      `asyncSend`.
+    - "For now", and the wish that follows it, mean this is not the
+      last word. Claude's reading of the wish, not confirmed: a block
+      that JS calls and that comes to a wait could hand JS a Promise
+      at that point and carry on when the wait ends, as a JS `async`
+      function does, so that the same block works whether or not it
+      waits. Not designed. What it would have to settle: JS code that
+      wanted a value at once gets a Promise only on the calls that
+      happen to wait.
+
   Proposed by Claude, not yet agreed:
-  - **An Io block that JS calls follows the synchronous rule too.**
-    With Futures crossing as Promises (decided above) the rule needs no
-    exception, and Claude reads Steve's yes of 2026-12-11 as covering
-    this, but he has not said so in words. The cost: a block used as an
-    event handler that waits works today (JS gets `null`) and would
-    raise. The replacement is an object with `call`.
   - **One protocol for both kinds of Io Future**, the actor `Future` and
     the `JSFuture` (state, label, a way for the holder to fail it, a
     timeout), drawing on the Promise category in strvct that Steve
@@ -442,11 +458,9 @@ started 2026-12-13, see "Order of work" at the end of the item):
      timeout and cancel on both kinds of Future. Decided in principle;
      the names are open.
   4. The bridge: an Io Future crossing to JS as a Promise, `asyncCall`
-     as an actor send, the synchronous rule and its error text. It
-     waits on two answers from Steve (2026-12-13: "I'll think about
-     4"): whether an Io block that JS calls follows the synchronous
-     rule, and whether a failed Future that JS ignores is left to end
-     a Node process. Steps 3 and 4 can be done in either order.
+     as an actor send, the synchronous rule and its error text. The
+     two answers it waited on came on 2026-12-13 (above). Steps 3 and
+     4 can be done in either order.
   5. README, `index.d.ts`, `agents/wasm/subplans/Async.md`, release
      notes.
 
