@@ -36,13 +36,25 @@ this VM is.
    That single idle point is the WASI 0.3 seam: under 0.3 it awaits a host
    future instead of sleeping.
 
-3. **Dead-ancestor walk in the eval loop** (`IoState_iterative.c`, empty-frame
-   handler). When a coroutine finishes, the eval loop resumes its
-   `parentCoroutine`. Timer wakeups let a coroutine outlive the coroutine
-   that started it, so the walk now skips dead ancestors (no saved frames)
-   to find the nearest resumable one. Without this, a finishing coroutine
-   whose starter already finished hit the `nestedEvalDepth > 0` early-return
-   and stranded every parked coroutine.
+3. **Where control goes when a coroutine finishes** (`IoState_iterative.c`,
+   empty-frame handler; changed 2026-12-13). In order:
+   - to the coroutine that ran it with `run` (which `try` uses) and is
+     parked in that call;
+   - to the coroutine whose `resume` last switched to it, if that one is
+     still parked in that `resume`. Its `resume` answers nil, and `yield`
+     and `pause` then carry on with the run queue, so the finish does not
+     wake them;
+   - a coroutine that C started with an eval loop of its own (the main
+     coroutine, the one a script runs in, the browser's scheduler tick)
+     ends that loop instead.
+
+   Before this it went to `parentCoroutine`, the coroutine that first
+   started it, wherever that one was by then: on the run queue after a
+   `yield`, in a `wait`, in a `try` whose body was waiting. That made a
+   `try` return before its body had finished and left run-queue entries
+   behind. The older rule is still there as the last resort, with its walk
+   past dead ancestors (no saved frames): timer wakeups let a coroutine
+   outlive the coroutine that started it.
 
 ## The browser already works this way (November 2026)
 
@@ -57,8 +69,10 @@ a locals object that something still refers to is no longer recycled.
 
 ## VM contracts to preserve (learned the hard way)
 
-- **Spurious wakeups are normal.** A finished child coroutine resumes its
-  parent directly, bypassing the scheduler. Anything that parks a coroutine
+- **Spurious wakeups can still happen.** A coroutine finishing no longer
+  causes one (see 3 above), but `pause` returns whenever anything resumes
+  the coroutine (`resume`, `resumeLater`), not only the thing it was
+  waiting for. Anything that parks a coroutine
   must use condition-variable semantics: loop, re-check the condition
   (deadline, future resolved, …), re-park if unsatisfied. `Object wait` does
   this; a future `awaitHostFuture` must too.

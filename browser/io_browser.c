@@ -667,6 +667,9 @@ static void run_scheduler(int canSlice) {
 	fd->cachedTarget = scheduler;
 	fd->state = FRAME_STATE_START;
 
+	// This function's loop below is the eval loop it runs in
+	CORO_DATA(sched)->ownsEvalLoop = 1;
+
 	tick_sched = sched;
 	tick_can_slice = canSlice;
 	slice_end = Date_SecondsFrom1970ToNow() + slice_seconds;

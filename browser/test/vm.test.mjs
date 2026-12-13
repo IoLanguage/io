@@ -886,6 +886,34 @@ test("a wait that is refused leaves the coroutines as they were", async () => {
 	vm.dispose();
 });
 
+test("a coroutine that finishes hands control to the run queue, not to the one that started it", async () => {
+	const vm = await Io.load();
+
+	// The eval's yield starts the coroutine, which finishes. Control went
+	// straight back to the eval with its entry still on the run queue, and
+	// that entry resumed it while the try's body was waiting: the try
+	// returned nil and the exception was lost.
+	assert.deepEqual(await vm.eval('coroDoLater(1); yield; e := try(wait(0.02); Exception raise("after the wait")); e ?error'),
+		{ status: 0, output: "==> after the wait\n" });
+
+	// The coroutine finishes while the eval is inside the try
+	assert.deepEqual(await vm.eval('c := coroFor(wait(0.02); 1); Scheduler yieldingCoros atInsert(0, c); yield; e := try(wait(0.06); Exception raise("after the wait")); e ?error'),
+		{ status: 0, output: "==> after the wait\n" });
+
+	// yield gives every coroutine that is queued a turn
+	assert.deepEqual(await vm.eval('s := Sequence clone; a := coroFor(s appendSeq("a")); b := coroFor(s appendSeq("b")); Scheduler yieldingCoros append(a); Scheduler yieldingCoros append(b); yield; s asString'),
+		{ status: 0, output: "==> ab\n" });
+
+	// pause is ended by resumeLater, not by another coroutine finishing
+	assert.deepEqual(await vm.eval('s := Sequence clone; me := Coroutine currentCoroutine; a := coroFor(s appendSeq("a")); b := coroFor(wait(0.02); s appendSeq("b"); me resumeLater); Scheduler yieldingCoros append(a); Scheduler yieldingCoros append(b); me pause; s asString'),
+		{ status: 0, output: "==> ab\n" });
+
+	// In a call from JS
+	await vm.eval('T := Object clone; T after := method(coroDoLater(1); yield; e := try(wait(0.02); Exception raise("after the wait")); e ?error)');
+	assert.equal(await vm.call(vm.lobby.T(), "after"), "after the wait");
+	vm.dispose();
+});
+
 test("an Io block handed to JS can be called with apply and bind", async () => {
 	await io.eval("Lobby heard := list(); Lobby hear := block(a, b, heard append(a + b); a + b)");
 	const hear = io.lobby.getSlot("hear");
