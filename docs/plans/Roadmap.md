@@ -297,6 +297,16 @@ started 2026-12-13, see "Order of work" at the end of the item):
       waiting for this one to end": the VM sets it on a coroutine
       first switched to from another's `yield` or `pause`. `try` now
       also records `tryCaller`, which does mean that.
+    - **Also found: a message could start while the handler for the
+      one before it was still waiting** (fixed 2026-12-13, same
+      branch). `actorRun` takes an empty queue to mean the actor's
+      coroutine is paused between messages, and wakes it. A failed
+      message was taken off the queue before `handleActorException`
+      was sent, so a message arriving while the handler waited woke
+      the coroutine out of the handler and ran first. Seen with the
+      handler run inside `try`, as #590 has it; master was not tried.
+      The message now stays first in the queue until its handler has
+      finished.
     - **Open, Claude's notes, not agreed.** The exception is a plain
       `Exception` with a fixed start to its text; a proto of its own
       would let code tell it from other failures, and belongs with

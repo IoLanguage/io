@@ -320,14 +320,17 @@ Object do(
 		loop(
 			while(future := actorQueue first,
 				// The message in hand, for actorFailed if this coroutine is
-				// ended. It stays first in the queue until it is settled.
+				// ended. It stays first in the queue until it is settled
+				// and, if it failed, the handler has finished: actorRun
+				// takes an empty queue to mean this coroutine is paused
+				// below, and would wake it out of a handler that waits.
 				coro setSlot("actorFuture", future)
 				r := nil
 				e := try(r := self actorPerform(future))
 				if(e, future setError(e), future setResult(getSlot("r")))
+				if(e, self actorReport(e, future))
 				actorQueue removeFirst
 				coro setSlot("actorFuture", nil)
-				if(e, self actorReport(e, future))
 				if(actorQueue first, yield)
 			)
 
