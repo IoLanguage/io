@@ -496,6 +496,32 @@ started 2026-12-13, see "Order of work" at the end of the item):
     the one that started it" under "Recently done" for the rule that
     was built.
 
+  Found on 2026-12-13 while merging steps 2 and 4 (Claude's, told to
+  Steve that day; not fixed):
+  - **A time slice can end partway through the Scheduler's own
+    bookkeeping.** With a time slice set (browser and Node only), the
+    host parks whichever coroutine has used up the slice, wherever it
+    is. `yield` and `pause` are protected from that (`hostNoSlice`);
+    a `wait` is not until it reaches its `pause`. A coroutine parked
+    inside `Scheduler addTimerAt`, where it walks `timers` to find
+    its place, comes back to a list that another coroutine's `wait`
+    has changed, and raises "nil does not respond to 'at'" or "index
+    out of bounds". The coroutine ends there and the error is
+    printed.
+    - Seen once in CI (PR #592), as a failure of the Node test
+      "background code that never waits is reported, and stopped only
+      when asked". On a machine made busy (40 copies of that test at
+      once on 18 cores) it failed in 9 of 160 runs on master with
+      step 1, 12 of 160 with step 2 added, and 14 of 160 with steps 2
+      and 4 and the deadlock check. So those did not bring it; how
+      far back it goes was not looked at. With 10 copies at once or
+      fewer, no failure in 46 runs.
+    - When that test fails its VM is never disposed, and the Node
+      process does not exit: the CI job ran until it was cancelled.
+    - The likely fix (Claude's, not agreed): the Scheduler methods
+      that change `timers` and the run queue get the protection
+      `yield` and `pause` have.
+
   Order of work (Claude's suggestion, put to Steve on 2026-12-12; he
   said to start building that day):
   1. **Built 2026-12-13** (see "Actor Futures that can fail" under
