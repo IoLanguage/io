@@ -27,9 +27,11 @@ io.lobby.double(21);   // 42
 await io.eval('JS Math sqrt(16)');                     // "==> 4\n"
 await io.eval('JS fetch("/data.json") await json await');
 
-// Send a message and wait for the answer, however long the Io code waits
-await io.eval('slowDouble := method(x, wait(0.1); x * 2)');
-await io.call(io.lobby, "slowDouble", 21);   // 42
+// Send a message. A plain call returns the result; asyncCall returns a
+// Promise, and its Io code may wait
+await io.eval('double := method(x, x * 2); slowDouble := method(x, wait(0.1); x * 2)');
+io.lobby.double(21);                               // 42
+await io.asyncCall(io.lobby, "slowDouble", 21);    // 42
 
 // Output printed by Io callbacks run later (timers, event handlers)
 io.onOutput(text => console.log(text));
@@ -39,7 +41,9 @@ await io.eval('JS setTimeout(block("tick" println), 100)');
 - `eval` resolves to `{ status, output }`: status 0 on success, 1 on an Io exception, -1 if the VM couldn't run the code. Evals run one at a time, in call order.
 - `io.eval(code, { onOutput: text => ... })` also delivers the eval's output as it is produced, for code that runs or waits a long time. The pieces add up to `output`.
 - `io.lobby` is a proxy for the Lobby: setting a property sets a slot, calling a method sends a message.
-- `io.call(target, name, ...args)` returns a Promise for the result of sending an Io object a message. Where `io.lobby.name(...)` returns `null` as soon as the Io code waits, this resolves when the code has finished. Calls run as coroutines of their own, so several can be in progress at once. What they print goes to `onOutput`. New and lightly used so far.
+- `io.lobby.name(...)` returns what the Io code returns, and the code may not wait: a wait in it raises an Io exception, which reaches JS as an `IoError` if the Io code doesn't catch it. (In `2026.12.09` and earlier the call returned `null` at the wait.)
+- `io.asyncCall(target, name, ...args)` returns a Promise for the result, and the Io code may wait. It is an actor send, `target futureSend(name(args))` in Io: calls to one Io object run one after the other, and calls to different objects overlap. It always returns a Promise and never throws; the Promise rejects with an `IoError` if the code raises. What a call prints goes to `onOutput`. `io.call` is the old name. New and lightly used so far.
+- An Io Future (what `obj futureSend(msg)` returns) reaches JS as a Promise, as a JS Promise reaches Io as a Future. A method that needs to wait can return one from a plain call.
 - An Io exception from a call or a send is thrown as an `IoError` (also exported): `message` is the error text, `backtrace` is what Io prints for it, the error and the calls that led to it, and `ioError` is the Io Exception object.
 - Values of any size cross between Io and JS, and source of any size can be given to `eval`. Text with characters outside ASCII crosses intact in both directions.
 - Each `Io.load()` makes an independent VM.
@@ -60,7 +64,7 @@ await io.eval('a := Worker futureSend(job(1)); b := Worker futureSend(job(2)); (
 await io.eval('coroDoLater(loop(wait(1); "tick" println))');   // runs on; output goes to onOutput
 ```
 
-An Io block that JS calls from the event loop (an event handler, a timer callback) can wait as well. Code can't wait where its caller needs the result immediately, such as a block JS calls synchronously during an Io call; that raises an Io exception.
+An Io block that JS calls (an event handler, a timer callback) is a plain call and may not wait; waiting there raises an Io exception. A handler that needs to wait queues the work, `Handler call := method(event, self asyncSend(clicked(event)); nil)`, or returns a Future. The repository's `browser/README.md` has more.
 
 ## Loading the wasm
 

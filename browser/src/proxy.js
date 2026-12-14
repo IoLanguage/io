@@ -26,7 +26,7 @@ export function makeIoProxy(vm, ioHandle) {
 		get(target, prop) {
 			if (prop === "__ioHandle") return target.__ioHandle;
 			// Not a thenable: a Promise resolved with a proxy (the result
-			// of an async function, or of io.call) would otherwise send the
+			// of an async function, or of io.asyncCall) would otherwise send the
 			// Io object `then` and wait on it. To send an Io object the
 			// message `then`, use io.send.
 			if (prop === "then") return undefined;
@@ -66,7 +66,7 @@ export function makeIoProxy(vm, ioHandle) {
 }
 
 // Write the arguments and the message name to the bridge buffer and call
-// io_send or io_start. Returns the status and what Io left in the buffer.
+// io_send. Returns the status and what Io left in the buffer.
 function send(vm, exportName, ioHandle, messageName, args) {
 	if (!vm.wasm) throw new Error("Io VM not loaded");
 
@@ -126,11 +126,4 @@ export function ioSend(vm, ioHandle, messageName, ...args) {
 	const sent = send(vm, "io_send", ioHandle, messageName, args);
 	if (sent.status !== 0) throw sendFailed(vm, sent, true);
 	return sent.reply.value;
-}
-
-// Send a message that nothing waits on: it runs as a coroutine of its own
-// and JS gets nothing back (see io_start, and Io.call, which uses it).
-export function ioStart(vm, ioHandle, messageName, ...args) {
-	const sent = send(vm, "io_start", ioHandle, messageName, args);
-	if (sent.status !== 0) throw sendFailed(vm, sent, false);
 }

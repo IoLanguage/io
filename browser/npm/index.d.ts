@@ -65,30 +65,44 @@ export class Io {
 
 	/**
 	 * The Lobby as a JS proxy: setting a property sets a slot, calling a
-	 * method sends a message and returns what the Io code returns (null if
-	 * the code waits; use `call` to wait for it). An Io exception is thrown
-	 * as an `IoError`. A proxy's `then` is undefined, so that a Promise can
-	 * resolve to one, and its `apply` and `bind` are a JS function's, so that
-	 * an Io block works as a callback wherever JS calls one.
+	 * method sends a message and returns what the Io code returns. The code
+	 * may not wait: a wait in it raises an Io exception, which is thrown here
+	 * as an `IoError` if the Io code doesn't catch it (use `asyncCall` for
+	 * code that waits). A result that is an Io Future, which is what
+	 * `obj futureSend(msg)` returns, arrives as a Promise. A proxy's `then`
+	 * is undefined, so that a Promise can resolve to one, and its `apply` and
+	 * `bind` are a JS function's, so that an Io block works as a callback
+	 * wherever JS calls one.
 	 */
 	readonly lobby: any;
 
 	/**
-	 * Send a message to an Io object (a proxy, such as `io.lobby`) and wait
-	 * for the answer. Resolves with what the Io code returns once it has
-	 * finished, including code that waits (on `wait`, a JS Promise, an actor
-	 * future). Rejects with an `IoError` if the code raises, and with an
-	 * `Error` if the VM exits or is disposed first. Each call runs as a
-	 * coroutine of its own, so several can be in progress at once, alongside
-	 * an eval. What a call prints goes to `onOutput` listeners, or into the
-	 * output of an eval running at the time.
+	 * Send a message to an Io object (a proxy, such as `io.lobby`) and
+	 * return a Promise for the answer. The Io code may wait (on `wait`, a JS
+	 * Promise, an actor future). Resolves with what it returns once it has
+	 * finished. Rejects with an `IoError` if the code raises, and with an
+	 * `Error` if the call can't be made or the VM exits or is disposed
+	 * first; it never throws.
+	 *
+	 * It is an actor send, `target futureSend(name(args))` in Io: calls to
+	 * one Io object run one after the other, in the order they were made,
+	 * and calls to different objects overlap. What a call prints goes to
+	 * `onOutput` listeners, or into the output of an eval running at the
+	 * time.
+	 */
+	asyncCall(target: any, messageName: string, ...args: unknown[]): Promise<unknown>;
+
+	/**
+	 * The old name of `asyncCall`. Two calls to the same Io object no longer
+	 * run at the same time, as they did under this name.
+	 * @deprecated Use `asyncCall`.
 	 */
 	call(target: any, messageName: string, ...args: unknown[]): Promise<unknown>;
 
 	/**
-	 * Send a message to the Io object behind a handle (`proxy.__ioHandle`).
-	 * If the Io code waits, this returns null and the code finishes later.
-	 * An Io exception is thrown as an `IoError`.
+	 * Send a message to the Io object behind a handle (`proxy.__ioHandle`)
+	 * and return what the Io code returns. The code may not wait, as for a
+	 * call through a proxy. An Io exception is thrown as an `IoError`.
 	 */
 	send(handle: number, messageName: string, ...args: unknown[]): unknown;
 

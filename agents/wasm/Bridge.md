@@ -282,7 +282,22 @@ Synchronous JS functions return their result directly. No Future wrapping.
 
 ### JS calling Io
 
-The bridge runs the Io handler and returns whatever it returns. A handler called from the JS event loop runs as its own coroutine: if it waits (`wait`, a Promise, an actor future), JS gets `null` straight away and the handler finishes in later scheduler ticks. A handler JS calls synchronously during an Io call (`array map(block(...))`) must finish before it returns; waiting there raises an Io exception. Long-running work belongs in a coroutine that yields: the scheduler gives coroutines 10 ms slices between returns to the JS event loop.
+The bridge runs the Io handler and returns whatever it returns. JS is waiting for that value, so the handler may not wait (since 2026-12-13; before that a handler called from the JS event loop returned `null` at its first wait and finished in later ticks). A wait or a switch to another coroutine raises an Io exception at that point, which the handler can catch and which is thrown in JS as an `IoError` if it doesn't. This holds for a handler called from the JS event loop, which runs as a coroutine of its own (`io_browser_send`; `Scheduler hostInSyncCall` is true in it and in anything it is waiting on through a `try`), and for one JS calls during an Io call (`array map(block(...))`), which runs nested on the caller's coroutine.
+
+A handler that needs to wait returns an Io Future, which JS receives as a Promise (next section), or queues the work on an actor and returns. `io.asyncCall(target, name, ...args)` does the first for any message: it is a plain call of `Scheduler hostAsyncCall`, which does `target actorSend(message)` and returns the Future.
+
+### Io Futures as JS Promises
+
+The mirror of a JS Promise arriving in Io as a `JSFuture`. Built 2026-12-13 (`io_js_bridge.c`, "Io Futures as JS Promises").
+
+- **What crosses as a Promise:** an actor `Future` (Actor.io), and the `FutureProxy` that `futureSend` returns for as long as it has no result. The C code tells them by their slots, without sending a message, since any message to such a proxy waits. A proxy that has its result has become that value and crosses as the value.
+- **Making it:** the first time a Future crosses, `js_new_promise(ioHandle)` makes the Promise and returns its JS handle, which the Future keeps in its `hostPromise` slot as a `JSObject`. It is written to the buffer as `TYPE_JSREF`, so the wire format has no new type. The same Promise is sent each time.
+- **Settling it:** the browser build wraps `Future wakeWaiters`, so that a Future with a `hostPromise` runs `hostSettle` when it settles. That calls `Scheduler hostSettlePromise`, which writes the values to the buffer and calls `js_settle_promise(promiseHandle, how, argc)`: resolved with the result; rejected with the exception's message, backtrace and the exception, from which JS makes an `IoError`; or rejected because the result can't cross. A Future that has already settled when it first crosses is settled by a coroutine queued for the next tick (`io_browser_run_later`), since the buffer is being written at the time.
+- **Going back:** JS keeps, for each such Promise, a handle to the Io object that crossed. Handed back to Io before it settles, the Promise is written as `TYPE_IOREF` and arrives as that object. A `JSFuture` handed back to JS is written as `TYPE_JSREF` with its Promise's handle and arrives as the Promise.
+- **Letting go:** when the Promise settles, JS releases the Io handle and Io sets `hostPromise` to nil, which frees the JS handle when the `JSObject` is collected. Until then each side holds the other, so a Future that never settles is never collected.
+- **Failures:** the browser build's `handleActorException` does not print a failed message whose Future has a `hostPromise`: the Promise rejects, and an unhandled rejection is JS's to deal with (Node ends the process by default). On `System exit` or `dispose` every such Promise rejects; those that `asyncCall` did not return are marked as handled first, since JS may never have looked at them.
+
+Long-running work belongs in a coroutine that yields: the scheduler gives coroutines 10 ms slices between returns to the JS event loop.
 
 ---
 
@@ -374,6 +389,9 @@ if (IoJSBridge_markIoHandlesFunc) IoJSBridge_markIoHandlesFunc();
 | `js_typeof` | `(handle, buf, sz) -> int` | Write typeof string |
 | `js_get_global` | `() -> int` | Handle for globalThis |
 | `js_release` | `(h) -> void` | Release JS handle |
+| `js_watch_promise` | `(promise_handle, future_io_handle) -> void` | Call `io_resolve_future` or `io_reject_future` when a JS Promise settles |
+| `js_new_promise` | `(io_handle) -> int` | Make the Promise that stands for an Io Future; returns its handle |
+| `js_settle_promise` | `(promise_handle, how, argc) -> void` | Settle that Promise (values in bridge_buf) |
 
 ### Exports (WASM provides to JS)
 
@@ -383,8 +401,7 @@ if (IoJSBridge_markIoHandlesFunc) IoJSBridge_markIoHandlesFunc();
 | `io_get_bridge_buf_size` | Its size now |
 | `io_bridge_reserve` | Make room for a value JS is about to write; returns the buffer |
 | `io_send` | Send message to Io object (args in bridge_buf) |
-| `io_start` | The same, run as a coroutine nothing waits on (`io.call` in JS is built on it) |
-| `io_abi_version` | A number that must equal the JS module's `ABI_VERSION` |
+| `io_abi_version` | A number that must equal the JS module's `ABI_VERSION` (3 since 2026-12-13: `io_start` went, the two Promise imports came) |
 | `io_release` | Release Io handle |
 | `io_get_lobby_handle` | Get handle to Io lobby |
 

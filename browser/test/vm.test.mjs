@@ -73,10 +73,12 @@ test("an exception that ends a coroutine nothing is waiting on is printed, once"
 	await vm.eval('boom := method(Exception raise("to JS")); slowBoom := method(wait(0.02); Exception raise("too late for JS")); nil');
 	assert.throws(() => vm.lobby.boom(), /to JS/);
 	assert.equal(printed, "");
-	// ...unless it waited, when JS already has nil
-	assert.equal(vm.lobby.slowBoom(), null);
+	// One that waits first: as a plain call the wait is the error, and as
+	// an asyncCall the Promise rejects. Neither is printed as well.
+	assert.throws(() => vm.lobby.slowBoom(), /can't wait/);
+	await assert.rejects(vm.asyncCall(vm.lobby, "slowBoom"), /too late for JS/);
 	await pause(100);
-	assert.equal(count(printed, /Exception: too late for JS/g), 1);
+	assert.equal(printed, "");
 	vm.dispose();
 });
 
@@ -172,21 +174,86 @@ test("a message chain sent to a pending Promise applies once", async () => {
 	assert.equal((await io.eval('JS laterWords split(" ") size')).output, "==> 3\n");
 });
 
-test("an Io callback run by JS can wait", async () => {
-	const seen = [];
-	const off = io.onOutput((text) => seen.push(text));
-	await io.eval('JS setTimeout(block(wait(0.03); "late" println), 5)');
-	await sleep(80);
-	off();
-	assert.deepEqual(seen, ["late\n"]);
+test("code that JS calls and waits for may not wait: the wait is an Io exception", async () => {
+	const vm = await Io.load();
+	let printed = "";
+	vm.onOutput((text) => (printed += text));
+	await vm.eval(`
+		Lobby slowDone := false
+		slowSet := method(wait(0.03); Lobby slowDone := true; 9)
+		caught := method(e := try(wait(0.03)); if(e, "caught: " .. e error, "waited"))
+		viaTry := method(try(yield) error)
+		viaFuture := method(JS later(1) await)
+		viaActor := method(f := Object clone futureSend(type); f size)
+		blk := block(wait(0.01); 1)
+		nil`);
+
+	// It used to return null at the wait and carry on later
+	assert.throws(() => vm.lobby.slowSet(), (e) => {
+		assert.equal(e.name, "IoError");
+		assert.match(e.message, /^can't wait or switch coroutines here: JS called this code and needs its result when the call returns\. Call it with io\.asyncCall, or have it return a Future/);
+		// where in the Io code
+		assert.match(e.backtrace, /Object wait/);
+		assert.match(e.backtrace, /slowSet/);
+		return true;
+	});
+	await sleep(60);
+	assert.equal((await vm.eval("slowDone")).output, "==> false\n");
+
+	// Io code can catch it, and carry on without waiting
+	assert.match(vm.lobby.caught(), /^caught: can't wait/);
+	// Every kind of wait: a yield (here in a try), a JS Promise, an actor's result
+	assert.match(vm.lobby.viaTry(), /^can't wait/);
+	assert.throws(() => vm.lobby.viaFuture(), /can't wait/);
+	assert.throws(() => vm.lobby.viaActor(), /can't wait/);
+	// An Io block called as a JS function is under the same rule
+	assert.throws(() => vm.lobby.getSlot("blk")(), /can't wait/);
+
+	// The VM is as it was: the same code can wait when called with asyncCall
+	assert.equal(await vm.asyncCall(vm.lobby, "slowSet"), 9);
+	assert.equal((await vm.eval("slowDone")).output, "==> true\n");
+	assert.equal(await vm.asyncCall(vm.lobby, "caught"), "waited");
+	assert.equal(await vm.asyncCall(vm.lobby, "viaFuture"), 1);
+	assert.equal(await vm.asyncCall(vm.lobby, "viaActor"), 6);
+	assert.equal(printed, "");
+	vm.dispose();
 });
 
-test("a JS call into Io that waits returns null and finishes later", async () => {
-	await io.eval("Lobby slowSet := method(wait(0.03); Lobby slowDone := true; 9); Lobby slowDone := false");
-	assert.equal(io.lobby.slowSet(), null);
-	assert.equal((await io.eval("slowDone")).output, "==> false\n");
-	await sleep(60);
-	assert.equal((await io.eval("slowDone")).output, "==> true\n");
+test("a handler that needs to wait queues the work, or returns a Future", async () => {
+	const vm = await Io.load();
+	let printed = "";
+	vm.onOutput((text) => (printed += text));
+	await vm.eval(`
+		// An object with call: JS calls it like a function, and it queues
+		// the work on itself
+		Handler := Object clone
+		Handler seen := list()
+		Handler clicked := method(event, wait(0.02); seen append(event); nil)
+		Handler call := method(event, self asyncSend(clicked(event)); nil)
+
+		// A block that returns a Future: JS gets a Promise
+		Worker := Object clone
+		Worker slow := method(x, wait(0.02); x * 2)
+		viaBlock := block(x, Worker futureSend(slow(x)))
+		nil`);
+
+	const emitter = new EventEmitter();
+	emitter.on("click", vm.lobby.getSlot("Handler"));
+	emitter.emit("click", "a");
+	emitter.emit("click", "b");
+	await sleep(120);
+	assert.equal((await vm.eval("Handler seen")).output, '==> list("a", "b")\n');
+
+	const promise = vm.lobby.getSlot("viaBlock")(21);
+	assert.ok(promise instanceof Promise);
+	assert.equal(await promise, 42);
+
+	// From a timer, as a JS callback
+	await vm.eval('JS setTimeout(block(Handler call("timer")), 5); nil');
+	await sleep(80);
+	assert.equal((await vm.eval("Handler seen last")).output, "==> timer\n");
+	assert.equal(printed, "");
+	vm.dispose();
 });
 
 test("an error in a background coroutine goes to onOutput", async () => {
@@ -727,9 +794,18 @@ test("call resolves with the result, when the Io code has finished", async () =>
 	assert.equal(await vm.call(vm.lobby, "viaPromise"), "settled");
 	// what it printed was delivered before the result
 	assert.equal(printed, "slow 1\n");
-	// several at once: they wait together
-	const start = Date.now();
+	// several at once to one object: an actor runs its messages one after
+	// the other, in the order they were sent
+	printed = "";
+	let start = Date.now();
 	assert.deepEqual(await Promise.all([1, 2, 3].map((n) => vm.call(vm.lobby, "slow", n))), [2, 4, 6]);
+	assert.ok(Date.now() - start >= 140);
+	assert.equal(printed, "slow 1\nslow 2\nslow 3\n");
+	// to different objects: they wait together
+	await vm.eval("Slow := Object clone; Slow slow := Lobby getSlot(\"slow\"); newSlow := method(Slow clone); nil");
+	const three = [vm.lobby.newSlow(), vm.lobby.newSlow(), vm.lobby.newSlow()];
+	start = Date.now();
+	assert.deepEqual(await Promise.all(three.map((o, i) => vm.call(o, "slow", i + 1))), [2, 4, 6]);
 	assert.ok(Date.now() - start < 140);
 	// an Io object comes back as a proxy, which can be a target in turn
 	const counter = await vm.call(vm.lobby, "makeCounter");
@@ -830,13 +906,11 @@ test("an actor stopped while it runs a message fails that message and goes on to
 		A := Object clone
 		A spin := method(loop(nil))
 		A hello := method("hello")
-		A viaQueue := method(name, self futureSend(perform(name asSymbol)) asString)
 		nil`);
 	const A = vm.lobby.A();
 
-	// JS calls Io; the Io method waits on the Future of a message it has
-	// queued on A, and that message never returns
-	const spinning = vm.call(A, "viaQueue", "spin");
+	// JS queues a message on A that never returns
+	const spinning = vm.asyncCall(A, "spin");
 	spinning.catch(() => {});
 	await pause(300);
 	assert.ok(vm.backgroundBusy > 0);
@@ -844,7 +918,7 @@ test("an actor stopped while it runs a message fails that message and goes on to
 	await assert.rejects(spinning, { name: "IoError", message: "interrupted" });
 	// The waiter was given the error, so it isn't printed as well
 	assert.equal(printed, "");
-	assert.equal(await vm.call(A, "viaQueue", "hello"), "hello");
+	assert.equal(await vm.asyncCall(A, "hello"), "hello");
 
 	// With nothing waiting on the message, the error is printed
 	await vm.eval("A asyncSend(spin); nil");
@@ -852,7 +926,7 @@ test("an actor stopped while it runs a message fails that message and goes on to
 	assert.equal(vm.interruptBackground(), true);
 	await pause(100);
 	assert.match(printed, /Exception: interrupted/);
-	assert.equal(await vm.call(A, "viaQueue", "hello"), "hello");
+	assert.equal(await vm.asyncCall(A, "hello"), "hello");
 	vm.dispose();
 });
 
@@ -898,7 +972,7 @@ test("dispose ends calls that are waiting", async () => {
 test("a wasm build that doesn't match the module is refused", async () => {
 	// The smallest module there is: no io_abi_version, as builds before it had none
 	const empty = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
-	await assert.rejects(Io.load({ wasm: empty }), /doesn't match the JS module \(its interface is version 1, the module's is 2\)/);
+	await assert.rejects(Io.load({ wasm: empty }), /doesn't match the JS module \(its interface is version 1, the module's is 3\)/);
 });
 
 test("a wait that is refused leaves the coroutines as they were", async () => {
@@ -948,6 +1022,168 @@ test("a coroutine that finishes hands control to the run queue, not to the one t
 	// In a call from JS
 	await vm.eval('T := Object clone; T after := method(coroDoLater(1); yield; e := try(wait(0.02); Exception raise("after the wait")); e ?error)');
 	assert.equal(await vm.call(vm.lobby.T(), "after"), "after the wait");
+	vm.dispose();
+});
+
+test("an Io Future reaches JS as a Promise", async () => {
+	const vm = await Io.load();
+	let printed = "";
+	vm.onOutput((text) => (printed += text));
+	globalThis.keep = (v) => { globalThis.kept = v; return v; };
+	globalThis.same = (a, b) => a === b;
+	await vm.eval(`
+		W := Object clone
+		W slow := method(x, wait(0.02); x * 2)
+		W fails := method(wait(0.01); Exception raise("no good"))
+		W thing := method(wait(0.01); W)
+		W chain := method(wait(0.01); W clone futureSend(slow(5)))
+		W cyc := method(l := list(1); l append(l); l)
+		newW := method(W clone)
+		pending := method(x, newW futureSend(slow(x)))
+		failing := method(newW futureSend(fails))
+		raw := method(x, newW actorSend(message(slow(4)), Lobby))
+		echo := method(v, getSlot("v"))
+		nil`);
+
+	// The proxy futureSend returns, while it has no result
+	const p = vm.lobby.pending(4);
+	assert.ok(p instanceof Promise);
+	assert.equal(await p, 8);
+	// The Future itself
+	assert.equal(await vm.lobby.raw(), 8);
+	// A result that is an Io object arrives as its proxy
+	const w = await vm.asyncCall(vm.lobby.newW(), "thing");
+	assert.equal(w.type(), "W");
+	// A result that is itself a Future is waited for, as JS does with a Promise
+	assert.equal(await vm.asyncCall(vm.lobby.newW(), "chain"), 10);
+
+	// One that fails rejects, with what a thrown IoError has
+	const failed = vm.lobby.failing();
+	assert.ok(failed instanceof Promise);
+	await assert.rejects(failed, (e) => {
+		assert.equal(e.name, "IoError");
+		assert.equal(e.message, "no good");
+		assert.equal(e.ioError.error(), "no good");
+		assert.match(e.backtrace, /Exception: no good/);
+		assert.match(e.backtrace, /fails/);
+		return true;
+	});
+	// The Promise has it, so Io does not print it as well
+	assert.equal(printed, "");
+	// A result that can't cross the bridge rejects too
+	await assert.rejects(vm.asyncCall(vm.lobby.newW(), "cyc"), /bridge error: the result can't be sent to JS/);
+
+	// It is the same Promise each time the Future crosses
+	assert.equal((await vm.eval("f := pending(1); list(JS same(f, f), JS keep(f) == f, f + 1)")).output, "==> list(true, true, 3)\n");
+	assert.equal(await globalThis.kept, 2);
+
+	// Handed back to Io before it settles, the Promise is the Io object it stands for
+	const q = vm.lobby.pending(3);
+	assert.equal(vm.lobby.echo(q), q);
+	// (the one kept earlier has settled: it is an ordinary Promise now, and
+	// arrives as the Io Future for a JS Promise)
+	assert.equal((await vm.eval("JS kept isReady")).output, "==> false\n");
+	globalThis.kept = q;
+	assert.equal((await vm.eval("k := JS kept; list(k type, k + 1, k type)")).output, '==> list("FutureProxy", 7, "Number")\n');
+
+	// One that has settled before it crosses: the Future gives a Promise that
+	// settles the same way, and the proxy has become its value
+	assert.equal((await vm.eval("g := pending(5); g + 0; Lobby settled := g; Lobby failedFuture := failing; try(failedFuture foo); nil")).status, 0);
+	assert.equal(vm.lobby.getSlot("settled"), 10);
+	const late = vm.lobby.getSlot("failedFuture");
+	assert.ok(late instanceof Promise);
+	await assert.rejects(late, { name: "IoError", message: "no good" });
+
+	// A JS Promise that Io was given goes back to JS as that Promise
+	const mine = new Promise((resolve) => setTimeout(() => resolve("mine"), 10));
+	assert.equal(vm.lobby.echo(mine), mine);
+	assert.equal(await vm.asyncCall(vm.lobby, "echo", mine), "mine");
+
+	// Nothing is kept once they have settled
+	await sleep(20);
+	assert.equal(vm.futures.size, 0);
+	assert.equal(printed, "");
+	delete globalThis.keep;
+	delete globalThis.kept;
+	delete globalThis.same;
+	vm.dispose();
+});
+
+test("asyncCall queues the message on the Io object, and always answers with a Promise", async () => {
+	const vm = await Io.load();
+	globalThis.loadCount = 0;
+	globalThis.loadValue = () => new Promise((resolve) => setTimeout(() => { globalThis.loadCount++; resolve("loaded"); }, 30));
+	await vm.eval(`
+		Cache := Object clone
+		Cache cached := nil
+		Cache value := method(if(cached isNil, self cached = JS loadValue await); cached)
+		quick := method(7)
+		nil`);
+
+	// A method that loads a value once and keeps it. Callers that arrive
+	// together wait in the object's queue, so the first one loads and the
+	// rest find the value there.
+	const cache = vm.lobby.Cache();
+	assert.deepEqual(await Promise.all([1, 2, 3, 4, 5].map(() => vm.asyncCall(cache, "value"))), Array(5).fill("loaded"));
+	assert.equal(globalThis.loadCount, 1);
+
+	// A Promise even when the method does not wait
+	const quick = vm.asyncCall(vm.lobby, "quick");
+	assert.ok(quick instanceof Promise);
+	assert.equal(await quick, 7);
+	// io.call is the old name
+	assert.equal(await vm.call(vm.lobby, "quick"), 7);
+
+	// A call that can't be made rejects; it does not throw
+	for (const target of [{}, "lobby", null, io.lobby]) {
+		const refused = vm.asyncCall(target, "quick");
+		assert.ok(refused instanceof Promise);
+		await assert.rejects(refused, TypeError);
+	}
+	// A message the object does not answer is an Io exception
+	await assert.rejects(vm.asyncCall(vm.lobby, "noSuchMessage"), { name: "IoError", message: /does not respond to 'noSuchMessage'/ });
+
+	// A Promise that JS never looked at is not an unhandled rejection when
+	// the VM is disposed; one that asyncCall returned rejects
+	await vm.eval("Slow := Object clone; Slow forever := method(wait(100)); viaFuture := method(Slow clone futureSend(forever)); nil");
+	vm.lobby.viaFuture();
+	const waiting = vm.asyncCall(vm.lobby.Slow(), "forever");
+	vm.dispose();
+	await assert.rejects(waiting, /Io VM disposed/);
+	const after = vm.asyncCall(cache, "value");
+	assert.ok(after instanceof Promise);
+	await assert.rejects(after, /Io VM not loaded/);
+	await sleep(10);
+	delete globalThis.loadCount;
+	delete globalThis.loadValue;
+});
+
+test("asyncCalls and Futures handed to JS leave nothing behind", async () => {
+	const vm = await Io.load();
+	const count = async (type) => Number((await vm.eval(
+		`Collector collect; n := 0; Collector allObjects foreach(o, if(getSlot("o") type == "${type}", n = n + 1)); n`)).output.slice(4));
+	await vm.eval("quick := method(7); W := Object clone; W slow := method(wait(0.001); 1); fails := method(Exception raise(\"no\")); viaFuture := method(W clone futureSend(slow)); nil");
+	const lobby = vm.lobby;
+	await vm.asyncCall(lobby, "quick");
+	const before = { futures: await count("Future"), coroutines: await count("Coroutine"), handles: vm.handles.map.size };
+
+	// More than the Io-side handle table starts with (1024 slots)
+	for (let i = 0; i < 1300; i++) await vm.asyncCall(lobby, "quick");
+	for (let i = 0; i < 100; i++) await lobby.viaFuture();
+	assert.equal(vm.futures.size, 0);
+
+	const after = { futures: await count("Future"), coroutines: await count("Coroutine"), handles: vm.handles.map.size };
+	assert.ok(after.futures - before.futures < 20, `Future objects grew from ${before.futures} to ${after.futures}`);
+	assert.ok(after.coroutines - before.coroutines < 20, `Coroutine objects grew from ${before.coroutines} to ${after.coroutines}`);
+	assert.ok(after.handles - before.handles < 20, `JS handles grew from ${before.handles} to ${after.handles}`);
+
+	// Ones that fail. (Each IoError holds its Io exception, and through it
+	// the coroutine that raised, until JS collects the error: so not the
+	// coroutine count here.)
+	for (let i = 0; i < 100; i++) await vm.asyncCall(lobby, "fails").catch(() => {});
+	assert.equal(vm.futures.size, 0);
+	const failed = await count("Future");
+	assert.ok(failed - after.futures < 20, `Future objects grew from ${after.futures} to ${failed}`);
 	vm.dispose();
 });
 
