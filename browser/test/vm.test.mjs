@@ -137,13 +137,13 @@ test("wait parks the eval without blocking JS", async () => {
 
 test("actor messages run and their futures resolve", async () => {
 	await io.eval("Counter := Object clone do(n := 0; add := method(x, n = n + x; n))");
-	assert.equal((await io.eval("f := Counter @add(5); f + 1")).output, "==> 6\n");
-	assert.equal((await io.eval("Counter @add(1) asString size")).output, "==> 1\n");
+	assert.equal((await io.eval("f := Counter futureSend(add(5)); f + 1")).output, "==> 6\n");
+	assert.equal((await io.eval("Counter futureSend(add(1)) asString size")).output, "==> 1\n");
 });
 
 test("an actor can wait and await while its caller waits on it", async () => {
 	await io.eval("Slow := Object clone do(twice := method(n, wait(0.02); JS later(n) await * 2))");
-	assert.equal((await io.eval("a := Slow @twice(5); b := Slow @twice(6); (a + 1) + (b + 1)")).output, "==> 24\n");
+	assert.equal((await io.eval("a := Slow futureSend(twice(5)); b := Slow futureSend(twice(6)); (a + 1) + (b + 1)")).output, "==> 24\n");
 });
 
 test("a background coroutine wakes on its timer with no eval running", async () => {
@@ -238,7 +238,7 @@ test("code run by evalArgAt, perform, do, lexicalDo, interpolate, init, repeat a
 		["A := Object clone do(init := method(wait(0.001); self v := 7; 99)); A clone v", "7"],
 		["o := Object clone; (o do(wait(0.001); x := 12)) x", "12"],
 		["n := 0; Object clone do(a := 1) foreachSlot(k, v, wait(0.001); n = n + 1); n", "1"],
-		["w := Object clone do(work := method(wait(0.001); 21)); list(1, 2) map(x, w @work + x)", "list(22, 23)"],
+		["w := Object clone do(work := method(wait(0.001); 21)); list(1, 2) map(x, w futureSend(work) + x)", "list(22, 23)"],
 		["n := 0; 3 repeat(wait(0.001); n = n + 1); n", "3"],
 		["n := 0; 3 repeat(i, wait(0.001); n = n + i); n", "3"],
 		["list(1, 5, 7, 2) select(v, wait(0.001); v > 3)", "list(5, 7)"],
@@ -250,7 +250,7 @@ test("code run by evalArgAt, perform, do, lexicalDo, interpolate, init, repeat a
 		['s := "n=#{wait(0.001); 5}" asMutable; s interpolateInPlace; s', "n=5"],
 		['list("ccc", "a", "bb") sortInPlace(wait(0.001); size)', 'list("a", "bb", "ccc")'],
 		// list(...) was an Io method that evaluated its arguments in a nested eval
-		["list(wait(0.001); 1, w @work + 1, 3)", "list(1, 22, 3)"],
+		["list(wait(0.001); 1, w futureSend(work) + 1, 3)", "list(1, 22, 3)"],
 		["list(list(wait(0.001); 4), 5)", "list(list(4), 5)"],
 	];
 	for (const [code, expected] of cases) {
@@ -816,6 +816,43 @@ test("with a time slice a long call gives JS a turn, and a runaway one can be st
 	assert.ok(vm.backgroundBusy > 0);
 	assert.equal(vm.interruptBackground(), true);
 	await assert.rejects(runaway, { name: "IoError", message: "interrupted" });
+	vm.dispose();
+});
+
+test("an actor stopped while it runs a message fails that message and goes on to the next", async () => {
+	// The object used to keep its ended coroutine: the stopped message's
+	// Future never settled, and no later message to the object was run.
+	const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	const vm = await Io.load({ timeSlice: 20 });
+	let printed = "";
+	vm.onOutput((text) => (printed += text));
+	await vm.eval(`
+		A := Object clone
+		A spin := method(loop(nil))
+		A hello := method("hello")
+		A viaQueue := method(name, self futureSend(perform(name asSymbol)) asString)
+		nil`);
+	const A = vm.lobby.A();
+
+	// JS calls Io; the Io method waits on the Future of a message it has
+	// queued on A, and that message never returns
+	const spinning = vm.call(A, "viaQueue", "spin");
+	spinning.catch(() => {});
+	await pause(300);
+	assert.ok(vm.backgroundBusy > 0);
+	assert.equal(vm.interruptBackground(), true);
+	await assert.rejects(spinning, { name: "IoError", message: "interrupted" });
+	// The waiter was given the error, so it isn't printed as well
+	assert.equal(printed, "");
+	assert.equal(await vm.call(A, "viaQueue", "hello"), "hello");
+
+	// With nothing waiting on the message, the error is printed
+	await vm.eval("A asyncSend(spin); nil");
+	await pause(300);
+	assert.equal(vm.interruptBackground(), true);
+	await pause(100);
+	assert.match(printed, /Exception: interrupted/);
+	assert.equal(await vm.call(A, "viaQueue", "hello"), "hello");
 	vm.dispose();
 });
 

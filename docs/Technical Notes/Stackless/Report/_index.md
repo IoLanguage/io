@@ -161,7 +161,7 @@ o := Object clone
 o work := method(
     for(i, 1, 5, i println; yield)
 )
-o @@work
+o asyncSend(work)
 for(i, 1, 5, yield)
 ```
 

@@ -35,6 +35,8 @@ FutureProxy := Object clone do(
 
 	_forward := method(
 		//_future writeln("FutureProxy forward ", call message)
+		// Raises here if the message failed: there is no result to become,
+		// so the proxy stays a proxy and raises each time it is touched.
 		_future waitOnResult
 		// Send only this message. The evaluator continues with the rest
 		// of the chain itself, so passing the whole chain would run it twice.
@@ -43,10 +45,29 @@ FutureProxy := Object clone do(
 )
 
 Future := Object clone do(
+	//metadoc Future category Core
+	/*metadoc Future description
+	What an actor message will answer. <tt>futureSend</tt> makes one for
+	the message it queues and returns a FutureProxy for it, which becomes
+	the result. The Future itself holds the outcome: a result, or the
+	exception that ended the message.
+	*/
 	newSlot("runTarget")
 	newSlot("runMessage")
 	newSlot("runLocals")
 	newSlot("waitingCoros")
+
+	//doc Future state Returns "pending", "resolved" or "rejected".
+	state := "pending"
+
+	//doc Future isReady Returns true once the message has finished, with a result or an error.
+	isReady := method(state != "pending")
+
+	//doc Future result Returns what the message answered, or nil if it has not finished or it failed.
+	result := nil
+
+	//doc Future error Returns the exception that ended the message, or nil.
+	error := nil
 
 	futureProxy := method(
 		self waitingCoros := List clone
@@ -54,18 +75,85 @@ Future := Object clone do(
 		proxy
 	)
 
+	/*doc Future setResult(aValue)
+	Settles the receiver with a result: its proxy becomes aValue and the
+	coroutines waiting on it are put back on the run queue. Does nothing
+	if the receiver is already settled. Returns self.
+	*/
 	setResult := method(r,
-		if(self hasSlot("proxy"),
-			proxy _become(getSlot("r"))
-			if(waitingCoros, waitingCoros foreach(resumeLater))
-			//notifyListeners(futureReady(self))
-		)
+		if(isReady, return self)
+		self setSlot("result", getSlot("r"))
+		self state := "resolved"
+		if(self hasLocalSlot("proxy"), proxy _become(getSlot("r")))
+		//notifyListeners(futureReady(self))
+		wakeWaiters
 	)
 
-	waitOnResult := method(
-		waitingCoros append(Scheduler currentCoroutine)
-		Scheduler currentCoroutine pause
+	/*doc Future setError(anException)
+	Settles the receiver as failed. The coroutines waiting on it are put
+	back on the run queue, and each has anException raised where it
+	waited, as does anything that waits later. Does nothing if the
+	receiver is already settled. Returns self.
+	*/
+	setError := method(e,
+		if(isReady, return self)
+		self error := e
+		self state := "rejected"
+		wakeWaiters
 	)
+
+	wakeWaiters := method(
+		if(waitingCoros,
+			waitingCoros foreach(resumeLater)
+			waitingCoros removeAll
+		)
+		self
+	)
+
+	/*doc Future waitOnResult
+	Pauses the current coroutine until the receiver is settled. Returns
+	the result, or raises the exception the message ended with.
+	*/
+	waitOnResult := method(
+		coro := Scheduler currentCoroutine
+		// Something other than this Future can resume the coroutine,
+		// so look again each time it runs
+		while(isReady not,
+			if(waitingCoros isNil, self waitingCoros := List clone)
+			waitingCoros appendIfAbsent(coro)
+			coro pause
+		)
+		if(error, error pass)
+		self getSlot("result")
+	)
+
+	// Call sites that have been told `@` or `@@` is deprecated
+	symbolWarnings := Map clone
+
+	/*doc Future warnAboutSymbol(aMessage, word)
+	Says, once for each place in the source, that the <tt>@</tt> or
+	<tt>@@</tt> message aMessage should be written with word
+	(<tt>futureSend</tt> or <tt>asyncSend</tt>).
+	*/
+	warnAboutSymbol := method(m, word,
+		site := m label .. ":" .. m lineNumber .. ":" .. m name
+		if(symbolWarnings hasKey(site), return self)
+		symbolWarnings atPut(site, true)
+		symbolWarning("Warning in " .. m label .. " line " .. m lineNumber ..
+			": '" .. m name .. "' is deprecated and will stop being an operator in a later release. Write obj " ..
+			word .. "(msg) in place of obj " .. m name .. "msg.")
+		self
+	)
+
+	// handleException for an actor's coroutine (see Object actorStart):
+	// self is the coroutine that has just been ended
+	actorCoroutineEnded := method(e,
+		self getSlot("runTarget") actorFailed(e, self actorFuture)
+		nil
+	)
+
+	//doc Future symbolWarning(text) Writes a deprecation warning to standard error.
+	symbolWarning := method(text, File standardError write(text, "\n"); self)
 )
 
 /*
@@ -104,68 +192,111 @@ Object do(
 	*/
 	pause := method(Coroutine currentCoroutine pause)
 
-  //doc Object actorRun Starts actor mode if not started already. Basically, sets actorProcessQueue for later execution.
+	//doc Object actorRun Starts actor mode if not started already. Basically, sets actorProcessQueue for later execution.
 	actorRun := method(
-		if(self hasLocalSlot("actorCoroutine"),
+		if(self hasLocalSlot("actorCoroutine") and(actorCoroutine isFinished not),
 			if(actorQueue size == 0, self actorCoroutine resumeLater)
 		,
-			self actorQueue := List clone
-			// need to yield in coroDo to allow future to be added to queue
-			//self actorCoroutine := self coroDo(yield; actorProcessQueue) // coroDo refs stack!
-			self actorCoroutine := Coroutine clone //setStackSize(20000)
-			actorCoroutine setSlot("runTarget", self)
-			actorCoroutine setSlot("runLocals", self)
-			actorCoroutine setSlot("runMessage", message(actorProcessQueue))
-			Coroutine yieldingCoros atInsert(0, actorCoroutine)
-			//Coroutine yieldingCoros append(actorCoroutine)
+			if(self hasLocalSlot("actorQueue") not, self actorQueue := List clone)
+			self actorStart
 		)
 	)
-  
-  //doc Object actorProcessQueue Processes each message in a queue, yielding between each message.
+
+	/*doc Object actorStart
+	Gives the receiver a new actor coroutine, first on the run queue.
+	Sent by actorRun, and when the coroutine before it has been ended.
+	*/
+	actorStart := method(
+		// need to yield in coroDo to allow future to be added to queue
+		//self actorCoroutine := self coroDo(yield; actorProcessQueue) // coroDo refs stack!
+		self actorCoroutine := Coroutine clone //setStackSize(20000)
+		actorCoroutine setSlot("runTarget", self)
+		actorCoroutine setSlot("runLocals", self)
+		actorCoroutine setSlot("runMessage", message(actorProcessQueue))
+		actorCoroutine setSlot("actorFuture", nil)
+		actorCoroutine setSlot("handleException", Future getSlot("actorCoroutineEnded"))
+		Coroutine yieldingCoros atInsert(0, actorCoroutine)
+		//Coroutine yieldingCoros append(actorCoroutine)
+		self
+	)
+
+	//doc Object actorProcessQueue Processes each message in a queue, yielding between each message.
 
 	actorProcessQueue := method(
 		//writeln(self type, "_", self uniqueId, " actorProcessQueue")
-
-		/*
-		if(Coroutine currentCoroutine isIdenticalTo(self actorCoroutine) not,
-			writeln("actorProcessQueue called from coro ", Coroutine currentCoroutine uniqueId, " instead of ", actorCoroutine uniqueId)
-			System exit
-		)
-		*/
+		coro := Coroutine currentCoroutine
 
 		loop(
 			while(future := actorQueue first,
-				e := try(
-					future setResult(
-						if(future runLocals,
-							self doMessage(future runMessage, future runLocals)
-						,
-							self doMessage(future runMessage)
-						)
-					)
-					//stopStatus(future setResult(self doMessage(future runMessage)))
-				)
+				// The message in hand, for actorFailed if this coroutine is
+				// ended. It stays first in the queue until it is settled.
+				coro setSlot("actorFuture", future)
+				r := nil
+				e := try(r := self actorPerform(future))
+				if(e, future setError(e), future setResult(getSlot("r")))
 				actorQueue removeFirst
-				if(e, handleActorException(e))
+				coro setSlot("actorFuture", nil)
+				if(e, self actorReport(e, future))
 				if(actorQueue first, yield)
 			)
 
-			/*
-			if(Coroutine currentCoroutine isIdenticalTo(self actorCoroutine) not,
-				writeln("actorProcessQueue1 called from coro ", Coroutine currentCoroutine uniqueId, " instead of ", self actorCoroutine uniqueId)
-				System exit
-			)
-			*/
-			self actorCoroutine pause
+			coro pause
 		)
 	)
-	
-	/*doc Object handleActorException(exception)
-	Callback for handling exceptions during asynchronous message processing.
-	<br/>
-	Default value: method(e, e showStack)
+
+	// Runs a queued message. A method of its own, so that a return in code
+	// the message carries ends here and not in actorProcessQueue.
+	actorPerform := method(future,
+		if(future runLocals,
+			self doMessage(future runMessage, future runLocals)
+		,
+			self doMessage(future runMessage)
+		)
+	)
+
+	// Sends handleActorException. If that raises, its exception is printed
+	// and the actor coroutine carries on with the queue.
+	actorReport := method(e, future,
+		e2 := try(handleActorException(e, future))
+		if(e2, e2 showStack)
+		self
+	)
+
+	/*doc Object actorFailed(anException, aFuture)
+	Sent when the receiver's actor coroutine has been ended by
+	anException, which is something other than a queued message raising:
+	a host that stops running code does this. aFuture is the message it
+	had in hand, or nil. If that message was not yet settled it fails
+	with the exception, and handleActorException is sent as for any
+	failed message; otherwise the exception is printed. A new coroutine
+	takes over the rest of the queue, so the receiver goes on answering
+	messages.
 	*/
-	handleActorException := method(e, e showStack)
+	actorFailed := method(e, future,
+		failed := false
+		if(future,
+			if(actorQueue first == future, actorQueue removeFirst)
+			if(future isReady not, future setError(e); failed = true)
+		)
+		if(self getSlot("actorCoroutine") == Coroutine currentCoroutine,
+			if(actorQueue isEmpty, self removeSlot("actorCoroutine"), self actorStart)
+		)
+		if(failed, self actorReport(e, future), e showStack)
+		self
+	)
+
+	/*doc Object handleActorException(exception, aFuture)
+	Sent to an actor when a message from its queue has raised. aFuture is
+	the Future of that message, which already holds the exception: a
+	coroutine waiting on the result has it raised where it waits.
+	<br/>
+	The default prints the stack when nothing can be waiting, which is a
+	message sent with asyncSend, and does nothing for one sent with
+	futureSend.
+	*/
+	handleActorException := method(e, future,
+		if(future isNil or(future hasLocalSlot("proxy") not), e showStack)
+	)
     
 	/*doc Object futureArgsAreCode(aMessage)
 	Returns true if the slot aMessage names on the receiver reads its
@@ -184,7 +315,7 @@ Object do(
 	Stores the message a future will run. Arguments are normally evaluated
 	now, in the sender. When the target reads its arguments as code (see
 	futureArgsAreCode), the message is kept as written and run later with
-	the sender as its context, so <tt>list @select(x, x > 1)</tt> works.
+	the sender as its context, so <tt>list futureSend(select(x, x > 1))</tt> works.
 	*/
 	futureSetMessage := method(f, m, sender,
 		if(self futureArgsAreCode(m),
@@ -196,44 +327,65 @@ Object do(
 		f
 	)
 
-	/*doc Object @
-	Sends asynchronous message to an object, returns a FutureProxy.
+	/*doc Object actorSend(aMessage, sender)
+	Queues aMessage for the receiver's actor coroutine and returns the
+	Future for it. futureSend and asyncSend are written with this.
+	*/
+	actorSend := method(m, sender,
+		f := Future clone
+		f setSlot("runTarget", self)
+		self futureSetMessage(f, m, sender)
+		self actorRun
+		self actorQueue append(f)
+		f
+	)
+
+	/*doc Object futureSend(aMessage)
+	Sends aMessage to the receiver asynchronously and returns a
+	FutureProxy. The receiver runs it on its own coroutine, after the
+	messages already in its queue.
 	<br/>
-	Caller coroutine is paused when proxy is accessed (i.e. message is sent)
-	till result is ready. Proxy will become an actual result when it is ready.
+	The caller's coroutine is paused when the proxy is first sent a
+	message, until the result is ready; the proxy then becomes the result.
+	If aMessage raises, the exception is raised in the caller at that
+	point instead, and again each time the proxy is used.
 	<br/>
 	See IoGuide for more information.
 	<br/>
-	Usage: obj @someMethod(a, b, c)
+	Usage: obj futureSend(someMethod(a, b, c))
+	*/
+	futureSend := method(
+		self actorSend(call argAt(0), call sender) futureProxy
+	)
+
+	/*doc Object asyncSend(aMessage)
+	Same as futureSend, but returns nil instead of a FutureProxy. Nothing
+	can wait for the result, so if aMessage raises, the receiver's
+	handleActorException prints the exception.
+	*/
+	asyncSend := method(
+		self actorSend(call argAt(0), call sender)
+		nil
+	)
+
+	/*doc Object @
+	Deprecated: write <tt>obj futureSend(someMethod(a, b, c))</tt>. The
+	operator form <tt>obj @someMethod(a, b, c)</tt> still works, and
+	prints a warning once for each place it is used.
 	*/
 	setSlot("@", method(
-		//writeln("@ ", call argAt(0))
-		f := Future clone
-		f setSlot("runTarget", self)
-		self futureSetMessage(f, call argAt(0), call sender)
-		self actorRun
-		self actorQueue append(f)
-		f futureProxy
+		Future warnAboutSymbol(call message, "futureSend")
+		self actorSend(call argAt(0), call sender) futureProxy
 	))
-
-	futureSend := getSlot("@")
 
 	/*doc Object @@
-	Same as Object @, but returns nil instead of FutureProxy.
-	<br/>
-	Might be useful in a command line or as a last expression in a block/method when
-	you don't want to return a future.
+	Deprecated: write <tt>obj asyncSend(someMethod(a, b, c))</tt>. The
+	operator form <tt>obj @@someMethod(a, b, c)</tt> still works, and
+	prints a warning once for each place it is used.
 	*/
 	setSlot("@@", method(
-		//writeln(self type , "_", self uniqueId, " @@", call argAt(0)) //, " ", call argAt(0) label)
-		f := Future clone
-		f setSlot("runTarget", self)
-		self futureSetMessage(f, call argAt(0), call sender)
-		self actorRun
-		self actorQueue append(f)
+		Future warnAboutSymbol(call message, "asyncSend")
+		self actorSend(call argAt(0), call sender)
 		nil
 	))
-
-	asyncSend := getSlot("@@")
 )
-

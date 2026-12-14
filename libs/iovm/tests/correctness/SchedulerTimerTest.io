@@ -57,7 +57,7 @@ SchedulerTimerTest := UnitTest clone do(
 		o := Object clone
 		o s := Sequence clone
 		o job := method(wait(0.03); s appendSeq("done."); s)
-		f := o @job
+		f := o futureSend(job)
 		// touching the future's proxy blocks this coroutine until the
 		// actor's wait completes via the scheduler's idle path
 		assertEquals("done.", f asString)
@@ -71,7 +71,7 @@ SchedulerTimerTest := UnitTest clone do(
 		o count := 0
 		o job := method(self)
 		o bump := method(count = count + 1; self)
-		f := o @job
+		f := o futureSend(job)
 		f bump bump
 		assertEquals(2, o count)
 	)

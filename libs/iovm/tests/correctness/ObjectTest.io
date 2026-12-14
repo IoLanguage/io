@@ -34,9 +34,9 @@ ObjectTest := UnitTest clone do(
 		A := Object clone
 		A s := Sequence clone
 		A test := method(a, for(i, 1, 2, s appendSeq(a, i asString, "."); yield))
-		A clone @@test("a");
+		A clone asyncSend(test("a"));
 		yield
-		A clone @@test("b")
+		A clone asyncSend(test("b"))
 		yield; yield; yield; yield;
 		assertEquals("a1.b1.a2.b2.", A s asString)
 	)
@@ -45,7 +45,7 @@ ObjectTest := UnitTest clone do(
 	testFuture := method(
 		obj := Object clone
 		obj double := method(v, return v * 2)
-		future := obj @double(2)
+		future := obj futureSend(double(2))
 		assertEquals(future, 4)
 		// known bug - assertEquals(4, future)
 	)

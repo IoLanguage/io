@@ -41,10 +41,10 @@ Creature := Object clone do(
     )
 )
 
-Creature clone setBlue   @@run
-Creature clone setRed    @@run
-Creature clone setYellow @@run
-Creature clone setBlue   @@run
+Creature clone setBlue   asyncSend(run)
+Creature clone setRed    asyncSend(run)
+Creature clone setYellow asyncSend(run)
+Creature clone setBlue   asyncSend(run)
 
 while(Coroutine yieldingCoros size > 1, yield)
 

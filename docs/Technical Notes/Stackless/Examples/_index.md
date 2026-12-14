@@ -54,27 +54,27 @@ sumTo(100)  // => 5050, uses heap frames
 
 Coroutines work by saving and restoring the frame pointer — no C stack switching. A suspended coroutine's entire state is a single pointer to its saved frame chain. Switching is O(1).
 
-### Async Dispatch (@@)
+### Async Dispatch (asyncSend)
 
-The `@@` operator dispatches a message to a new coroutine:
+`asyncSend` dispatches a message to the receiver's own coroutine:
 
 ```io
 o := Object clone
 o work := method(
     for(i, 1, 5, i println; yield)
 )
-o @@work
+o asyncSend(work)
 for(i, 1, 5, yield)
 ```
 
-### Futures (@)
+### Futures (futureSend)
 
-The `@` operator returns a future that resolves when the coroutine completes:
+`futureSend` returns a future that resolves when the message has been run:
 
 ```io
 obj := Object clone
 obj double := method(v, v * 2)
-future := obj @double(2)
+future := obj futureSend(double(2))
 future println  // => 4
 ```
 
@@ -106,7 +106,7 @@ o l := method(
     )
 )
 
-o @@l
+o asyncSend(l)
 for(i, 1, 4,
     yield
     o s appendSeq("b", i asString, ".")
@@ -172,14 +172,14 @@ loop(endDate isPast ifTrue(break); yield)
 
 ### Futures and Waiting on Results
 
-The `@` operator returns a `FutureProxy`. When you send any message to the proxy, the calling coroutine pauses until the result is ready. The actor's coroutine calls `setResult` when done, which `resumeLater`s all waiting coroutines:
+`futureSend` returns a `FutureProxy`. When you send any message to the proxy, the calling coroutine pauses until the result is ready. The actor's coroutine calls `setResult` when done, which `resumeLater`s all waiting coroutines:
 
 ```io
 obj := Object clone do(
     compute := method(n, n * n)
 )
 
-result := obj @compute(7)
+result := obj futureSend(compute(7))
 // result is a FutureProxy — calling coroutine keeps running
 doOtherWork
 result println  // pauses here until compute finishes, then prints 49
@@ -225,7 +225,7 @@ The VM's `IoState_activeCoroCallback` hook (in `IoState_callbacks.c`) lets an ex
 
 ### Actor Pattern
 
-Objects become actors with `@` and `@@`. Each actor gets its own coroutine and message queue, processing messages one at a time with `yield` between each:
+Objects become actors with `futureSend` and `asyncSend`. Each actor gets its own coroutine and message queue, processing messages one at a time with `yield` between each:
 
 ```io
 Database := Object clone do(
@@ -235,12 +235,12 @@ Database := Object clone do(
     )
 )
 
-// Fire-and-forget (@@) — returns nil
-Database @@store("a", 1)
-Database @@store("b", 2)
+// Fire-and-forget (asyncSend) — returns nil
+Database asyncSend(store("a", 1))
+Database asyncSend(store("b", 2))
 
-// Future (@) — returns a proxy that blocks on access
-result := Database @store("c", 3)
+// Future (futureSend) — returns a proxy that blocks on access
+result := Database futureSend(store("c", 3))
 result println  // pauses here until store completes
 ```
 
