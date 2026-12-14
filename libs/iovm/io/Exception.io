@@ -175,6 +175,12 @@ Coroutine do(
 	//doc Coroutine setLabel(aLabel) Sets the comment label for the Coro. Return self.
 	label ::= ""
 
+	//doc Coroutine waitingFuture The Future the coroutine is parked on (see Future waitOnResult), or nil.
+	waitingFuture := nil
+
+	//doc Coroutine tryCaller The coroutine that is running the receiver with try, and so does nothing else until the receiver ends. Nil for a coroutine that try did not make.
+	tryCaller := nil
+
 	//doc Coroutine inException Set to true when processing an exception in the coroutine.
 	//doc Coroutine setInException(aBool) Set the inException status. Returns self.
 	inException ::= false
@@ -430,6 +436,7 @@ Object do(
 		*/
 		coro := Coroutine clone
 		coro setSlot("parentCoroutine", Scheduler currentCoroutine)
+		coro setSlot("tryCaller", Scheduler currentCoroutine)
 		coro setSlot("handleException", nil) // try returns the exception instead
 		coro setSlot("runTarget", call sender)
 		coro setSlot("runLocals", call sender)

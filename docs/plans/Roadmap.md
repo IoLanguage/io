@@ -260,19 +260,67 @@ started 2026-12-13, see "Order of work" at the end of the item):
     and nothing else is decided (above); the rest of this is Claude's.
     The building block that is missing: ending a parked coroutine's
     wait with an exception.
-  - **An object can deadlock on itself.** The Guide ("Auto Deadlock
-    Detection") says a future checks, before it waits, whether the
-    wait would deadlock, by following the connected futures, and
-    raises an exception if so. The code does not do this, on master or
-    on `native`: `Future waitOnResult` only parks the coroutine. Tried
-    2026-12-11 under wasmtime, an actor waiting on its own later
-    message ends the program with "Scheduler: nothing left to resume".
-    So either the check is restored or the Guide is corrected. Claude
-    would restore it for chains made only of Io Futures, and raise the
-    exception in the waiter. A chain that passes through JS (an Io
-    method awaits a JS function, which makes another `asyncCall` to
-    the same Io object) can't be followed in general; there the
-    timeout and cancel are the way out.
+  - **A wait that would deadlock raises** (built 2026-12-13, not yet
+    released). The Guide ("Auto Deadlock Detection") says a future checks, before it waits,
+    whether the wait would deadlock, by following the connected
+    futures, and raises an exception if so. Steve, 2026-12-13: "We did
+    have the check for deadlocks", and, asked what became of it, that
+    it works "by walking back through the waiting coroutines" and
+    should be implemented on the new system.
+    - **Where it went.** It was in the C Future (`IoFuture.c`,
+      release 2005-10-13) and was not carried over when actors and
+      futures were rewritten in Io for release 2005-12-05. No commit
+      in the git history (from 2007) has it; the Guide kept the
+      section. Tried 2026-12-11 under wasmtime, an actor waiting on
+      its own later message ended the program with "Scheduler:
+      nothing left to resume".
+    - **What is built.** `Future waitOnResult` sends `wouldDeadlock`
+      before it parks the coroutine. Only an actor's own coroutine
+      settles the Futures in its queue, so the walk starts at the
+      coroutine about to wait and collects what would wait with it:
+      the coroutine running it with `try`, the Futures queued on its
+      actor, the coroutines parked on those, and so on. If the Future
+      being asked for is among them, the wait raises "Future
+      deadlock: ..." in the waiter. The Future is left pending: the
+      wait fails, not the message, so the actor goes on to it once
+      the waiting message has ended.
+    - **It must not raise for a wait that could end** (the rule for
+      the background stop, applied here). Only waits on Io Futures are
+      followed. A coroutine on a timer, awaiting a JS Promise, or
+      yielding in a loop is counted as not waiting, so a chain through
+      JS (an Io method awaits a JS function, which makes another
+      `asyncCall` to the same Io object) is not detected; there the
+      timeout and cancel are the way out. A coroutine an exception
+      took out of its wait is not counted as parked.
+    - **Found on the way.** `parentCoroutine` does not mean "is
+      waiting for this one to end": the VM sets it on a coroutine
+      first switched to from another's `yield` or `pause`. `try` now
+      also records `tryCaller`, which does mean that.
+    - **Also found: a message could start while the handler for the
+      one before it was still waiting** (fixed 2026-12-13, same
+      branch). `actorRun` takes an empty queue to mean the actor's
+      coroutine is paused between messages, and wakes it. A failed
+      message was taken off the queue before `handleActorException`
+      was sent, so a message arriving while the handler waited woke
+      the coroutine out of the handler and ran first. Seen with the
+      handler run inside `try`, as #590 has it; master was not tried.
+      The message now stays first in the queue until its handler has
+      finished.
+    - **Decided.** Claude put two choices to Steve with a
+      recommendation for each. Steve, 2026-12-13: "Let's go with your
+      recommendations on those decisions".
+      - **The exception has a proto of its own,** `Future Deadlock`,
+        a clone of `Exception`, so `e catch(Future Deadlock, ...)`
+        tells it from other failures. From JS, the `ioError` of the
+        rejection is one. The name is Claude's, and is to be looked
+        at again with the names for the cancel and timeout
+        exceptions.
+      - **A circle with a timeout in it still raises at once.** When
+        a wait can end by timeout or cancel (step 3), such a circle
+        does end, later, with the timeout's exception. The check does
+        not look for that: a wait that only a timeout can end is a
+        fault in the program, and raising at the wait says where it
+        is (the reason is Claude's).
   - The names `cancel`, `setError` and the timeout's are placeholders.
 
   Raised by Steve on 2026-12-11, to be discussed (the notes under each
@@ -444,6 +492,35 @@ started 2026-12-13, see "Order of work" at the end of the item):
     the run queue when it is resumed some other way, and a finished
     coroutine returns to the coroutine that last resumed it. Part of
     it is in the C coroutine code.
+    Fixed 2026-12-13; see "A coroutine that finishes no longer wakes
+    the one that started it" under "Recently done" for the rule that
+    was built.
+
+  Found on 2026-12-13 while merging steps 2 and 4 (Claude's, told to
+  Steve that day; not fixed):
+  - **A time slice can end partway through the Scheduler's own
+    bookkeeping.** With a time slice set (browser and Node only), the
+    host parks whichever coroutine has used up the slice, wherever it
+    is. `yield` and `pause` are protected from that (`hostNoSlice`);
+    a `wait` is not until it reaches its `pause`. A coroutine parked
+    inside `Scheduler addTimerAt`, where it walks `timers` to find
+    its place, comes back to a list that another coroutine's `wait`
+    has changed, and raises "nil does not respond to 'at'" or "index
+    out of bounds". The coroutine ends there and the error is
+    printed.
+    - Seen once in CI (PR #592), as a failure of the Node test
+      "background code that never waits is reported, and stopped only
+      when asked". On a machine made busy (40 copies of that test at
+      once on 18 cores) it failed in 9 of 160 runs on master with
+      step 1, 12 of 160 with step 2 added, and 14 of 160 with steps 2
+      and 4 and the deadlock check. So those did not bring it; how
+      far back it goes was not looked at. With 10 copies at once or
+      fewer, no failure in 46 runs.
+    - When that test fails its VM is never disposed, and the Node
+      process does not exit: the CI job ran until it was cancelled.
+    - The likely fix (Claude's, not agreed): the Scheduler methods
+      that change `timers` and the run queue get the protection
+      `yield` and `pause` have.
 
   Order of work (Claude's suggestion, put to Steve on 2026-12-12; he
   said to start building that day):
@@ -452,8 +529,10 @@ started 2026-12-13, see "Order of work" at the end of the item):
      the definitions with a warning for `@` and `@@`, and an actor
      that outlives its coroutine. Inside Io only, so every host gains
      from it.
-  2. The scheduler fault above, in a PR of its own (Steve, 2026-12-13:
-     yes to doing it next).
+  2. **Built 2026-12-13** (see "A coroutine that finishes no longer
+     wakes the one that started it" under "Recently done"): the
+     scheduler fault above, in a PR of its own (Steve, 2026-12-13: yes
+     to doing it next).
   3. Ending a parked coroutine's wait with an exception; then the
      timeout and cancel on both kinds of Future. Decided in principle;
      the names are open.
@@ -1054,11 +1133,12 @@ Housekeeping:
       uncaught exception. This is the rule as decided; it is the case
       Steve's wish for promises is about.
     - **A method that sends its own object a message with
-      `futureSend` and uses the result never finishes** when it was
+      `futureSend` and uses the result can't finish** when it was
       itself called with `asyncCall`: the second message is behind the
       first in the queue. It is the deadlock the Guide says is
-      detected and the code does not detect (see the queued item).
-      The README says so beside `asyncCall`.
+      detected. With the check restored (see the queued item) the
+      wait raises and the Promise rejects; before that it stayed
+      pending. The README says so beside `asyncCall`.
     - **Each side holds the other until the Promise settles.** A
       Future that never settles is never collected, on either side.
       And once it has settled the Promise is an ordinary one: handed
@@ -1078,6 +1158,33 @@ Housekeeping:
     author is to be told when this ships (Steve sees the text first).
   - Tests: `browser/test/vm.test.mjs` 62 (3 new, 2 rewritten for the
     new rule, 4 changed); `browser/test.html` 86 (3 new).
+
+- **A coroutine that finishes no longer wakes the one that started
+  it** (not yet released; 2026-12-13). Step 2 of the queued item under
+  "Recommended next", where the fault is described. In the core VM
+  (`IoCoroutine.c`, `IoState_iterative.c`, `Exception.io`), so for
+  every host.
+  - **The rule.** When a coroutine runs to its end, control goes, in
+    order, to: the coroutine that ran it with `run` and is parked in
+    that call (which is what `try` does); else the coroutine whose
+    `resume` last switched to it, if that one is still parked in that
+    `resume`. That `resume` answers nil, and `yield` and `pause` then
+    carry on with the run queue. A coroutine that C started with an
+    eval loop of its own (the main coroutine, the one a script runs
+    in, the browser's tick) ends that loop, as before. The older rule
+    (go to the coroutine that started it) is the last resort.
+  - `coroDo` takes its own entry off the run queue when its coroutine
+    ends without yielding.
+  - Considered and not done (Claude's): a finished coroutine hands
+    control to the scheduler, as a `pause` does. An explicit
+    `c resume` would then no longer return when `c` ends if other
+    coroutines could run, and in the browser the return of a JS-to-Io
+    call would wait behind a round of background work.
+  - Cost, under wasmtime: a pair of yields 13.9 to 14.0 µs; starting
+    and finishing a coroutine 13.2 to 12.5 µs; `try` unchanged.
+  - Tests: `CoroFinishTest.io` (14, of which 11 fail without the
+    change), one in `test_iterative_eval.c`, one in
+    `browser/test/vm.test.mjs`.
 
 - **Actor Futures that can fail** (not yet released; 2026-12-13). Step
   1 of the queued item under "Recommended next". All of it is in

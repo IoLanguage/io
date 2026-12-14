@@ -997,6 +997,42 @@ test("a wait that is refused leaves the coroutines as they were", async () => {
 	vm.dispose();
 });
 
+test("a wait on a Future that could never end raises instead", async () => {
+	const vm = await Io.load();
+	await vm.eval(`
+		D := Object clone
+		D second := method(2)
+		D first := method(self futureSend(second) + 1)
+		nil`);
+
+	// first runs on D's coroutine and waits for second, which is behind it
+	// in D's queue. JS gets the exception, and D goes on to second.
+	const D = vm.lobby.D();
+	await assert.rejects(vm.asyncCall(D, "first"), (e) => {
+		assert.equal(e.name, "IoError");
+		assert.match(e.message, /Future deadlock: waiting for the result of 'second'/);
+		// The Io exception is a Future Deadlock, which Io code can catch by kind
+		assert.equal(e.ioError.type(), "Deadlock");
+		return true;
+	});
+	assert.equal(await vm.asyncCall(D, "second"), 2);
+
+	// A wait that is refused must not be taken for a coroutine parked on
+	// the Future: what the wait recorded is taken back.
+	globalThis.callNow = (f) => f();
+	const refused = await vm.eval(`
+		D slow := method(wait(0.01); 5)
+		f := D futureSend(slow)
+		c := Coroutine currentCoroutine
+		JS callNow(block(f + 1))`);
+	assert.equal(refused.status, 1);
+	assert.match(refused.output, /can't wait or switch coroutines here/);
+	assert.deepEqual(await vm.eval("list(c waitingFuture isNil, f _future waitingCoros contains(c), f _future parkedCoros size, f + 1)"),
+		{ status: 0, output: "==> list(true, false, 0, 6)\n" });
+	delete globalThis.callNow;
+	vm.dispose();
+});
+
 test("a coroutine that finishes hands control to the run queue, not to the one that started it", async () => {
 	const vm = await Io.load();
 

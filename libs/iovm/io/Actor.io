@@ -113,18 +113,119 @@ Future := Object clone do(
 	/*doc Future waitOnResult
 	Pauses the current coroutine until the receiver is settled. Returns
 	the result, or raises the exception the message ended with.
+	<br/>
+	If the wait could never end (see wouldDeadlock), it raises a
+	Future Deadlock exception in the current coroutine instead of
+	pausing it. The receiver is left as it was: it is the wait that
+	fails, not the message.
 	*/
 	waitOnResult := method(
 		coro := Scheduler currentCoroutine
 		// Something other than this Future can resume the coroutine,
 		// so look again each time it runs
 		while(isReady not,
+			if(wouldDeadlock(coro), Deadlock raise(deadlockDescription))
 			if(waitingCoros isNil, self waitingCoros := List clone)
 			waitingCoros appendIfAbsent(coro)
+			// An exception out of pause ends the coroutine, and
+			// parkedCoros does not count one that has finished. A host
+			// whose pause can refuse and leave the coroutine running
+			// sends stopWaiting.
+			coro setSlot("waitingFuture", self)
 			coro pause
+			coro setSlot("waitingFuture", nil)
 		)
 		if(error, error pass)
 		self getSlot("result")
+	)
+
+	/*doc Future stopWaiting(aCoroutine)
+	Takes back what waitOnResult recorded before it paused aCoroutine.
+	For a host whose pause refuses to pause: the coroutine carries on,
+	and must not be taken for one that is parked on the receiver.
+	Returns self.
+	*/
+	stopWaiting := method(coro,
+		if(waitingCoros, waitingCoros remove(coro))
+		coro setSlot("waitingFuture", nil)
+		self
+	)
+
+	/*doc Future wouldDeadlock(aCoroutine)
+	Returns true if aCoroutine could never be woken once it was parked
+	on the receiver.
+	<br/>
+	Only an actor's own coroutine settles the Futures in its queue. So
+	while aCoroutine is parked, the Futures queued on its actor wait too
+	(if it is an actor's coroutine, or was started by one with try), and
+	so does each coroutine parked on one of those Futures, and the
+	Futures queued on their actors, and so on. If the receiver is one of
+	the Futures found that way, it waits for aCoroutine and aCoroutine
+	would wait for it.
+	<br/>
+	Only waits on Futures are followed. A coroutine that waits some other
+	way (on a timer, on something outside the VM, in a loop that yields)
+	is not counted as waiting, so this never answers true for a wait
+	that could end, and can answer false for one that could not.
+	*/
+	wouldDeadlock := method(coro,
+		stuck := list(coro)
+		i := 0
+		while(i < stuck size,
+			c := stuck at(i)
+			i = i + 1
+			// The coroutine that runs this one with try does nothing
+			// until it ends. (parentCoroutine won't do here: a coroutine
+			// first switched to from another's yield or pause has that
+			// one as its parent, and that one is not waiting for it.)
+			p := c getSlot("tryCaller")
+			if(getSlot("p") and(stuck containsIdenticalTo(p) not), stuck append(p))
+			futuresQueuedOn(c) foreach(f,
+				if(f isReady not,
+					if(f isIdenticalTo(self), return true)
+					f parkedCoros foreach(w,
+						if(stuck containsIdenticalTo(w) not, stuck append(w))
+					)
+				)
+			)
+		)
+		false
+	)
+
+	// The Futures only aCoroutine can settle: the queue of the actor it is
+	// the coroutine of. Empty for any other coroutine, and for one an
+	// actor has replaced.
+	futuresQueuedOn := method(coro,
+		if(coro hasLocalSlot("actorFuture") not, return list())
+		actor := coro getSlot("runTarget")
+		if(getSlot("actor") hasLocalSlot("actorCoroutine") not, return list())
+		if(getSlot("actor") getSlot("actorCoroutine") isIdenticalTo(coro) not, return list())
+		getSlot("actor") getSlot("actorQueue")
+	)
+
+	// The coroutines parked on the receiver. waitingCoros can also hold one
+	// that an exception took out of its wait, or that has been resumed
+	// and has not run yet.
+	parkedCoros := method(
+		if(waitingCoros isNil, return list())
+		waitingCoros select(w,
+			w isFinished not and(w getSlot("waitingFuture") isIdenticalTo(self))
+		)
+	)
+
+	/*doc Future Deadlock
+	The exception waitOnResult raises for a wait that could never end.
+	A clone of Exception, so that code can tell it from other failures:
+	<pre>
+	e := try(result := anActor futureSend(work) + 1)
+	e catch(Future Deadlock, writeln("would have deadlocked")) pass
+	</pre>
+	*/
+	Deadlock := Exception clone
+
+	deadlockDescription := method(
+		"Future deadlock: waiting for the result of '" .. runMessage name ..
+			"' would never end. The actor that will run it can't get to it until this wait is over."
 	)
 
 	// Call sites that have been told `@` or `@@` is deprecated
@@ -229,14 +330,17 @@ Object do(
 		loop(
 			while(future := actorQueue first,
 				// The message in hand, for actorFailed if this coroutine is
-				// ended. It stays first in the queue until it is settled.
+				// ended. It stays first in the queue until it is settled
+				// and, if it failed, the handler has finished: actorRun
+				// takes an empty queue to mean this coroutine is paused
+				// below, and would wake it out of a handler that waits.
 				coro setSlot("actorFuture", future)
 				r := nil
 				e := try(r := self actorPerform(future))
 				if(e, future setError(e), future setResult(getSlot("r")))
+				if(e, self actorReport(e, future))
 				actorQueue removeFirst
 				coro setSlot("actorFuture", nil)
-				if(e, self actorReport(e, future))
 				if(actorQueue first, yield)
 			)
 

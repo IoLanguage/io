@@ -167,6 +167,25 @@ ActorFutureTest := UnitTest clone do(
 	// interruptBackground does). The object still held the finished
 	// coroutine, so it never ran another message.
 
+	testTheNextMessageWaitsForTheHandler := method(
+		// A message that arrived while the handler was waiting found the
+		// queue empty and woke the actor's coroutine out of the handler:
+		// the message ran before the handler had finished.
+		o := newActor
+		o order := list()
+		o hello := method(order append("hello"); 1)
+		o handleActorException := method(e, future,
+			order append("handler starts")
+			wait(0.02)
+			order append("handler ends")
+		)
+		o asyncSend(fails)
+		while(o order isEmpty, yield)
+		f := o futureSend(hello)
+		assertEquals(2, f + 1)
+		assertEquals(list("handler starts", "handler ends", "hello"), o order)
+	)
+
 	testAnActorWhoseCoroutineHasFinishedStartsAnother := method(
 		o := newActor
 		assertEquals(3, o futureSend(double(1)) + 1)

@@ -408,6 +408,8 @@ static const char *scheduler_io_source =
 	"Coroutine pause := method(\n"
 	"	if(isCurrent and(Scheduler hostCanSwitch not),\n"
 	"		Scheduler removeTimerFor(self)\n"   // wait adds its timer before it pauses
+	"		f := self getSlot(\"waitingFuture\")\n"   // and Future waitOnResult records the wait
+	"		if(getSlot(\"f\"), f stopWaiting(self))\n"
 	"		Scheduler hostCheckSwitch\n"
 	"	)\n"
 	"	c := Coroutine currentCoroutine\n"
