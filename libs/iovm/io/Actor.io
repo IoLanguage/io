@@ -114,17 +114,17 @@ Future := Object clone do(
 	Pauses the current coroutine until the receiver is settled. Returns
 	the result, or raises the exception the message ended with.
 	<br/>
-	If the wait could never end (see wouldDeadlock), it raises an
-	exception in the current coroutine instead of pausing it. The
-	receiver is left as it was: it is the wait that fails, not the
-	message.
+	If the wait could never end (see wouldDeadlock), it raises a
+	Future Deadlock exception in the current coroutine instead of
+	pausing it. The receiver is left as it was: it is the wait that
+	fails, not the message.
 	*/
 	waitOnResult := method(
 		coro := Scheduler currentCoroutine
 		// Something other than this Future can resume the coroutine,
 		// so look again each time it runs
 		while(isReady not,
-			if(wouldDeadlock(coro), Exception raise(deadlockDescription))
+			if(wouldDeadlock(coro), Deadlock raise(deadlockDescription))
 			if(waitingCoros isNil, self waitingCoros := List clone)
 			waitingCoros appendIfAbsent(coro)
 			// An exception out of pause ends the coroutine, and
@@ -212,6 +212,16 @@ Future := Object clone do(
 			w isFinished not and(w getSlot("waitingFuture") isIdenticalTo(self))
 		)
 	)
+
+	/*doc Future Deadlock
+	The exception waitOnResult raises for a wait that could never end.
+	A clone of Exception, so that code can tell it from other failures:
+	<pre>
+	e := try(result := anActor futureSend(work) + 1)
+	e catch(Future Deadlock, writeln("would have deadlocked")) pass
+	</pre>
+	*/
+	Deadlock := Exception clone
 
 	deadlockDescription := method(
 		"Future deadlock: waiting for the result of '" .. runMessage name ..

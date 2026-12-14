@@ -6,7 +6,7 @@ FutureDeadlockTest := UnitTest clone do(
 	// good, and the program ended with "nothing left to resume".
 
 	isDeadlock := method(e,
-		e isNil not and(e error beginsWithSeq("Future deadlock"))
+		e isNil not and(e isKindOf(Future Deadlock)) and(e error beginsWithSeq("Future deadlock"))
 	)
 
 	testAnActorWaitingOnItsOwnLaterMessage := method(
@@ -84,6 +84,23 @@ FutureDeadlockTest := UnitTest clone do(
 			if(e, "caught", "no exception")
 		)
 		assertEquals("caught", a futureSend(first) asString)
+	)
+
+	testCatchTellsADeadlockFromOtherFailures := method(
+		a := Object clone
+		a second := method(2)
+		a first := method(
+			later := self futureSend(second)
+			caught := "nothing"
+			e := try(later + 1)
+			e catch(Future Deadlock, caught = "deadlock")
+			e = try(Exception raise("something else"))
+			rest := e catch(Future Deadlock, caught = "wrong")
+			list(caught, rest isNil)
+		)
+		r := a futureSend(first)
+		assertEquals("deadlock", r first)
+		assertFalse(r last)
 	)
 
 	testAChainThatEndsIsNotADeadlock := method(

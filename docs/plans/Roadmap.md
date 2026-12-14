@@ -260,9 +260,8 @@ started 2026-12-13, see "Order of work" at the end of the item):
     and nothing else is decided (above); the rest of this is Claude's.
     The building block that is missing: ending a parked coroutine's
     wait with an exception.
-  - **A wait that would deadlock raises** (built 2026-12-13, branch
-    `future-deadlock-check`, not yet on master). The Guide ("Auto
-    Deadlock Detection") says a future checks, before it waits,
+  - **A wait that would deadlock raises** (built 2026-12-13, not yet
+    released). The Guide ("Auto Deadlock Detection") says a future checks, before it waits,
     whether the wait would deadlock, by following the connected
     futures, and raises an exception if so. Steve, 2026-12-13: "We did
     have the check for deadlocks", and, asked what became of it, that
@@ -307,13 +306,21 @@ started 2026-12-13, see "Order of work" at the end of the item):
       handler run inside `try`, as #590 has it; master was not tried.
       The message now stays first in the queue until its handler has
       finished.
-    - **Open, Claude's notes, not agreed.** The exception is a plain
-      `Exception` with a fixed start to its text; a proto of its own
-      would let code tell it from other failures, and belongs with
-      the names for the cancel and timeout exceptions. When a wait
-      can end by timeout or cancel (step 3), a circle with a timeout
-      in it does end; the check as built would still raise at once,
-      which seems right but is a choice.
+    - **Decided.** Claude put two choices to Steve with a
+      recommendation for each. Steve, 2026-12-13: "Let's go with your
+      recommendations on those decisions".
+      - **The exception has a proto of its own,** `Future Deadlock`,
+        a clone of `Exception`, so `e catch(Future Deadlock, ...)`
+        tells it from other failures. From JS, the `ioError` of the
+        rejection is one. The name is Claude's, and is to be looked
+        at again with the names for the cancel and timeout
+        exceptions.
+      - **A circle with a timeout in it still raises at once.** When
+        a wait can end by timeout or cancel (step 3), such a circle
+        does end, later, with the timeout's exception. The check does
+        not look for that: a wait that only a timeout can end is a
+        fault in the program, and raising at the wait says where it
+        is (the reason is Claude's).
   - The names `cancel`, `setError` and the timeout's are placeholders.
 
   Raised by Steve on 2026-12-11, to be discussed (the notes under each
@@ -485,6 +492,9 @@ started 2026-12-13, see "Order of work" at the end of the item):
     the run queue when it is resumed some other way, and a finished
     coroutine returns to the coroutine that last resumed it. Part of
     it is in the C coroutine code.
+    Fixed 2026-12-13; see "A coroutine that finishes no longer wakes
+    the one that started it" under "Recently done" for the rule that
+    was built.
 
   Order of work (Claude's suggestion, put to Steve on 2026-12-12; he
   said to start building that day):
@@ -493,8 +503,10 @@ started 2026-12-13, see "Order of work" at the end of the item):
      the definitions with a warning for `@` and `@@`, and an actor
      that outlives its coroutine. Inside Io only, so every host gains
      from it.
-  2. The scheduler fault above, in a PR of its own (Steve, 2026-12-13:
-     yes to doing it next).
+  2. **Built 2026-12-13** (see "A coroutine that finishes no longer
+     wakes the one that started it" under "Recently done"): the
+     scheduler fault above, in a PR of its own (Steve, 2026-12-13: yes
+     to doing it next).
   3. Ending a parked coroutine's wait with an exception; then the
      timeout and cancel on both kinds of Future. Decided in principle;
      the names are open.
@@ -1120,6 +1132,33 @@ Housekeeping:
     author is to be told when this ships (Steve sees the text first).
   - Tests: `browser/test/vm.test.mjs` 62 (3 new, 2 rewritten for the
     new rule, 4 changed); `browser/test.html` 86 (3 new).
+
+- **A coroutine that finishes no longer wakes the one that started
+  it** (not yet released; 2026-12-13). Step 2 of the queued item under
+  "Recommended next", where the fault is described. In the core VM
+  (`IoCoroutine.c`, `IoState_iterative.c`, `Exception.io`), so for
+  every host.
+  - **The rule.** When a coroutine runs to its end, control goes, in
+    order, to: the coroutine that ran it with `run` and is parked in
+    that call (which is what `try` does); else the coroutine whose
+    `resume` last switched to it, if that one is still parked in that
+    `resume`. That `resume` answers nil, and `yield` and `pause` then
+    carry on with the run queue. A coroutine that C started with an
+    eval loop of its own (the main coroutine, the one a script runs
+    in, the browser's tick) ends that loop, as before. The older rule
+    (go to the coroutine that started it) is the last resort.
+  - `coroDo` takes its own entry off the run queue when its coroutine
+    ends without yielding.
+  - Considered and not done (Claude's): a finished coroutine hands
+    control to the scheduler, as a `pause` does. An explicit
+    `c resume` would then no longer return when `c` ends if other
+    coroutines could run, and in the browser the return of a JS-to-Io
+    call would wait behind a round of background work.
+  - Cost, under wasmtime: a pair of yields 13.9 to 14.0 µs; starting
+    and finishing a coroutine 13.2 to 12.5 µs; `try` unchanged.
+  - Tests: `CoroFinishTest.io` (14, of which 11 fail without the
+    change), one in `test_iterative_eval.c`, one in
+    `browser/test/vm.test.mjs`.
 
 - **Actor Futures that can fail** (not yet released; 2026-12-13). Step
   1 of the queued item under "Recommended next". All of it is in
