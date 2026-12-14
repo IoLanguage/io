@@ -121,7 +121,7 @@ const n = await io.lobby.viaFuture(21);   // 42: the method returned at once, wi
 - It is an actor send: in Io, `target futureSend(name(args))`. The message joins the target's queue and runs on the target's own coroutine.
 - So calls to one Io object run one after the other, in the order they were made, and calls to different objects overlap. To have two calls overlap, send them to two objects, such as a clone for each request.
 - The queue is useful. A method that loads a value once and keeps it, `value := method(if(cached isNil, cached = JS load await); cached)`, loads once however many callers arrive together: the rest wait their turn and find the value there.
-- A method that sends its own object a message with `futureSend` and then uses the result never finishes: the second message is behind the first in the queue. Send it to another object, or send the message directly.
+- A method that sends its own object a message with `futureSend` and then uses the result can't finish: the second message is behind the first in the queue. Io sees this when the method comes to wait and raises an exception there ("Future deadlock: ..."), so the Promise rejects instead of staying pending. Send the message to another object, or send it directly.
 - It always returns a Promise, at once, including when the method does not wait. If the call can't be made (the target is not an Io object of this VM, the VM has exited or been disposed) the Promise rejects; `asyncCall` does not throw.
 - The target is any Io object as a proxy: `io.lobby`, or one an earlier call returned.
 - What a call prints goes to `onOutput` listeners, before the Promise settles (or into the output of an eval that is running).

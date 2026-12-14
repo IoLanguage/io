@@ -260,19 +260,50 @@ started 2026-12-13, see "Order of work" at the end of the item):
     and nothing else is decided (above); the rest of this is Claude's.
     The building block that is missing: ending a parked coroutine's
     wait with an exception.
-  - **An object can deadlock on itself.** The Guide ("Auto Deadlock
-    Detection") says a future checks, before it waits, whether the
-    wait would deadlock, by following the connected futures, and
-    raises an exception if so. The code does not do this, on master or
-    on `native`: `Future waitOnResult` only parks the coroutine. Tried
-    2026-12-11 under wasmtime, an actor waiting on its own later
-    message ends the program with "Scheduler: nothing left to resume".
-    So either the check is restored or the Guide is corrected. Claude
-    would restore it for chains made only of Io Futures, and raise the
-    exception in the waiter. A chain that passes through JS (an Io
-    method awaits a JS function, which makes another `asyncCall` to
-    the same Io object) can't be followed in general; there the
-    timeout and cancel are the way out.
+  - **A wait that would deadlock raises** (built 2026-12-13, branch
+    `future-deadlock-check`, not yet on master). The Guide ("Auto
+    Deadlock Detection") says a future checks, before it waits,
+    whether the wait would deadlock, by following the connected
+    futures, and raises an exception if so. Steve, 2026-12-13: "We did
+    have the check for deadlocks", and, asked what became of it, that
+    it works "by walking back through the waiting coroutines" and
+    should be implemented on the new system.
+    - **Where it went.** It was in the C Future (`IoFuture.c`,
+      release 2005-10-13) and was not carried over when actors and
+      futures were rewritten in Io for release 2005-12-05. No commit
+      in the git history (from 2007) has it; the Guide kept the
+      section. Tried 2026-12-11 under wasmtime, an actor waiting on
+      its own later message ended the program with "Scheduler:
+      nothing left to resume".
+    - **What is built.** `Future waitOnResult` sends `wouldDeadlock`
+      before it parks the coroutine. Only an actor's own coroutine
+      settles the Futures in its queue, so the walk starts at the
+      coroutine about to wait and collects what would wait with it:
+      the coroutine running it with `try`, the Futures queued on its
+      actor, the coroutines parked on those, and so on. If the Future
+      being asked for is among them, the wait raises "Future
+      deadlock: ..." in the waiter. The Future is left pending: the
+      wait fails, not the message, so the actor goes on to it once
+      the waiting message has ended.
+    - **It must not raise for a wait that could end** (the rule for
+      the background stop, applied here). Only waits on Io Futures are
+      followed. A coroutine on a timer, awaiting a JS Promise, or
+      yielding in a loop is counted as not waiting, so a chain through
+      JS (an Io method awaits a JS function, which makes another
+      `asyncCall` to the same Io object) is not detected; there the
+      timeout and cancel are the way out. A coroutine an exception
+      took out of its wait is not counted as parked.
+    - **Found on the way.** `parentCoroutine` does not mean "is
+      waiting for this one to end": the VM sets it on a coroutine
+      first switched to from another's `yield` or `pause`. `try` now
+      also records `tryCaller`, which does mean that.
+    - **Open, Claude's notes, not agreed.** The exception is a plain
+      `Exception` with a fixed start to its text; a proto of its own
+      would let code tell it from other failures, and belongs with
+      the names for the cancel and timeout exceptions. When a wait
+      can end by timeout or cancel (step 3), a circle with a timeout
+      in it does end; the check as built would still raise at once,
+      which seems right but is a choice.
   - The names `cancel`, `setError` and the timeout's are placeholders.
 
   Raised by Steve on 2026-12-11, to be discussed (the notes under each
@@ -1054,11 +1085,12 @@ Housekeeping:
       uncaught exception. This is the rule as decided; it is the case
       Steve's wish for promises is about.
     - **A method that sends its own object a message with
-      `futureSend` and uses the result never finishes** when it was
+      `futureSend` and uses the result can't finish** when it was
       itself called with `asyncCall`: the second message is behind the
       first in the queue. It is the deadlock the Guide says is
-      detected and the code does not detect (see the queued item).
-      The README says so beside `asyncCall`.
+      detected. With the check restored (see the queued item) the
+      wait raises and the Promise rejects; before that it stayed
+      pending. The README says so beside `asyncCall`.
     - **Each side holds the other until the Promise settles.** A
       Future that never settles is never collected, on either side.
       And once it has settled the Promise is an ordinary one: handed
