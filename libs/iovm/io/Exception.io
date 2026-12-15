@@ -213,26 +213,36 @@ Coroutine do(
 		are dropped (resuming one would restart its body). Does
 		nothing if yieldingCoros is empty. Returns when the receiver's
 		own turn comes round.
+		<br/>
+		Raises the exception endWaitWith left for the receiver, if there
+		is one, when its turn comes round.
 		*/
 		//showYielding("yield")
 		//writeln("Coro ", self uniqueId, " yielding - yieldingCoros = ", yieldingCoros size)
 		Scheduler wakeExpiredTimers
-		if(yieldingCoros isEmpty, return)
+		if(yieldingCoros isEmpty,
+			if(self getSlot("waitException"), self raiseWaitException)
+			return
+		)
 		yieldingCoros append(self)
 		next := yieldingCoros removeFirst
 		while(next != self and(next isFinished),
 			next = yieldingCoros removeFirst
 		)
-		if(next == self, return)
-		//writeln(Scheduler currentCoroutine label, " yield - ", next label, " resume")
-		if(next resume, return)
-		// resume answered nil: that coroutine ran to its end and handed
-		// control straight back. This one is still on the queue, behind
-		// any others, and they have their turn first.
-		while(next := yieldingCoros removeFirst,
-			if(next == self, return)
-			if(next isFinished not, if(next resume, return))
+		if(next != self,
+			//writeln(Scheduler currentCoroutine label, " yield - ", next label, " resume")
+			// resume answers nil if that coroutine ran to its end and
+			// handed control straight back. This one is still on the
+			// queue, behind any others, and they have their turn first.
+			if(next resume not,
+				while(next := yieldingCoros removeFirst,
+					if(next == self, break)
+					if(next isFinished not, if(next resume, break))
+				)
+			)
 		)
+		if(self getSlot("waitException"), self raiseWaitException)
+		nil
 	)
 
 	resumeLater := method(
@@ -258,9 +268,13 @@ Coroutine do(
 		coros and no timers are left.
 		<br/>
 		You can resume a coroutine using either <tt>resume</tt> or <tt>resumeLater</tt> message.
+		<br/>
+		Raises the exception endWaitWith left for the receiver, if there
+		is one, before it pauses or when it is resumed.
 		*/
 		yieldingCoros remove(self)
 		if(isCurrent,
+			if(self getSlot("waitException"), self raiseWaitException)
 			loop(
 				Scheduler wakeExpiredTimers
 				while(yieldingCoros isEmpty and(Scheduler timers isEmpty not),
@@ -273,18 +287,80 @@ Coroutine do(
 					self showStack
 					System exit
 				)
-				if(next == self, return)
+				if(next == self, break)
 				if(next isFinished not,
 					// resume answers nil if that coroutine ran to its
 					// end and handed control straight back. Nothing has
 					// resumed this one, so it stays paused: retry.
-					if(next resume, return)
+					if(next resume, break)
 				)
 				// (or a stale entry for a finished coroutine: drop it and retry)
 			)
+			if(self getSlot("waitException"), self raiseWaitException)
 		,
 			yieldingCoros remove(self)
 		)
+		nil
+	)
+
+	//doc Coroutine waitException The exception that endWaitWith has left for the receiver and that has not been raised yet, or nil.
+	waitException := nil
+
+	/*doc Coroutine innermost
+	Returns the coroutine that is doing the receiver's work now: the
+	receiver, or the one it is running with <tt>try</tt> and waiting
+	for, or the one that one is running, and so on down.
+	*/
+	innermost := method(
+		c := self
+		while(k := c runningChild, c = k)
+		c
+	)
+
+	/*doc Coroutine endWaitWith(anException)
+	Ends the wait the receiver is in. anException is raised in the
+	receiver at the point where it waits: in <tt>wait</tt>,
+	<tt>yield</tt> or <tt>pause</tt>, or where it uses the result of a
+	Future. The code there can catch it with <tt>try</tt> like any other
+	exception.
+	<br/>
+	If the receiver is inside a <tt>try</tt>, the wait is in the
+	coroutine of that try's body (see innermost), and that is where the
+	exception is raised. If the receiver is not waiting, the exception
+	is raised when it next comes to wait; code that never waits is not
+	interrupted. If one is already on its way, anException replaces it.
+	Does nothing to a coroutine that has finished. Returns self.
+	*/
+	endWaitWith := method(e,
+		c := self innermost
+		if(c isFinished, return self)
+		c setSlot("waitException", e)
+		if(c isCurrent not, c resumeLater)
+		self
+	)
+
+	// Raises the exception endWaitWith left, in the receiver, which is
+	// the current coroutine
+	raiseWaitException := method(
+		e := self getSlot("waitException")
+		self setSlot("waitException", nil)
+		self waitEnded
+		// So that it can be printed with the calls that led to the wait
+		if(e coroutine isNil, e setCoroutine(self))
+		self raiseException(e)
+	)
+
+	/*doc Coroutine waitEnded
+	Sent to a coroutine when its wait is ended by endWaitWith, before
+	the exception is raised: takes back what the wait recorded (its
+	timer, its place among a Future's waiters). A host that keeps more
+	adds to it. Returns self.
+	*/
+	waitEnded := method(
+		Scheduler removeTimerFor(self)
+		f := self getSlot("waitingFuture")
+		if(getSlot("f"), f stopWaiting(self))
+		self
 	)
 
 	//FIXME: these two methods are identical!!
@@ -435,13 +511,24 @@ Object do(
 		See also documentation for Exception catch and pass.
 		*/
 		coro := Coroutine clone
-		coro setSlot("parentCoroutine", Scheduler currentCoroutine)
-		coro setSlot("tryCaller", Scheduler currentCoroutine)
+		current := Coroutine currentCoroutine
+		coro setSlot("parentCoroutine", current)
+		coro setSlot("tryCaller", current)
 		coro setSlot("handleException", nil) // try returns the exception instead
 		coro setSlot("runTarget", call sender)
 		coro setSlot("runLocals", call sender)
 		coro setSlot("runMessage", call argAt(0))
+		// An exception that endWaitWith left for this coroutine is for
+		// its next wait, and until the code is done that wait is in coro.
+		// One coro never came to is for the next wait after it.
+		if(current getSlot("waitException"),
+			coro setSlot("waitException", current getSlot("waitException"))
+			current setSlot("waitException", nil)
+		)
 		coro run
+		if(coro getSlot("waitException"),
+			current setSlot("waitException", coro getSlot("waitException"))
+		)
 		if(coro exception, return coro exception)
 		// A return, break or continue in the code ends the coroutine. Pass
 		// it on to the caller, so it acts on the method or loop around try.
@@ -782,7 +869,7 @@ System userInterruptHandler := method(
 list("addTimerAt", "addTimer", "removeTimerFor", "wakeExpiredTimers", "idleUntilNextTimer") foreach(name,
 	Scheduler getSlot(name) setNoSlice(true)
 )
-list("yield", "pause", "resumeLater") foreach(name,
+list("yield", "pause", "resumeLater", "endWaitWith", "raiseWaitException", "waitEnded") foreach(name,
 	Coroutine getSlot(name) setNoSlice(true)
 )
 list("wait", "coroDo") foreach(name,

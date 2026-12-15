@@ -110,11 +110,139 @@ Future := Object clone do(
 	)
 
 	wakeWaiters := method(
+		if(self getSlot("timeoutCoro"), self stopTimeout)
 		if(waitingCoros,
 			waitingCoros foreach(resumeLater)
 			waitingCoros removeAll
 		)
 		self
+	)
+
+	/*doc Future Cancelled
+	The exception a cancelled Future fails with, and that is raised in
+	the code of its message where that code waits. A clone of Exception.
+	*/
+	Cancelled := Exception clone
+
+	/*doc Future Timeout
+	The exception for a Future that was cancelled because its time ran
+	out (see timeout). A clone of Future Cancelled, so code that catches
+	a cancel catches a timeout too.
+	*/
+	Timeout := Cancelled clone
+
+	//doc Future cancelledWith The exception the receiver was cancelled with while its message was running, until the message has ended; or nil.
+	cancelledWith := nil
+
+	/*doc Future cancel
+	Cancels the receiver's message, and only that: the actor, the rest
+	of its queue and other Futures are left alone. Returns self. Does
+	nothing if the receiver is settled or already cancelled.
+	<br/>
+	If the message has not started, it is taken off the actor's queue
+	and never runs. The receiver fails at once with a Future Cancelled.
+	<br/>
+	If it is running, a Future Cancelled is raised in its code at the
+	point where that code waits (see Coroutine endWaitWith), or where it
+	next waits, so its own handlers run. The receiver fails when the
+	message has ended, and fails with the Future Cancelled whatever the
+	message then did: caught the exception and returned, raised another,
+	or never waited again and ran to its end. The actor then takes its
+	next message.
+	<br/>
+	Whatever is waiting on the result has the Future Cancelled raised
+	where it waits, as for any failed message.
+	*/
+	cancel := method(
+		self cancelWith(Cancelled clone setError(cancelDescription))
+	)
+
+	/*doc Future cancelWith(anException)
+	What cancel does, with anException in place of a new Future
+	Cancelled. Returns self.
+	*/
+	cancelWith := method(e,
+		if(isReady or(self getSlot("cancelledWith")), return self)
+		actor := self getSlot("runTarget")
+		coro := nil
+		if(getSlot("actor") isNil not and(getSlot("actor") hasLocalSlot("actorCoroutine")),
+			coro = getSlot("actor") getSlot("actorCoroutine")
+		)
+		if(coro and(coro isFinished not) and(coro getSlot("actorFuture") isIdenticalTo(self)),
+			// Its message is running. actorProcessQueue settles the
+			// receiver when the message has ended.
+			self cancelledWith := e
+			coro endWaitWith(e)
+		,
+			if(getSlot("actor") isNil not and(getSlot("actor") hasLocalSlot("actorQueue")),
+				getSlot("actor") getSlot("actorQueue") remove(self)
+			)
+			self setError(e)
+		)
+		self
+	)
+
+	cancelDescription := method(
+		"Future cancelled: " .. messageDescription .. " was cancelled before it finished."
+	)
+
+	// The receiver's message, for an error text
+	messageDescription := method(
+		if(runMessage, "'" .. runMessage name .. "'", "the Future")
+	)
+
+	//doc Future timeoutCoro The coroutine that will cancel the receiver when its time runs out (see timeout), or nil.
+	timeoutCoro := nil
+
+	/*doc Future timeout(seconds)
+	Cancels the receiver, as cancel does, if it has not settled when
+	that many seconds have passed from now. It then fails with a Future
+	Timeout, which is a Future Cancelled. Sent again, it replaces the
+	time set before. Returns self.
+	<br/>
+	The time counts from this message, whether or not the receiver's
+	message has started: it covers the wait in the actor's queue.
+	*/
+	timeout := method(seconds,
+		self stopTimeout
+		if(isReady, return self)
+		self timeoutSeconds := seconds
+		self timeoutCoro := self coroDoLater(timeoutRun)
+		self
+	)
+
+	// The code of timeoutCoro
+	timeoutRun := method(
+		me := Coroutine currentCoroutine
+		// stopTimeout before this coroutine first ran
+		if(self getSlot("timeoutCoro") isIdenticalTo(me) not, return)
+		wait(timeoutSeconds)
+		if(self getSlot("timeoutCoro") isIdenticalTo(me) not, return)
+		self timeoutCoro := nil
+		// (Future Timeout, in full: a host's own kind of Future borrows
+		// this method, and has no Timeout slot)
+		self cancelWith(Future Timeout clone setError(timeoutDescription))
+	)
+
+	/*doc Future stopTimeout
+	Takes back the time set with timeout. Sent when the receiver
+	settles. Returns self.
+	*/
+	stopTimeout := method(
+		c := self getSlot("timeoutCoro")
+		if(c,
+			self timeoutCoro := nil
+			// It is on its timer, or has not run yet. Either way it is
+			// dropped where it stands; left alone, its timer would keep
+			// the program from ending until the time was up.
+			Scheduler removeTimerFor(c)
+			Coroutine yieldingCoros remove(c)
+		)
+		self
+	)
+
+	timeoutDescription := method(
+		"Future timeout: " .. messageDescription .. " did not finish within " .. timeoutSeconds .. " seconds."
 	)
 
 	/*doc Future waitOnResult
@@ -344,6 +472,16 @@ Object do(
 				coro setSlot("actorFuture", future)
 				r := nil
 				e := try(r := self actorPerform(future))
+				// Cancelled while it ran. It fails with the cancel
+				// whatever it did then. If its code never came to the
+				// exception, that is still set to be raised in this
+				// coroutine, at the next message's first wait: take it
+				// back.
+				c := future getSlot("cancelledWith")
+				if(c,
+					if(coro getSlot("waitException") isIdenticalTo(c), coro setSlot("waitException", nil))
+					e = c
+				)
 				if(e, future setError(e), future setResult(getSlot("r")))
 				if(e, self actorReport(e, future))
 				actorQueue removeFirst
@@ -432,6 +570,8 @@ Object do(
 	futureSend.
 	*/
 	handleActorException := method(e, future,
+		// Whoever cancelled a message holds its Future, and has its answer
+		if(e isKindOf(Future Cancelled), return self)
 		if(future isNil or(future hasLocalSlot("proxy") not), e showStack)
 	)
     
@@ -544,7 +684,7 @@ Object do(
 // through these (see Block setNoSlice). Each looks at a Future or an actor
 // queue and then acts on what it saw, most often by pausing, and nothing
 // else may run in between. None of them runs the code of a message.
-list("setResult", "setError", "wakeWaiters", "waitOnResult", "stopWaiting") foreach(name,
+list("setResult", "setError", "wakeWaiters", "waitOnResult", "stopWaiting", "cancelWith", "timeout", "stopTimeout") foreach(name,
 	Future getSlot(name) setNoSlice(true)
 )
 list("actorRun", "actorStart", "actorEnqueue", "actorWaitForMessage", "actorTakeOver") foreach(name,

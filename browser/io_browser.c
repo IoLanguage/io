@@ -324,6 +324,15 @@ static const char *scheduler_io_source =
 	"		args foreach(a, m appendCachedArg(getSlot(\"a\")))\n"
 	"		getSlot(\"target\") actorSend(m, Lobby)\n"
 	"	)\n"
+	// cancel() and timeout(ms) of the JS Promise that stands for an Io
+	// Future. The Promise comes back as the Io object it was made for: the
+	// Future, or the proxy futureSend returned, which must not be sent a
+	// message it would wait to pass on.
+	"	hostCancel := method(f, seconds,\n"
+	"		fut := if(getSlot(\"f\") type == \"FutureProxy\", getSlot(\"f\") _future, getSlot(\"f\"))\n"
+	"		if(seconds, fut timeout(seconds), fut cancel)\n"
+	"		nil\n"
+	"	)\n"
 	")\n"
 	// An actor Future that JS holds as a Promise (see "Io Futures as JS
 	// Promises" in io_js_bridge.c, which puts the Promise in hostPromise).
@@ -421,15 +430,57 @@ static const char *scheduler_io_source =
 	"		if(isReady not,\n"
 	"			if(Scheduler hostCanSwitch not, Coroutine currentCoroutine resume)\n"   // raises
 	"			Scheduler hostAwaiters append(Coroutine currentCoroutine)\n"
+	"			c := Coroutine currentCoroutine\n"
 	"			while(isReady not,\n"
 	"				if(self hasLocalSlot(\"waiters\") not, self waiters := List clone)\n"
-	"				waiters appendIfAbsent(Coroutine currentCoroutine)\n"
-	"				Coroutine currentCoroutine pause\n"
+	"				waiters appendIfAbsent(c)\n"
+	// As Future waitOnResult does, so that a wait ended from outside
+	// (Coroutine endWaitWith) can take back what it recorded
+	"				c setSlot(\"waitingFuture\", self)\n"
+	"				c pause\n"
+	"				c setSlot(\"waitingFuture\", nil)\n"
 	"			)\n"
-	"			Scheduler hostAwaiters remove(Coroutine currentCoroutine)\n"
+	"			Scheduler hostAwaiters remove(c)\n"
+	"		)\n"
+	// Cancelled from Io (below): every await raises what it was
+	// cancelled with
+	"		e := self getSlot(\"cancelledWith\")\n"
+	"		if(e,\n"
+	"			if(e coroutine isNil, e setCoroutine(Coroutine currentCoroutine))\n"
+	"			e pass\n"
 	"		)\n"
 	"		rawAwait\n"
 	"	) setNoSlice(true)\n"
+	"	stopWaiting := method(coro,\n"
+	"		if(self hasLocalSlot(\"waiters\"), waiters remove(coro))\n"
+	"		coro setSlot(\"waitingFuture\", nil)\n"
+	"		Scheduler hostAwaiters remove(coro)\n"
+	"		self\n"
+	"	) setNoSlice(true)\n"
+	// cancel and timeout, as on an actor's Future. Here there is no Io
+	// code doing the work, so nothing is told to stop: the JS Promise has
+	// no cancel, and carries on with its result unused. What ends is the
+	// waiting. Every coroutine in await has the exception raised there,
+	// and so does any later await.
+	"	cancelledWith := nil\n"
+	"	timeoutCoro := nil\n"
+	"	timeoutSeconds := nil\n"
+	"	cancelWith := method(e,\n"
+	"		if(isReady, return self)\n"
+	"		self cancelledWith := e\n"
+	"		self rawCancel\n"
+	"		self\n"
+	"	) setNoSlice(true)\n"
+	"	cancel := method(self cancelWith(Future Cancelled clone setError(cancelDescription)))\n"
+	"	messageDescription := method(\n"
+	"		l := self label\n"
+	"		if(l isNil or(l size == 0), \"the JS Promise\", \"'\" .. l .. \"'\")\n"
+	"	)\n"
+	"	cancelDescription := Future getSlot(\"cancelDescription\")\n"
+	"	timeoutDescription := Future getSlot(\"timeoutDescription\")\n"
+	"	timeout := Future getSlot(\"timeout\")\n"
+	"	timeoutRun := Future getSlot(\"timeoutRun\")\n"
+	"	stopTimeout := Future getSlot(\"stopTimeout\")\n"
 	// Any other message waits for the value and is sent on to it. Only this
 	// message: the eval loop carries on with the rest of the chain itself.
 	"	forward := method(\n"

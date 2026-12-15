@@ -149,6 +149,36 @@ export class Io {
 		}
 	}
 
+	// promise.cancel() and promise.timeout(ms), for a Promise that stands for
+	// an Io Future: the one asyncCall returns, or one Io handed to JS. Sends
+	// the Io Future `cancel`, or `timeout(seconds)`.
+	//
+	// cancel() ends that call and nothing else. A call that has not started
+	// never runs, and the Promise rejects at once. In one that is running, Io
+	// raises a `Future Cancelled` exception at the point where the code is
+	// waiting, so its own handlers run, and the Promise rejects when the code
+	// has ended, whatever it then returned. Code that never waits runs to its
+	// end, and its result is dropped. The target then takes its next call.
+	//
+	// timeout(ms) does the same if the Promise has not settled ms from now,
+	// with a `Future Timeout` (a kind of `Future Cancelled`).
+	//
+	// The Promise rejects with an IoError; error.ioError is the exception.
+	// Both return the Promise, and do nothing once it has settled.
+	cancelFuture(promise, ms) {
+		if (ms !== undefined && !(typeof ms === "number" && ms >= 0)) {
+			throw new TypeError("timeout(ms): ms must be a number of milliseconds, 0 or more");
+		}
+		const entry = this.futureEntries.get(promise);
+		if (!entry || entry.settled || !this.wasm) return promise;
+		if (!this.scheduler) this.scheduler = this.lobby.getSlot("Scheduler");
+		if (ms === undefined) ioSend(this, this.scheduler.__ioHandle, "hostCancel", promise);
+		else ioSend(this, this.scheduler.__ioHandle, "hostCancel", promise, ms / 1000);
+		// Run Io now, so that the code is told without waiting for a timer
+		if (this.evalDepth === 0) this.pump();
+		return promise;
+	}
+
 	// The old name of asyncCall, kept for code written before it. One
 	// difference from what it did then: two calls to the same Io object no
 	// longer run at the same time (see asyncCall).
@@ -338,7 +368,9 @@ export class Io {
 	failCalls(error) {
 		const pending = [...this.futures.values()];
 		this.futures.clear();
-		for (const { promise, reject, asked } of pending) {
+		for (const entry of pending) {
+			const { promise, reject, asked } = entry;
+			entry.settled = true;
 			forgetIoPromise(promise);
 			if (!asked) promise.catch(() => {});
 			reject(error);

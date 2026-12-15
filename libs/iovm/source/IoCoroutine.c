@@ -124,6 +124,7 @@ void IoCoroutine_protoFinish(IoCoroutine *self) {
         {"resume", IoCoroutine_resume},
         {"isCurrent", IoCoroutine_isCurrent},
         {"isFinished", IoCoroutine_isFinished},
+        {"runningChild", IoCoroutine_runningChild},
         {"finalStopStatus", IoCoroutine_finalStopStatus},
         {"currentCoroutine", IoCoroutine_currentCoroutine},
         {"implementation", IoCoroutine_implementation},
@@ -1251,6 +1252,32 @@ IO_METHOD(IoCoroutine, isFinished) {
     */
 
     return IOBOOL(self, DATA(self)->hasFinished);
+}
+
+IO_METHOD(IoCoroutine, runningChild) {
+    /*doc Coroutine runningChild
+    Returns the coroutine the receiver started with <tt>run</tt> and is
+    waiting for to finish, or nil. <tt>try</tt> runs its code this way, so
+    a coroutine inside a <tt>try</tt> answers the coroutine of that try's
+    body until the body has ended.
+    */
+
+    IoState *state = IOSTATE;
+    IoEvalFrame *frame;
+    IoEvalFrameData *fd;
+    IoObject *child;
+
+    // The current coroutine is running, not waiting for one it started
+    if (self == state->currentCoroutine) return IONIL(self);
+    frame = DATA(self)->frameStack;
+    if (!frame) return IONIL(self);
+    fd = FRAME_DATA(frame);
+    if (fd->state != FRAME_STATE_CORO_WAIT_CHILD) return IONIL(self);
+    child = fd->controlFlow.coroInfo.childCoroutine;
+    if (!child || !ISCOROUTINE(child) || DATA(child)->hasFinished) {
+        return IONIL(self);
+    }
+    return child;
 }
 
 IO_METHOD(IoCoroutine, currentCoroutine) {

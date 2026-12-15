@@ -626,6 +626,202 @@ test("a time slice never ends partway through a wait, an actor send or an await"
 		nil`, "list(done size, inner size)", "==> list(10, 800)\n");
 });
 
+test("Io can end a coroutine's wait on a JS Promise", async (t) => {
+	const vm = await Io.load();
+	t.after(() => vm.dispose());
+	globalThis.never = () => new Promise(() => {});
+	let printed = "";
+	vm.onOutput((text) => (printed += text));
+	await vm.eval(`
+		W := Object clone do(
+			log := list()
+			p := JS never
+			run := method(
+				e := try(self getSlot("p") await)
+				log append(if(e, e error, "no exception"))
+				wait(0.01)
+				log append("carried on")
+			)
+		)
+		c := W coroDoLater(run)
+		nil`);
+	// Parked on the Promise, which will never settle. (The yield lets the
+	// coroutine get that far: asked for waiters before then, the Promise's
+	// stand-in in Io would wait for a value to send the message on to.)
+	assert.equal((await vm.eval('yield; list(W log size, Scheduler hostAwaiters size, W getSlot("p") waiters size)')).output, "==> list(0, 1, 1)\n");
+	// The exception is raised at the await. The coroutine catches it and
+	// carries on, and nothing is left saying it still waits on the Promise.
+	await vm.eval('c endWaitWith(Exception clone setError("stop awaiting")); nil');
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	assert.equal((await vm.eval('list(W log, Scheduler hostAwaiters size, W getSlot("p") waiters size, c waitingFuture isNil, c isFinished)')).output,
+		'==> list(list("stop awaiting", "carried on"), 0, 0, true, true)\n');
+	assert.equal(printed, "");
+});
+
+test("cancel() on the Promise from asyncCall ends that call and nothing else", async (t) => {
+	const vm = await Io.load();
+	t.after(() => vm.dispose());
+	const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	globalThis.never = () => new Promise(() => {});
+	let printed = "";
+	vm.onOutput((text) => (printed += text));
+	await vm.eval(`
+		Svc := Object clone do(
+			log := list()
+			slow := method(n, log append("start " .. n); wait(10); log append("end " .. n); n)
+			quick := method(n, log append("quick " .. n); n)
+			stubborn := method(
+				e := try(JS never await)
+				log append("caught " .. e type)
+				"returned anyway"
+			)
+		)
+		nil`);
+	const Svc = vm.lobby.Svc();
+	const log = async () => (await vm.eval("Svc log")).output;
+	const cancelled = (name) => (e) => {
+		assert.equal(e.name, "IoError");
+		assert.equal(e.message, `Future cancelled: '${name}' was cancelled before it finished.`);
+		assert.equal(e.ioError.type(), "Cancelled");
+		return true;
+	};
+
+	// A call that is running, parked on a timer. Io raises the exception at
+	// the wait, and the Promise rejects when the code has ended.
+	const running = vm.asyncCall(Svc, "slow", 1);
+	const next = vm.asyncCall(Svc, "quick", 2);
+	await sleep(20);
+	assert.equal(await log(), '==> list("start 1")\n');
+	assert.equal(running.cancel(), running);
+	await assert.rejects(running, cancelled("slow"));
+	// The object takes its next call
+	assert.equal(await next, 2);
+	assert.equal(await log(), '==> list("start 1", "quick 2")\n');
+
+	// A call that has not started never runs, and rejects at once
+	await vm.eval("Svc log removeAll; nil");
+	const first = vm.asyncCall(Svc, "slow", 3);
+	const queued = vm.asyncCall(Svc, "quick", 4);
+	const last = vm.asyncCall(Svc, "quick", 5);
+	queued.cancel();
+	await assert.rejects(queued, cancelled("quick"));
+	first.cancel();
+	await assert.rejects(first, cancelled("slow"));
+	assert.equal(await last, 5);
+	assert.equal(await log(), '==> list("start 3", "quick 5")\n');
+
+	// Code that catches the exception and returns has still been cancelled.
+	// Here it was waiting on a JS Promise.
+	await vm.eval("Svc log removeAll; nil");
+	const stubborn = vm.asyncCall(Svc, "stubborn");
+	await sleep(20);
+	stubborn.cancel();
+	await assert.rejects(stubborn, cancelled("stubborn"));
+	assert.equal(await log(), '==> list("caught Cancelled")\n');
+
+	// Once settled, cancel does nothing
+	const done = vm.asyncCall(Svc, "quick", 6);
+	assert.equal(await done, 6);
+	assert.equal(done.cancel(), done);
+	assert.equal(await done, 6);
+	assert.equal(stubborn.cancel(), stubborn);
+
+	// A Promise for a Future that Io handed over (futureSend's proxy) has
+	// cancel too
+	await vm.eval("startSlow := method(Svc futureSend(slow(7))); nil");
+	const handed = vm.lobby.startSlow();
+	assert.ok(handed instanceof Promise);
+	await sleep(20);
+	handed.cancel();
+	await assert.rejects(handed, cancelled("slow"));
+
+	assert.equal(printed, "");
+	assert.equal((await vm.eval("list(Scheduler timers size, Scheduler hostAwaiters size)")).output, "==> list(0, 0)\n");
+});
+
+test("timeout(ms) on the Promise from asyncCall cancels it when the time is up", async (t) => {
+	const vm = await Io.load();
+	t.after(() => vm.dispose());
+	let printed = "";
+	vm.onOutput((text) => (printed += text));
+	await vm.eval(`
+		Svc := Object clone do(
+			log := list()
+			slow := method(e := try(wait(10)); log append(if(e, e type, "no exception")); if(e, e pass); 1)
+			quick := method(n, n)
+		)
+		nil`);
+	const Svc = vm.lobby.Svc();
+
+	const slow = vm.asyncCall(Svc, "slow");
+	assert.equal(slow.timeout(30), slow);
+	const started = Date.now();
+	await assert.rejects(slow, (e) => {
+		assert.equal(e.name, "IoError");
+		assert.equal(e.message, "Future timeout: 'slow' did not finish within 0.03 seconds.");
+		// A timeout is a cancel
+		assert.equal(e.ioError.type(), "Timeout");
+		assert.equal(e.ioError.isKindOf(vm.lobby.Future().Cancelled()), true);
+		return true;
+	});
+	assert.ok(Date.now() - started < 2000);
+	// The Io code was told, where it waited
+	assert.equal((await vm.eval("Svc log")).output, '==> list("Timeout")\n');
+
+	// One that finishes in time resolves, and its timer does not outlive it
+	const quick = vm.asyncCall(Svc, "quick", 5).timeout(60000);
+	assert.equal(await quick, 5);
+	assert.equal((await vm.eval("Scheduler timers size")).output, "==> 0\n");
+
+	// The time counts the wait in the object's queue
+	const holder = vm.asyncCall(Svc, "slow");
+	const behind = vm.asyncCall(Svc, "quick", 6).timeout(20);
+	await assert.rejects(behind, { message: "Future timeout: 'quick' did not finish within 0.02 seconds." });
+	holder.cancel();
+	await assert.rejects(holder, /Future cancelled/);
+
+	assert.throws(() => vm.asyncCall(Svc, "quick", 7).timeout(-1), TypeError);
+	assert.throws(() => vm.asyncCall(Svc, "quick", 8).timeout("soon"), TypeError);
+	assert.equal(printed, "");
+});
+
+test("Io can cancel or time out its wait on a JS Promise", async (t) => {
+	const vm = await Io.load();
+	t.after(() => vm.dispose());
+	const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	globalThis.never = () => new Promise(() => {});
+	globalThis.gate = () => new Promise((resolve) => (globalThis.openGate = resolve));
+	let printed = "";
+	vm.onOutput((text) => (printed += text));
+
+	// A timeout: the exception is raised at the await
+	assert.equal((await vm.eval('e := try(JS never timeout(0.03) await); list(e type, e error)')).output,
+		'==> list("Timeout", "Future timeout: the JS Promise did not finish within 0.03 seconds.")\n');
+	// In time: the value, and no timer left behind
+	assert.equal((await vm.eval("JS later(5) timeout(60) await")).output, "==> 5\n");
+	await sleep(20);
+	assert.equal((await vm.eval("Scheduler timers size")).output, "==> 0\n");
+
+	// A cancel from another coroutine: every coroutine in await gets it
+	await vm.eval(`
+		W := Object clone do(
+			got := list()
+			p := JS gate
+			run := method(e := try(self getSlot("p") await); got append(if(e, e type, "no exception")))
+		)
+		W coroDoLater(run); W coroDoLater(run)
+		nil`);
+	assert.equal((await vm.eval('yield; W getSlot("p") cancel; yield; yield; list(W got, W getSlot("p") state)')).output,
+		'==> list(list("Cancelled", "Cancelled"), "rejected")\n');
+	// The JS work was not told and carries on. Its result is not used: the
+	// Future stays cancelled, and a later await raises the same exception.
+	globalThis.openGate("late");
+	await sleep(20);
+	assert.equal((await vm.eval('e := try(W getSlot("p") await); list(e type, W getSlot("p") state, Scheduler hostAwaiters size)')).output,
+		'==> list("Cancelled", "rejected", 0)\n');
+	assert.equal(printed, "");
+});
+
 test("eval's onOutput receives output as it is printed", async () => {
 	const collect = async (vm, code) => {
 		const pieces = [];
