@@ -181,9 +181,6 @@ list(1, 5, 7, 2) mapInPlace(v, v + 3)
 
     empty := method(self removeAll)
 
-    isEmpty := method(size == 0)
-    isNotEmpty := method(size > 0)
-
     //doc List reverse Reverses the ordering of all the items of the receiver. Returns copy of receiver.
     reverse := method(itemCopy reverseInPlace)
 

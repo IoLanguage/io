@@ -41,7 +41,8 @@ turned out.
 ### Recommended next
 
 Updated 2026-12-15. Everything on master is released as `2026.12.15`,
-except the sort whose block can wait (see "Recently done").
+except the sort whose block can wait and the first pass over what waits
+cost (see "Recently done").
 Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
@@ -1106,6 +1107,45 @@ Housekeeping:
   branch, `native-coroutines-arm64`.
 
 ### Recently done
+
+- **Waits and actor sends cost less** (not yet released; 2026-12-15).
+  The `2026.12.15` work made them dearer, and the release notes said
+  nothing had been done to win it back. Steve, 2026-12-15, agreed to
+  Claude looking at it next. A first pass, with no change to what any
+  code does.
+  - **Where the time goes.** One `futureSend` and use of its result
+    was about 1,000 steps of the eval loop, spread over the scheduler,
+    the actor loop, the deadlock walk, the proxy and `try`, with no
+    one place standing out. A bare switch between two coroutines costs
+    about 1 µs; a `yield` cost 8, nearly all of it the run queue's
+    bookkeeping, which is Io code. (The built-in Profiler records
+    nothing under the stackless evaluator; the steps were counted with
+    a tracing patch that is not in the tree.)
+  - **What was done.** `List removeFirst`, `isEmpty` and `isNotEmpty`
+    are primitives (each was a one-line Io method, and a method call
+    costs several times what the list operation does); this helps any
+    code that uses them. The deadlock walk answers at once for a
+    coroutine that is not an actor's and is not inside a `try`. A
+    Future's list of waiters is made by the first waiter. `pause` and
+    `wakeExpiredTimers` take fewer steps when there are no timers.
+  - **Measured**, under wasmtime, before and after: `futureSend` and
+    use 74 to 64 µs; a pair of yields 16 to 13 µs; `wait(0)` 4 to 3
+    µs; `asyncSend` 37 to 35 µs; `try` unchanged at about 10 µs. From
+    JS in Node: `io.asyncCall` 17,800 to 18,800 calls a second.
+  - **What would take more than trimming** (Claude's notes, not
+    agreed, none started):
+    - The actor loop runs every message in a `try`, which makes a
+      coroutine each time: about a sixth of an actor send. An actor
+      already survives its coroutine being ended, so a message could
+      run on the actor's own coroutine and a new one be made only
+      when a message fails. It changes where the exception handler
+      runs and is not a small change.
+    - `yield` and `pause` written as primitives would bring a pair of
+      yields from 13 µs to perhaps 4. Hosts wrap them today, and the
+      Io versions are easy to read and to change.
+    - `try` costs 10 µs, most of it making and running a coroutine
+      (5.7 µs in C). Reusing finished coroutines would cut that.
+    - A profiler that works under the stackless evaluator.
 
 - **The comparison block of a sort can wait** (not yet released;
   2026-12-15). The last of the three requests from the bridge's first

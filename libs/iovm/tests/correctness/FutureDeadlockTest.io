@@ -175,6 +175,18 @@ FutureDeadlockTest := UnitTest clone do(
 		assertEquals(1, f waitingCoros size)
 	)
 
+	testACoroutineNothingWaitsForIsAnsweredAtOnce := method(
+		// Not an actor's coroutine, and not inside a try: wouldDeadlock
+		// answers without walking anything
+		f := Future clone
+		assertFalse(f wouldDeadlock(Coroutine clone))
+		a := Object clone
+		a second := method(2)
+		g := a futureSend(second)
+		assertFalse(g _future wouldDeadlock(Coroutine clone))
+		assertEquals(2, g + 0)
+	)
+
 	testAWaitThatEndsClearsWhatItRecorded := method(
 		a := Object clone
 		a slow := method(wait(0.01); 5)

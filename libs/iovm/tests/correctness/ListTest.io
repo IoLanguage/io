@@ -747,6 +747,33 @@ ListTest := UnitTest clone do(
 		assertTrue(e error containsSeq("one item per item"))
 	)
 
+	// removeFirst, isEmpty and isNotEmpty are primitives since 2026-12-15
+	// (they were one-line methods): the scheduler sends them at every wait.
+	testRemoveFirst := method(
+		l := list(1, 2)
+		assertEquals(1, l removeFirst)
+		assertEquals(list(2), l)
+		assertEquals(2, l removeFirst)
+		assertEquals(list(), l)
+		assertNil(l removeFirst)
+		assertEquals(list(), l)
+		// A first item that is nil is still removed
+		l = list(nil, 3)
+		assertNil(l removeFirst)
+		assertEquals(list(3), l)
+	)
+
+	testIsEmptyAndIsNotEmpty := method(
+		assertTrue(list() isEmpty)
+		assertFalse(list() isNotEmpty)
+		assertFalse(list(nil) isEmpty)
+		assertTrue(list(nil) isNotEmpty)
+		l := list(1)
+		l removeFirst
+		assertTrue(l isEmpty)
+		assertTrue(l append(2) isNotEmpty)
+	)
+
 )
 
 if(isLaunchScript, ListTest run, ListTest)

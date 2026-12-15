@@ -77,7 +77,7 @@ Future := Object clone do(
 	error := nil
 
 	futureProxy := method(
-		self waitingCoros := List clone
+		// (waitingCoros is made by the first coroutine that waits)
 		self proxy := FutureProxy with(self)
 		proxy
 	)
@@ -304,6 +304,11 @@ Future := Object clone do(
 	that could end, and can answer false for one that could not.
 	*/
 	wouldDeadlock := method(coro,
+		// Nothing waits for a coroutine that is not an actor's and that
+		// no try is waiting for. This is the common case (a script, an
+		// eval, a coroutine started with coroDoLater), and it need not
+		// build the list.
+		if(coro getSlot("tryCaller") isNil and(coro hasLocalSlot("actorFuture") not), return false)
 		stuck := list(coro)
 		i := 0
 		while(i < stuck size,
