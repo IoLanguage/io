@@ -92,7 +92,8 @@ static int IoFrameState_startsLoop_(IoFrameState s) {
            s == FRAME_STATE_LOOP_EVAL_BODY ||
            s == FRAME_STATE_FOR_EVAL_SETUP ||
            s == FRAME_STATE_FOR_EVAL_BODY ||
-           s == FRAME_STATE_FOREACH_EVAL_BODY;
+           s == FRAME_STATE_FOREACH_EVAL_BODY ||
+           s == FRAME_STATE_SORT_STEP;
 }
 
 // Called wherever a primitive may have just put the current frame into a
@@ -1466,6 +1467,7 @@ IoObject *IoState_evalLoop_(IoState *state) {
                          pd->state == FRAME_STATE_FOR_EVAL_BODY ||
                          pd->state == FRAME_STATE_FOR_AFTER_BODY ||
                          pd->state == FRAME_STATE_FOREACH_AFTER_BODY ||
+                         pd->state == FRAME_STATE_SORT_AFTER_COMPARE ||
 #ifdef IO_CALLCC
                          pd->state == FRAME_STATE_CALLCC_EVAL_BLOCK ||
 #endif
@@ -2313,6 +2315,128 @@ IoObject *IoState_evalLoop_(IoState *state) {
 
             // Go back to EVAL_BODY (checks bounds at top)
             fd->state = FRAME_STATE_FOREACH_EVAL_BODY;
+            break;
+        }
+
+        // ============================================================
+        // SORT STATES (List sortInPlaceBy)
+        // ============================================================
+        //
+        // A bottom-up merge sort, set up by IoList_sortInPlaceBy. The
+        // merge runs here until it needs to know which of two items goes
+        // first, pushes a frame that calls the block with them, and takes
+        // the answer up in SORT_AFTER_COMPARE. Since each comparison is an
+        // ordinary frame, the block can wait, as any Io code can. The
+        // list itself is written only at the end, so a block that raises
+        // leaves it as it was.
+
+        case FRAME_STATE_SORT_STEP: {
+            List *src = IoList_rawList(fd->controlFlow.sortInfo.src);
+            List *dst = IoList_rawList(fd->controlFlow.sortInfo.dst);
+            int n = fd->controlFlow.sortInfo.n;
+            int needCompare = 0;
+
+            for (;;) {
+                if (!fd->controlFlow.sortInfo.inPair) {
+                    int lo = fd->controlFlow.sortInfo.lo;
+                    int width = fd->controlFlow.sortInfo.width;
+
+                    if (lo >= n) {
+                        // The pass is over: what was written is the next source
+                        IoObject *t = fd->controlFlow.sortInfo.src;
+                        fd->controlFlow.sortInfo.src = fd->controlFlow.sortInfo.dst;
+                        fd->controlFlow.sortInfo.dst = t;
+                        src = IoList_rawList(fd->controlFlow.sortInfo.src);
+                        dst = IoList_rawList(fd->controlFlow.sortInfo.dst);
+                        // (doubling stops at n, which fits in an int)
+                        width = width > n / 2 ? n : width * 2;
+                        fd->controlFlow.sortInfo.width = width;
+                        fd->controlFlow.sortInfo.lo = lo = 0;
+                    }
+                    if (width >= n) break;   // one run: sorted
+
+                    fd->controlFlow.sortInfo.mid = lo + width < n ? lo + width : n;
+                    fd->controlFlow.sortInfo.hi =
+                        fd->controlFlow.sortInfo.mid + width < n
+                            ? fd->controlFlow.sortInfo.mid + width : n;
+                    fd->controlFlow.sortInfo.l = lo;
+                    fd->controlFlow.sortInfo.r = fd->controlFlow.sortInfo.mid;
+                    fd->controlFlow.sortInfo.k = lo;
+                    fd->controlFlow.sortInfo.inPair = 1;
+                }
+
+                if (fd->controlFlow.sortInfo.l < fd->controlFlow.sortInfo.mid &&
+                    fd->controlFlow.sortInfo.r < fd->controlFlow.sortInfo.hi) {
+                    needCompare = 1;
+                    break;
+                }
+
+                // One run is used up: the rest of the other follows as it is
+                while (fd->controlFlow.sortInfo.l < fd->controlFlow.sortInfo.mid) {
+                    List_at_put_(dst, fd->controlFlow.sortInfo.k++,
+                                 List_at_(src, fd->controlFlow.sortInfo.l++));
+                }
+                while (fd->controlFlow.sortInfo.r < fd->controlFlow.sortInfo.hi) {
+                    List_at_put_(dst, fd->controlFlow.sortInfo.k++,
+                                 List_at_(src, fd->controlFlow.sortInfo.r++));
+                }
+                fd->controlFlow.sortInfo.lo = fd->controlFlow.sortInfo.hi;
+                fd->controlFlow.sortInfo.inPair = 0;
+            }
+
+            if (!needCompare) {
+                // Sorted, in src. The list is written here and nowhere
+                // else: whatever happened to it meanwhile is replaced.
+                IoObject *list = fd->controlFlow.sortInfo.list;
+                List_copy_(IoList_rawList(list), src);
+                IoObject_isDirty_(list, 1);
+                fd->result = list;
+                fd->state = FRAME_STATE_CONTINUE_CHAIN;
+                break;
+            }
+
+            // Ask the block whether the right item goes before the left
+            // one. Asked that way round, items the block does not order
+            // stay in the order they were in.
+            {
+                IoMessage *callMsg = fd->controlFlow.sortInfo.callMsg;
+                IoObject *block = fd->controlFlow.sortInfo.block;
+                IoEvalFrame *cmpFrame;
+                IoEvalFrameData *cmpFd;
+
+                IoMessage_rawSetCachedResult_(IoMessage_rawArgAt_(callMsg, 0),
+                    (IoObject *)List_at_(src, fd->controlFlow.sortInfo.r));
+                IoMessage_rawSetCachedResult_(IoMessage_rawArgAt_(callMsg, 1),
+                    (IoObject *)List_at_(src, fd->controlFlow.sortInfo.l));
+
+                cmpFrame = IoState_pushFrame_(state);
+                cmpFd = FRAME_DATA(cmpFrame);
+                cmpFd->message = callMsg;
+                cmpFd->target = block;
+                cmpFd->locals = fd->locals;
+                cmpFd->cachedTarget = block;
+                cmpFd->state = FRAME_STATE_START;
+
+                fd->state = FRAME_STATE_SORT_AFTER_COMPARE;
+            }
+            break;
+        }
+
+        case FRAME_STATE_SORT_AFTER_COMPARE: {
+            List *src = IoList_rawList(fd->controlFlow.sortInfo.src);
+            List *dst = IoList_rawList(fd->controlFlow.sortInfo.dst);
+            IoObject *answer = fd->result;
+
+            IoState_trimLoopRetains_(state, fd);
+
+            if (answer && !ISFALSE(answer)) {
+                List_at_put_(dst, fd->controlFlow.sortInfo.k++,
+                             List_at_(src, fd->controlFlow.sortInfo.r++));
+            } else {
+                List_at_put_(dst, fd->controlFlow.sortInfo.k++,
+                             List_at_(src, fd->controlFlow.sortInfo.l++));
+            }
+            fd->state = FRAME_STATE_SORT_STEP;
             break;
         }
 

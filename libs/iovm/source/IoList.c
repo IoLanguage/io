@@ -21,6 +21,7 @@ round-trip used by the object serialization machinery.
 */
 
 #include <math.h>
+#include <limits.h>
 #include "IoList.h"
 #include "IoObject.h"
 #include "IoState.h"
@@ -1130,7 +1131,15 @@ int SortContext_compareForSort(SortContext *self, void *ap, void *bp) {
 
 IO_METHOD(IoList, sortInPlaceBy) {
     /*doc List sortInPlaceBy(aBlock)
-    Sort the list using aBlock as the compare function. Returns self.
+    Sorts the list with aBlock as the compare function: it is called with
+    two items and answers whether the first goes before the second.
+    Returns self.
+    <br/>
+    The sort is stable: items that aBlock does not put in an order (it
+    answers false both ways round) stay in the order they were in. aBlock
+    can wait, like any other code. The list is written once, when the sort
+    is done, with the items it held when the sort began: if aBlock raises
+    it is left as it was, and a change made to it during the sort is lost.
     */
 
     SortContext sc;
@@ -1139,6 +1148,48 @@ IO_METHOD(IoList, sortInPlaceBy) {
     sc.locals = locals;
     sc.block = IoMessage_locals_blockArgAt_(m, locals, 0);
     if (IOSTATE->errorRaised) return IONIL(self);
+
+    // The eval loop does the sort (FRAME_STATE_SORT_STEP), one frame for
+    // each comparison. What follows this block runs only before there is
+    // an eval loop, during bootstrap.
+    if (IOSTATE->currentFrame != NULL) {
+        IoState *state = IOSTATE;
+        IoEvalFrameData *fd = FRAME_DATA(state->currentFrame);
+        size_t n = List_size(DATA(self));
+        IoList *src, *dst;
+        IoMessage *callMsg;
+
+        if (n < 2) return self;
+        IOASSERT(n <= (size_t)INT_MAX, "the list is too long to sort");
+
+        src = IoList_new(state);
+        List_copy_(IoList_rawList(src), DATA(self));
+        dst = IoList_new(state);
+        List_setSize_(IoList_rawList(dst), n);
+        callMsg = IoMessage_newWithName_(state, IOSYMBOL("call"));
+        IoMessage_addCachedArg_(callMsg, state->ioNil);
+        IoMessage_addCachedArg_(callMsg, state->ioNil);
+
+        fd->controlFlow.sortInfo.list = self;
+        fd->controlFlow.sortInfo.src = src;
+        fd->controlFlow.sortInfo.dst = dst;
+        fd->controlFlow.sortInfo.block = sc.block;
+        fd->controlFlow.sortInfo.callMsg = callMsg;
+        fd->controlFlow.sortInfo.n = (int)n;
+        fd->controlFlow.sortInfo.width = 1;
+        fd->controlFlow.sortInfo.lo = 0;
+        fd->controlFlow.sortInfo.mid = 0;
+        fd->controlFlow.sortInfo.hi = 0;
+        fd->controlFlow.sortInfo.l = 0;
+        fd->controlFlow.sortInfo.r = 0;
+        fd->controlFlow.sortInfo.k = 0;
+        fd->controlFlow.sortInfo.inPair = 0;
+
+        fd->state = FRAME_STATE_SORT_STEP;
+        state->needsControlFlowHandling = 1;
+        return state->ioNil;
+    }
+
     sc.blockMsg = IoMessage_new(IOSTATE);
     sc.argMsg1 = IoMessage_new(IOSTATE);
     sc.argMsg2 = IoMessage_new(IOSTATE);

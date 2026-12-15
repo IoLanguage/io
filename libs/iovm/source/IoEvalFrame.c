@@ -196,6 +196,15 @@ void IoEvalFrame_mark(IoEvalFrame *self) {
             IoObject_shouldMarkIfNonNull(fd->controlFlow.foreachInfo.mapSource);
             break;
 
+        case FRAME_STATE_SORT_STEP:
+        case FRAME_STATE_SORT_AFTER_COMPARE:
+            IoObject_shouldMarkIfNonNull(fd->controlFlow.sortInfo.list);
+            IoObject_shouldMarkIfNonNull(fd->controlFlow.sortInfo.src);
+            IoObject_shouldMarkIfNonNull(fd->controlFlow.sortInfo.dst);
+            IoObject_shouldMarkIfNonNull(fd->controlFlow.sortInfo.block);
+            IoObject_shouldMarkIfNonNull(fd->controlFlow.sortInfo.callMsg);
+            break;
+
 #ifdef IO_CALLCC
         case FRAME_STATE_CALLCC_EVAL_BLOCK:
             IoObject_shouldMarkIfNonNull(fd->controlFlow.callccInfo.continuation);
@@ -250,6 +259,8 @@ const char *IoEvalFrame_stateName(IoFrameState state) {
         case FRAME_STATE_FOR_AFTER_BODY: return "for:afterBody";
         case FRAME_STATE_FOREACH_EVAL_BODY: return "foreach:evalBody";
         case FRAME_STATE_FOREACH_AFTER_BODY: return "foreach:afterBody";
+        case FRAME_STATE_SORT_STEP: return "sort:step";
+        case FRAME_STATE_SORT_AFTER_COMPARE: return "sort:afterCompare";
 #ifdef IO_CALLCC
         case FRAME_STATE_CALLCC_EVAL_BLOCK: return "callcc:evalBlock";
 #endif
@@ -289,6 +300,8 @@ IoFrameState IoEvalFrame_stateFromName(const char *name) {
 	if (strcmp(name, "for:afterBody") == 0) return FRAME_STATE_FOR_AFTER_BODY;
 	if (strcmp(name, "foreach:evalBody") == 0) return FRAME_STATE_FOREACH_EVAL_BODY;
 	if (strcmp(name, "foreach:afterBody") == 0) return FRAME_STATE_FOREACH_AFTER_BODY;
+	if (strcmp(name, "sort:step") == 0) return FRAME_STATE_SORT_STEP;
+	if (strcmp(name, "sort:afterCompare") == 0) return FRAME_STATE_SORT_AFTER_COMPARE;
 #ifdef IO_CALLCC
 	if (strcmp(name, "callcc:evalBlock") == 0) return FRAME_STATE_CALLCC_EVAL_BLOCK;
 #endif

@@ -14,8 +14,19 @@ StackOverflowTest := UnitTest clone do(
 		assertTrue(e error beginsWithSeq("Stack overflow"))
 	)
 
-	// The comparison block of sortInPlaceBy is called from C.
+	// Date cpuSecondsToRun runs its argument from C. (The comparison block
+	// of sortInPlaceBy was the example here until the sort became frames
+	// of the eval loop.)
 	testRecursionThroughACFunction := method(
+		o := Object clone
+		o f := method(Date cpuSecondsToRun(f); 1)
+		e := try(o f)
+		assertTrue(e error beginsWithSeq("Stack overflow"))
+		assertEquals(list(1, 2, 3), list(3, 1, 2) sortBy(block(a, b, a < b)))
+	)
+
+	// A sort's block is an ordinary frame, so this is plain recursion.
+	testRecursionThroughASortsBlock := method(
 		o := Object clone
 		o f := method(list(2, 1) sortInPlaceBy(block(a, b, f; true)); 1)
 		e := try(o f)
@@ -27,15 +38,9 @@ StackOverflowTest := UnitTest clone do(
 	testModestNestingThroughACFunction := method(
 		o := Object clone
 		o depth := 0
-		o seen := list()
-		// The sort may call its block more than once; go deeper only the
-		// first time each level is reached.
 		o f := method(n,
 			depth = depth max(n)
-			if(n < 40 and seen contains(n) not,
-				seen append(n)
-				list(2, 1) sortInPlaceBy(block(a, b, f(n + 1); true))
-			)
+			if(n < 40, Date cpuSecondsToRun(f(n + 1)))
 			n
 		)
 		o f(1)

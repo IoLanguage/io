@@ -7369,6 +7369,12 @@ Notable changes in Io over the past twelve months.
 
 Io uses date-based versioning. This page collects the notable changes of the last twelve months — a period in which the VM was rewritten around a stackless evaluator and re-targeted from native binaries to WebAssembly. Entries marked *tagged* correspond to release tags in the [repository](https://github.com/IoLanguage/io); the rest are development milestones on the road between them. For the longer arc, see the [Timeline](../Timeline/index.html).
 
+## Unreleased
+
+*On `master`, not yet tagged.*
+
+- **The comparison block of a sort can wait** — the block given to `sortBy` or `sortInPlaceBy` was called from inside a C sort, so it could not wait: on a timer, on an actor’s result, or on a JS Promise. The sort is now run by the evaluator itself, and the block can wait like any other code. It is also faster: 20,000 numbers sort in about a quarter of the time. Three things change with it. The sort is stable, so items the block does not order keep the order they had. The list is written once, at the end: a block that raises leaves it as it was, where it used to be left half sorted, and a change made to the list during the sort is lost. And a block that answers true for equal items, such as `a <= b`, still sorts but puts equal items in the reverse of their old order.
+
 ## 2026.12.15 — Futures that fail, cancel and time out; JS calls that follow JS’s rules
 
 *Tagged `2026.12.15`.* Actors and futures get what they were missing: a message that raises fails its future, a call can be cancelled or given a timeout, and the deadlock check the Guide has always described is back. In the browser and Node build (`@iolanguage/io`), calls from JavaScript now follow JavaScript’s rules about waiting. Several faults in the scheduler are fixed. Much of this came out of [discussion #582](https://github.com/IoLanguage/io/discussions/582). The first group below changes what existing code does. Cancel, timeout and the deadlock check are new and have had little use outside the test suites.

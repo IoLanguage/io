@@ -51,6 +51,10 @@ typedef enum {
     FRAME_STATE_FOREACH_EVAL_BODY,    // Set slots and push body frame
     FRAME_STATE_FOREACH_AFTER_BODY,   // After body, increment and check
 
+    // Sort states (List sortInPlaceBy: a merge sort the eval loop drives)
+    FRAME_STATE_SORT_STEP,            // Merge until a comparison is needed, or done
+    FRAME_STATE_SORT_AFTER_COMPARE,   // The comparison block has answered
+
     // Callcc states
 #ifdef IO_CALLCC
     FRAME_STATE_CALLCC_EVAL_BLOCK,    // Evaluating callcc block body
@@ -157,6 +161,22 @@ typedef struct IoEvalFrameData {
             int isEach;                   // 1 if "each" (send to element as target)
             IoObject *mapSource;          // Original Map (when collection is a keys list)
         } foreachInfo;
+
+        // A bottom-up merge sort. Runs of `width` items in src are merged
+        // in pairs into dst, then the two swap and the width doubles. Each
+        // comparison is a frame of its own, so the block can wait.
+        struct {
+            IoObject *list;               // The List being sorted
+            IoObject *src;                // List: the pass's source (a copy of the items)
+            IoObject *dst;                // List: the pass's destination
+            IoObject *block;              // The comparison block
+            IoMessage *callMsg;           // call(a, b), its arguments set for each comparison
+            int n;                        // Number of items
+            int width;                    // Length of the runs being merged
+            int lo, mid, hi;              // The pair of runs: [lo, mid) and [mid, hi)
+            int l, r, k;                  // Next in the left run, in the right run, in dst
+            int inPair;                   // Whether lo..k describe a pair being merged
+        } sortInfo;
 
 #ifdef IO_CALLCC
         struct {
