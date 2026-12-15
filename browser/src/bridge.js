@@ -183,9 +183,13 @@ export function createJsImports(vm) {
 				reject = rej;
 			});
 			const handle = vm.handles.register(promise);
-			const entry = { promise, resolve, reject, ioHandle, asked: false };
+			const entry = { promise, resolve, reject, ioHandle, asked: false, settled: false };
 			vm.futures.set(handle, entry);
 			vm.futureEntries.set(promise, entry);
+			// Both are messages to the Io Future (see vm.cancelFuture).
+			// They are on this Promise only: what then() returns has neither.
+			promise.cancel = () => vm.cancelFuture(promise);
+			promise.timeout = (ms) => vm.cancelFuture(promise, ms);
 			noteIoPromise(promise, vm, ioHandle);
 			return handle;
 		},
@@ -198,6 +202,7 @@ export function createJsImports(vm) {
 		js_settle_promise(promiseHandle, how, argc) {
 			const entry = vm.futures.get(promiseHandle);
 			if (!entry) return;
+			entry.settled = true;
 			vm.futures.delete(promiseHandle);
 			forgetIoPromise(entry.promise);
 

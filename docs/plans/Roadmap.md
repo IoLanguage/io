@@ -252,14 +252,15 @@ started 2026-12-13, see "Order of work" at the end of the item):
     can settle, a label, `beginTimeout`). Where Claude would differ
     from strvct: the npm package does not change the global `Promise`
     (`cancel()` is on the Promise that `io.asyncCall` returns).
-  - **What cancel does.** A call still in the actor queue is removed and
-    its JS Promise rejects. A call that is running and parked gets an
-    Io exception at its wait point, so its own handlers run, and the JS
-    Promise rejects only when the Io code has finished unwinding. The
-    actor then takes its next message. That a cancel ends one call
-    and nothing else is decided (above); the rest of this is Claude's.
-    The building block that is missing: ending a parked coroutine's
-    wait with an exception.
+  - **What cancel does** (agreed 2026-12-15, and built that day: see
+    "Cancel and timeout" under "Recently done"). A call still in the
+    actor queue is removed and its JS Promise rejects. A call that is
+    running and parked gets an Io exception at its wait point, so its
+    own handlers run, and the JS Promise rejects only when the Io code
+    has finished unwinding. The actor then takes its next message.
+    That a cancel ends one call and nothing else was decided earlier
+    (above); the rest was Claude's proposal, put to Steve as three
+    points on 2026-12-15: "Those all look good to me."
   - **A wait that would deadlock raises** (built 2026-12-13, not yet
     released). The Guide ("Auto Deadlock Detection") says a future checks, before it waits,
     whether the wait would deadlock, by following the connected
@@ -322,6 +323,9 @@ started 2026-12-13, see "Order of work" at the end of the item):
         fault in the program, and raising at the wait says where it
         is (the reason is Claude's).
   - The names `cancel`, `setError` and the timeout's are placeholders.
+    As built: `Future cancel`, `Future timeout(seconds)`, `Future
+    Cancelled`, `Future Timeout`; in JS, `promise.cancel()` and
+    `promise.timeout(ms)`.
 
   Raised by Steve on 2026-12-11, to be discussed (the notes under each
   are Claude's first thoughts, not agreed):
@@ -536,18 +540,20 @@ started 2026-12-13, see "Order of work" at the end of the item):
      wakes the one that started it" under "Recently done"): the
      scheduler fault above, in a PR of its own (Steve, 2026-12-13: yes
      to doing it next).
-  3. Ending a parked coroutine's wait with an exception (**built
-     2026-12-15**, see "A coroutine's wait can be ended with an
-     exception" under "Recently done"); then the timeout and cancel on
-     both kinds of Future, which are not built. Decided in principle;
-     the names are open.
+  3. **Built 2026-12-15**: ending a parked coroutine's wait with an
+     exception (see "A coroutine's wait can be ended with an
+     exception" under "Recently done"), then the timeout and cancel on
+     both kinds of Future (see "Cancel and timeout" there). The names
+     are open.
   4. **Built 2026-12-13** (see "JS-to-Io calls follow JS's rules"
      under "Recently done"): an Io Future crossing to JS as a Promise,
      `asyncCall` as an actor send, the synchronous rule and its error
      text. The two answers it waited on came that day (above). Done
      before step 3, which it does not depend on.
   5. README, `index.d.ts`, `agents/wasm/subplans/Async.md`, release
-     notes.
+     notes. The first three were written with each step. Left: the
+     release notes entry, at release time, and the Guide, which does
+     not yet mention `cancel`, `timeout`, or a Future that fails.
 
   Also measured, and not part of this item: a JS-to-Io proxy call of a
   method that returns `1` costs about 14 µs and an `io.call` about 19
@@ -1100,12 +1106,75 @@ Housekeeping:
 
 ### Recently done
 
+- **Cancel and timeout** (not yet released; 2026-12-15). The rest of
+  step 3 of the queued item under "Recommended next", where the
+  decisions are recorded with their dates. In `libs/iovm/io/Actor.io`
+  for every host, and in `browser/` for the JS side.
+  - **`aFuture cancel`** ends that call and nothing else: the actor,
+    the rest of its queue and other Futures are left alone.
+    - A message that has not started is taken off the queue and never
+      runs. Its Future fails at once.
+    - In one that is running, a `Future Cancelled` is raised where its
+      code waits (`Coroutine endWaitWith`, the entry below), so its own
+      handlers run. The Future fails when the message has ended, and
+      fails with the `Future Cancelled` whatever the message then did:
+      caught it and returned, raised something else, or never waited
+      again and ran to its end. The actor then takes its next message.
+    - Whatever is waiting on the result has the exception raised where
+      it waits, as for any failed message.
+    - A cancel is not passed on: a message that was itself waiting on
+      another actor's Future leaves that one as it was.
+  - **`aFuture timeout(seconds)`** is a cancel that a timer makes,
+    with a `Future Timeout`, which is a `Future Cancelled`. The time
+    counts from the message, so it covers the wait in the queue. When
+    the Future settles first the timer is dropped, so it does not keep
+    a program from ending.
+  - **From JS:** the Promise that stands for an Io Future (what
+    `io.asyncCall` returns, or one Io handed over) has `cancel()` and
+    `timeout(ms)`. Both send the message to the Io Future; nothing
+    settles on the JS side until the Io code has ended. The Promise
+    rejects with an `IoError` whose `ioError` is the exception.
+  - **Io waiting on JS:** a `JSFuture` answers `cancel` and
+    `timeout(seconds)` too: `JS fetch(url) timeout(5) await`. There is
+    no Io code doing the work, so what ends is the waiting: every
+    coroutine in `await` has the exception raised there, and so does
+    a later `await`. The JS work is not told, and its result is not
+    used when it arrives.
+  - In Io the holder of a call has a `FutureProxy`, which passes every
+    message on to the result, so the Future is reached through it:
+    `f := obj futureSend(load); f _future timeout(0.5)`.
+  - `handleActorException` is sent for a cancelled message as for any
+    failed one; the default prints nothing for a `Future Cancelled`.
+  - **Cost**, under wasmtime, against the entry below: `futureSend`
+    and use 73 to 74 µs, `asyncSend` 36 to 37 µs.
+  - **Tests.** `FutureCancelTest.io` (19); three in
+    `browser/test/vm.test.mjs` (cancel from JS, timeout from JS, Io
+    cancelling or timing out its wait on a JS Promise).
+  - **Open, Claude's notes, not agreed.**
+    - The names, all Claude's: `cancel`, `cancelWith`, `timeout`,
+      `stopTimeout`, `Future Cancelled`, `Future Timeout`, and in JS
+      `cancel()` and `timeout(ms)`.
+    - `f _future cancel` is how Io code reaches the Future. It works,
+      and `_future` reads as private. A send that answers the Future
+      itself (`actorSend` does, with a message object) may want a
+      plainer form.
+    - A timer is a coroutine that waits and then cancels. It is
+      simple, and each pending timeout costs a coroutine.
+    - "One protocol for both kinds of Io Future" (proposed under the
+      queued item) is now true of `state`, `isReady`, `cancel`,
+      `timeout` and `stopWaiting`, and not of the rest: an actor
+      Future has `setResult` and `setError`, a `JSFuture` has `label`.
+    - A cancelled message that never waits again cannot be stopped.
+      With a time slice it could be: the host already stops
+      background code that way. Not built, and it would break the
+      rule that the exception arrives where the code waits.
+
 - **A coroutine's wait can be ended with an exception** (not yet
   released; 2026-12-15). The first part of step 3 of the queued item
   under "Recommended next": the building block that cancel and timeout
   need. Steve, 2026-12-15: "please start work on whatever you'd
   recommend from the roadmap"; this is what Claude recommended. In the
-  core VM, for every host; nothing uses it yet.
+  core VM, for every host. Cancel and timeout (above) use it.
   - **`aCoroutine endWaitWith(anException)`** raises anException in
     that coroutine at the point where it waits: in `wait`, `yield` or
     `pause`, where it uses a Future's result, or at an `await` of a JS
@@ -1149,12 +1218,8 @@ Housekeeping:
     - The exception is whatever object the caller gives. Cancel and
       timeout will want protos of their own, to be named with `Future
       Deadlock`.
-    - Not built, and waiting on "What cancel does" under the queued
-      item, which is still Claude's proposal: `cancel` and a timeout
-      on the actor `Future` and on `JSFuture`, `cancel()` on the JS
-      Promise from `io.asyncCall`, and the rule that a cancelled
-      call's caller gets the cancel error even if the method caught
-      the exception and returned.
+    - Cancel and timeout were built on it the same day (the entry
+      above).
 
 - **A time slice no longer ends inside the VM's coroutine
   bookkeeping** (not yet released; 2026-12-15). The fault is described

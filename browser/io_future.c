@@ -110,6 +110,21 @@ IO_METHOD(IoObject, Future_rawAwait) {
 	return IONIL(self);
 }
 
+static void IoFuture_wakeWaiters(IoObject *self);
+
+// rawCancel — settle a pending Future as rejected, from Io, and wake what
+// waits on it. The exception is kept on the Io side (JSFuture cancelWith),
+// which raises it in await before rawAwait is reached.
+IO_METHOD(IoObject, Future_rawCancel) {
+	(void)locals; (void)m;
+	IoFutureData *data = DATA(self);
+	if (data->state != FUTURE_PENDING) return self;
+	data->state = FUTURE_REJECTED;
+	data->value = NULL;
+	IoFuture_wakeWaiters(self);
+	return self;
+}
+
 // isReady — return true if resolved or rejected
 IO_METHOD(IoObject, Future_isReady) {
 	(void)locals; (void)m;
@@ -179,7 +194,17 @@ IO_METHOD(IoObject, Future_type) {
 // run queue; the next scheduler tick resumes them.
 extern void io_browser_make_runnable(IoObject *coro);
 
+extern void io_browser_run_later(IoObject *target, IoMessage *msg);
+
 static void IoFuture_wakeWaiters(IoObject *self) {
+	// A timeout set in Io (JSFuture timeout) has a coroutine on a timer.
+	// Settled, the Future has no use for it: stopTimeout drops it.
+	IoObject *timer = IoObject_rawGetSlot_(self, IoState_symbolWithCString_(IOSTATE, "timeoutCoro"));
+	if (timer && !ISNIL(timer)) {
+		io_browser_run_later(self, IoMessage_newWithName_(IOSTATE,
+			IoState_symbolWithCString_(IOSTATE, "stopTimeout")));
+	}
+
 	IoObject *waiters = IoObject_rawGetSlot_(self, IoState_symbolWithCString_(IOSTATE, "waiters"));
 	if (!waiters || !ISLIST(waiters)) return;
 	size_t n = IoList_rawSize(waiters);
@@ -189,8 +214,11 @@ static void IoFuture_wakeWaiters(IoObject *self) {
 	List_removeAll(IoList_rawList(waiters));
 }
 
+// A Future settles once. One that Io has cancelled stays cancelled when
+// its JS Promise settles later: the result is not used.
 void IoFuture_resolve(IoObject *self, IoObject *value) {
 	IoFutureData *data = DATA(self);
+	if (data->state != FUTURE_PENDING) return;
 	data->state = FUTURE_RESOLVED;
 	data->value = value;
 	IoFuture_wakeWaiters(self);
@@ -198,6 +226,7 @@ void IoFuture_resolve(IoObject *self, IoObject *value) {
 
 void IoFuture_reject(IoObject *self, IoObject *error) {
 	IoFutureData *data = DATA(self);
+	if (data->state != FUTURE_PENDING) return;
 	data->state = FUTURE_REJECTED;
 	data->value = error;
 	IoFuture_wakeWaiters(self);
@@ -220,6 +249,7 @@ int IoFuture_isFuture(IoObject *self) {
 IoObject *IoFuture_proto(void *state) {
 	IoMethodTable methodTable[] = {
 		{"rawAwait", IoObject_Future_rawAwait},
+		{"rawCancel", IoObject_Future_rawCancel},
 		{"isReady",  IoObject_Future_isReady},
 		{"state",    IoObject_Future_state},
 		{"label",    IoObject_Future_label},

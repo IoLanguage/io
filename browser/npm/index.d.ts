@@ -52,6 +52,33 @@ export class IoError extends Error {
 	backtrace: string;
 }
 
+/**
+ * A Promise that stands for an Io Future: what `asyncCall` returns, and what
+ * an Io Future becomes when Io hands it to JS. `cancel` and `timeout` are on
+ * this Promise only; the one `then()` returns has neither.
+ */
+export interface IoPromise<T> extends Promise<T> {
+	/**
+	 * End this call and nothing else. A call that has not started never
+	 * runs, and the Promise rejects at once. In one that is running, Io
+	 * raises a `Future Cancelled` exception where the code is waiting, so
+	 * its own handlers run, and the Promise rejects when the code has ended,
+	 * whatever it then did. Code that never waits runs to its end and its
+	 * result is dropped. Rejects with an `IoError` whose `ioError` is the
+	 * exception. Does nothing once the Promise has settled. Returns the
+	 * Promise.
+	 */
+	cancel(): this;
+	/**
+	 * Cancel, as `cancel()` does, if the Promise has not settled `ms`
+	 * milliseconds from now. The exception is a `Future Timeout`, a kind of
+	 * `Future Cancelled`. The time counts the wait in the target's queue.
+	 * Throws a `TypeError` unless `ms` is a number, 0 or more. Returns the
+	 * Promise.
+	 */
+	timeout(ms: number): this;
+}
+
 export class Io {
 	/** Load and start a new, independent VM. */
 	static load(options?: LoadOptions): Promise<Io>;
@@ -90,14 +117,14 @@ export class Io {
 	 * `onOutput` listeners, or into the output of an eval running at the
 	 * time.
 	 */
-	asyncCall(target: any, messageName: string, ...args: unknown[]): Promise<unknown>;
+	asyncCall(target: any, messageName: string, ...args: unknown[]): IoPromise<unknown>;
 
 	/**
 	 * The old name of `asyncCall`. Two calls to the same Io object no longer
 	 * run at the same time, as they did under this name.
 	 * @deprecated Use `asyncCall`.
 	 */
-	call(target: any, messageName: string, ...args: unknown[]): Promise<unknown>;
+	call(target: any, messageName: string, ...args: unknown[]): IoPromise<unknown>;
 
 	/**
 	 * Send a message to the Io object behind a handle (`proxy.__ioHandle`)
