@@ -421,14 +421,25 @@ static const char *scheduler_io_source =
 	"		if(isReady not,\n"
 	"			if(Scheduler hostCanSwitch not, Coroutine currentCoroutine resume)\n"   // raises
 	"			Scheduler hostAwaiters append(Coroutine currentCoroutine)\n"
+	"			c := Coroutine currentCoroutine\n"
 	"			while(isReady not,\n"
 	"				if(self hasLocalSlot(\"waiters\") not, self waiters := List clone)\n"
-	"				waiters appendIfAbsent(Coroutine currentCoroutine)\n"
-	"				Coroutine currentCoroutine pause\n"
+	"				waiters appendIfAbsent(c)\n"
+	// As Future waitOnResult does, so that a wait ended from outside
+	// (Coroutine endWaitWith) can take back what it recorded
+	"				c setSlot(\"waitingFuture\", self)\n"
+	"				c pause\n"
+	"				c setSlot(\"waitingFuture\", nil)\n"
 	"			)\n"
-	"			Scheduler hostAwaiters remove(Coroutine currentCoroutine)\n"
+	"			Scheduler hostAwaiters remove(c)\n"
 	"		)\n"
 	"		rawAwait\n"
+	"	) setNoSlice(true)\n"
+	"	stopWaiting := method(coro,\n"
+	"		if(self hasLocalSlot(\"waiters\"), waiters remove(coro))\n"
+	"		coro setSlot(\"waitingFuture\", nil)\n"
+	"		Scheduler hostAwaiters remove(coro)\n"
+	"		self\n"
 	"	) setNoSlice(true)\n"
 	// Any other message waits for the value and is sent on to it. Only this
 	// message: the eval loop carries on with the rest of the chain itself.

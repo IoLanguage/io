@@ -626,6 +626,38 @@ test("a time slice never ends partway through a wait, an actor send or an await"
 		nil`, "list(done size, inner size)", "==> list(10, 800)\n");
 });
 
+test("Io can end a coroutine's wait on a JS Promise", async (t) => {
+	const vm = await Io.load();
+	t.after(() => vm.dispose());
+	globalThis.never = () => new Promise(() => {});
+	let printed = "";
+	vm.onOutput((text) => (printed += text));
+	await vm.eval(`
+		W := Object clone do(
+			log := list()
+			p := JS never
+			run := method(
+				e := try(self getSlot("p") await)
+				log append(if(e, e error, "no exception"))
+				wait(0.01)
+				log append("carried on")
+			)
+		)
+		c := W coroDoLater(run)
+		nil`);
+	// Parked on the Promise, which will never settle. (The yield lets the
+	// coroutine get that far: asked for waiters before then, the Promise's
+	// stand-in in Io would wait for a value to send the message on to.)
+	assert.equal((await vm.eval('yield; list(W log size, Scheduler hostAwaiters size, W getSlot("p") waiters size)')).output, "==> list(0, 1, 1)\n");
+	// The exception is raised at the await. The coroutine catches it and
+	// carries on, and nothing is left saying it still waits on the Promise.
+	await vm.eval('c endWaitWith(Exception clone setError("stop awaiting")); nil');
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	assert.equal((await vm.eval('list(W log, Scheduler hostAwaiters size, W getSlot("p") waiters size, c waitingFuture isNil, c isFinished)')).output,
+		'==> list(list("stop awaiting", "carried on"), 0, 0, true, true)\n');
+	assert.equal(printed, "");
+});
+
 test("eval's onOutput receives output as it is printed", async () => {
 	const collect = async (vm, code) => {
 		const pieces = [];
