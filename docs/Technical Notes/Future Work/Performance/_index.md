@@ -86,7 +86,7 @@ Rough scorecard against the current interpreter on the [micro set](/bench/): a m
 
 ## The Suspension Problem
 
-Coroutines, `callcc`, and resumable exceptions are where both JIT stories get uncomfortable, because the optimization that makes calls fast — using the host's native stack — is the same one that makes suspension expensive. The current interpreter is near-optimal on this axis: a coroutine switch is a couple of pointer swaps and `callcc` capture is O(1), because frames already live on the heap. The [bench suite](/bench/) tracks this directly (`coroutineSwitches` in the micro set, `cheapconcurrency` in the program set) so neither path can regress it silently.
+Coroutines, `callcc`, and resumable exceptions are where both JIT stories get uncomfortable, because the optimization that makes calls fast — using the host's native stack — is the same one that makes suspension expensive. The current interpreter is near-optimal on this axis: a coroutine switch is a couple of pointer swaps, and `callcc` capture copies the frame chain (a cost in proportion to its depth) with no native stack to unwind, because frames already live on the heap. The [bench suite](/bench/) tracks this directly (`coroutineSwitches` in the micro set, `cheapconcurrency` in the program set) so neither path can regress it silently.
 
 The options, per path:
 

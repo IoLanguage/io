@@ -46,7 +46,7 @@ Parsing produces a tree of `IoMessage` nodes, each holding a `name` symbol, an a
 
 Then `IoMessage_opShuffle.c` rewrites the tree by operator precedence using the table in `libs/iovm/io/OperatorTable.io`. After shuffling, an expression like `1 + 2 × 3` has become `1 +(2 ×(3))` — the same tree shape you'd get from an explicit method call.
 
-Because messages are first-class objects, the shuffle is just tree rewriting on live data. Programs can read, rewrite, and evaluate messages the same way. This is what makes `if`, `while`, `for`, and `method` implementable in Io itself rather than as compiler built-ins.
+Because messages are first-class objects, the shuffle is just tree rewriting on live data. Programs can read, rewrite, and evaluate messages the same way. This is what lets `if`, `while`, `for`, and `method` be ordinary messages rather than compiler built-ins.
 
 ## Evaluation
 
@@ -82,7 +82,7 @@ if  while  loop  for  callcc  method  block
 foreach  reverseForeach  foreachLine
 ```
 
-The iterative evaluator checks for these by name in two places in `IoState_iterative.c` and skips pre-evaluation. The method then evaluates its argument messages explicitly with the evaluator APIs.
+Each of these is a CFunction tagged with an `isLazyArgs` flag when the VM starts (`IoState_markLazyArgsCFunctions_` in `IoState.c`). The eval loop checks the flag on the function a message resolves to, at every activation, and skips pre-evaluation; the function then evaluates the argument messages it wants. The flag is on the function, not the name, so an alias (`elseif := getSlot("if")`) behaves the same, and a slot of one of these names that holds something else is treated as what it holds. The control-flow ones also run as states of the eval loop rather than as nested C calls, which is what lets a loop body switch coroutines.
 
 ## The Standard Library
 
