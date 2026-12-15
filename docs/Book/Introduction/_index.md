@@ -25,7 +25,7 @@ In Io, all values are objects (of which, anything can change at runtime, includi
 
 ## Getting Started
 
-Io is distributed as a single WebAssembly module (`io_static.wasm`) that runs under any WASM host — [wasmtime](https://wasmtime.dev), Node.js, or a browser. Source and build instructions live at [github.com/IoLanguage/io](https://github.com/IoLanguage/io).
+Io is distributed as WebAssembly: `io_static.wasm` runs from the command line under [wasmtime](https://wasmtime.dev), and the `@iolanguage/io` npm package runs in Node.js and browsers. Source and build instructions live at [github.com/IoLanguage/io](https://github.com/IoLanguage/io).
 
 
 

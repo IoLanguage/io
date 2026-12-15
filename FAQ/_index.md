@@ -14,7 +14,7 @@ Every object is a prototype. There are no classes, no distinction between instan
 
 Concurrency is built around actors and futures rather than threads. Any object can receive `asyncSend` or `futureSend` messages and run its own coroutine; futures are transparent (they become their result when touched) and the VM detects deadlocks by walking the future graph.
 
-The evaluator is stackless — execution runs on a heap-allocated frame state machine instead of the C stack — enabling first-class continuations (`callcc`), portable coroutines without platform-specific assembly, and robust exception unwinding without `setjmp`/`longjmp`.
+The evaluator is stackless — execution runs on a heap-allocated frame state machine instead of the C stack — enabling portable coroutines without platform-specific assembly, tail-call optimization, and robust exception unwinding without `setjmp`/`longjmp`. First-class continuations (`callcc`) are a build option, off by default.
 
 ## Is Io production-ready?
 
@@ -26,15 +26,15 @@ The new WASM target (and the stackless evaluator it is built on) is not yet well
 
 JavaScript has classes, `new`, statements, keywords, and a sharp distinction between primitives and objects. Io has none of these. Inheritance is differential — clones share their proto's slots until written — and multiple inheritance falls out naturally because every object carries a list of protos.
 
-Control flow is not built in. In Io, `if`, `while`, and `for` are regular methods written in Io itself, made possible because messages receive their arguments as unevaluated message trees.
+Control flow has no syntax of its own. In Io, `if`, `while`, and `for` are ordinary messages: a method can take its arguments as unevaluated message trees and decide which to evaluate. The built-in ones are primitives written in C, and a program can define others of its own in Io.
 
 Concurrency is coroutine-based rather than callback- or `async`/`await`-based. There is no function coloring — any method can yield, and any object can be sent a message asynchronously with `futureSend` (futures) or `asyncSend` (fire-and-forget). Code that waits on a future reads like straight-line code; there is no separate async function type or await keyword to propagate through call sites.
 
-The evaluator is stackless — execution runs on heap-allocated frames rather than the C stack — so Io also has first-class continuations (`callcc`), something JavaScript does not expose at all.
+The evaluator is stackless — execution runs on heap-allocated frames rather than the C stack — so a computation can be captured as a first-class continuation (`callcc`), something JavaScript does not expose at all. `callcc` is a build option, off by default.
 
 ## Why a WASM/WASI target?
 
-WebAssembly gives Io a single portable binary that runs under wasmtime, Node.js, or a browser — without platform-specific build matrices, coroutine assembly, or native addons. Hosting Io in a browser unlocks direct DOM access, and the bidirectional Io↔JavaScript bridge replaces the old native-addon model with something that works the same everywhere the host does.
+WebAssembly gives Io portable binaries without platform-specific build matrices, coroutine assembly, or native addons: one build runs from the command line under wasmtime, another in browsers and Node.js. Hosting Io in a browser unlocks direct DOM access, and the bidirectional Io↔JavaScript bridge replaces the old native-addon model with something that works the same everywhere the host does.
 
 ## Can Io still embed in a C or native application?
 

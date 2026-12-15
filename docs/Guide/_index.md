@@ -107,7 +107,7 @@ Running:
 wasmtime --dir=. build/bin/io_static
 ```
 
-will open the Io interpreter prompt. The same binary can also be invoked under Node.js, or loaded into a browser REPL that talks to the VM through the Io↔JavaScript bridge.
+will open the Io interpreter prompt. The browser REPL runs the same VM from a separate build, `io_browser.wasm`, which talks to the page through the Io↔JavaScript bridge.
 
 You can evaluate code by entering it directly. Example:
 
@@ -1152,16 +1152,26 @@ MyErrorType := Error clone
 
 ### Resumable Exceptions
 
-Because evaluation state lives in heap-allocated frames, the frame that raised an exception is still a live, inspectable object when a handler runs. A handler can choose to *resume* the computation at the point of the raise — returning a value in place of the exception — instead of unwinding past it. This enables Smalltalk- or Common-Lisp-style condition handling where the handler decides whether to retry, substitute a value, or abort.
+`raise` unwinds: control leaves the point of the raise for good. `signal` is its resumable counterpart. A handler installed with `withHandler` is called while the signalling code is still in place, and the value it supplies becomes the value of the `signal` expression, so the computation carries on from there:
+
+```
+result := withHandler(Exception,
+    block(e, resume, resume invoke(42)),
+    Exception signal("need a value") + 1
+)
+result println  // 43
+```
+
+A `signal` that no handler takes behaves as a `raise`. This is the resuming half of Smalltalk- or Common-Lisp-style condition handling; there are no named restarts.
 
 
 
 
 ## Continuations
 
-The iterative evaluator makes first-class continuations straightforward: `callcc` snapshots the current frame chain as an ordinary Io object. That object can be stored, invoked later, or — because it's just a graph of Io values — serialized and resumed in another process.
+The iterative evaluator makes first-class continuations straightforward: `callcc` copies the current frame chain into an ordinary Io object, a Continuation. That object can be stored, invoked later, or copied to be invoked more than once.
 
-`callcc` is not exposed in the top-level Lobby because it's easy to misuse. Where continuations are needed, they're reachable through the VM's reflective interface.
+`callcc` is left out of the default build, because a continuation invoked late can jump back past cleanup code and leave exception handlers in a wrong state. Building the VM with `-DIO_CALLCC` adds it.
 
 
 
@@ -1703,7 +1713,7 @@ asUCS4
 
 ## Embedding
 
-On the default WASM target, the "embedding" surface is a single WebAssembly module: a host (wasmtime, Node.js, a browser) loads `io_static.wasm`, imports its few WASI functions, and drives it by feeding source strings or messages. The Io↔JavaScript bridge on browser/Node hosts plays the role that native addons and direct C embedding played in earlier Io releases.
+On the WASM target, a host embeds Io by loading a WebAssembly module and sending it source strings or messages. There are two such modules. In browsers and Node.js it is `io_browser.wasm` (the `@iolanguage/io` npm package), where the Io↔JavaScript bridge plays the role that native addons and direct C embedding played in earlier Io releases. For other languages it is `io_embed.wasm`, a WebAssembly component with a typed interface, loaded with a component runtime such as wasmtime. `io_static.wasm` is the command-line program, not an embedding interface.
 
 The C-level embedding API described below still reflects how the VM is structured internally, and is accurate if you build the VM as a plain C library rather than a WASM module. Use it as a reference for the shape of the API and the relationship between `IoState`, coroutines, and Io objects.
 

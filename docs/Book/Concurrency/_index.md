@@ -132,8 +132,8 @@ It's also possible to pause and resume an object. See the concurrency methods of
 
 ## Continuations
 
-Because evaluation state lives in heap-allocated frames rather than on the C stack, Io supports first-class continuations. `callcc` captures the current computation — its frame chain and local state — as a first-class object that can be stored, invoked later, or even serialized and resumed in another process.
+Because evaluation state lives in heap-allocated frames rather than on the C stack, the VM can support first-class continuations. `callcc` copies the current computation — its frame chain and local state — into a first-class object that can be stored, invoked later, or copied to be invoked more than once.
 
-The same property also makes it possible to model resumable exceptions: a handler can choose to resume the computation at the point of the raise, rather than unwinding past it, enabling Smalltalk- or Common-Lisp-style condition systems.
+The same property is what makes resumable exceptions possible: a handler installed with `withHandler` can supply a value at the point of a `signal`, and the computation carries on from there rather than unwinding. See Resumable Exceptions under Control Flow.
 
-Because `callcc` is easy to misuse, it is not exposed in the top-level Lobby. It is available where needed through the VM's reflective interface.
+`callcc` is left out of the default build, because a continuation invoked late can jump back past cleanup code and leave exception handlers in a wrong state. Building the VM with `-DIO_CALLCC` adds it.
