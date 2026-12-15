@@ -74,6 +74,9 @@ IOVM_API IO_METHOD(IoList, appendSeq);
 IOVM_API IO_METHOD(IoList, remove);
 IOVM_API IO_METHOD(IoList, push);
 IOVM_API IO_METHOD(IoList, pop);
+IOVM_API IO_METHOD(IoList, removeFirst);
+IOVM_API IO_METHOD(IoList, isEmpty);
+IOVM_API IO_METHOD(IoList, isNotEmpty);
 
 IO_METHOD(IoList, setSize);
 IOVM_API IO_METHOD(IoList, removeAll);

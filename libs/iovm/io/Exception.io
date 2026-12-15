@@ -93,10 +93,13 @@ Scheduler := Object clone do(
 		Moves coroutines whose timer deadlines have passed back onto
 		the run queue, in deadline order. Returns self.
 		*/
-		if(timers isEmpty, return self)
-		now := Date clone now asNumber
-		while(timers isEmpty not and(timers first at(0) <= now),
-			yieldingCoros appendIfAbsent(timers removeFirst at(1))
+		// (written without a return: this is sent at every yield and
+		// pause, and with no timers it should cost as little as it can)
+		if(timers isNotEmpty,
+			now := Date clone now asNumber
+			while(timers isNotEmpty and(timers first at(0) <= now),
+				yieldingCoros appendIfAbsent(timers removeFirst at(1))
+			)
 		)
 		self
 	)
@@ -277,8 +280,11 @@ Coroutine do(
 			if(self getSlot("waitException"), self raiseWaitException)
 			loop(
 				Scheduler wakeExpiredTimers
-				while(yieldingCoros isEmpty and(Scheduler timers isEmpty not),
-					Scheduler idleUntilNextTimer
+				// (the if spares a running program the while's own steps)
+				if(yieldingCoros isEmpty,
+					while(yieldingCoros isEmpty and(Scheduler timers isEmpty not),
+						Scheduler idleUntilNextTimer
+					)
 				)
 				next := yieldingCoros removeFirst
 				if(next isNil,

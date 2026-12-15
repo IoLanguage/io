@@ -111,6 +111,9 @@ IoList *IoList_proto(void *state) {
 
         {"remove", IoList_remove},
         {"pop", IoList_pop},
+        {"removeFirst", IoList_removeFirst},
+        {"isEmpty", IoList_isEmpty},
+        {"isNotEmpty", IoList_isNotEmpty},
 
         {"atInsert", IoList_atInsert},
         {"at", IoList_at},
@@ -853,6 +856,39 @@ IO_METHOD(IoList, pop) {
 
     IoObject *v = List_pop(DATA(self));
     return (v) ? v : IONIL(self);
+}
+
+// removeFirst, isEmpty and isNotEmpty were one-line methods in List.io and
+// List_bootstrap.io. They are primitives because the scheduler's run queue
+// sends them at every yield and pause, where a method call costs several
+// times what the list operation does.
+
+IO_METHOD(IoList, removeFirst) {
+    /*doc List removeFirst
+    Returns the first item and removes it from the list. nil is returned
+    if the list is empty.
+    */
+
+    List *list = DATA(self);
+    IoObject *v;
+
+    if (List_size(list) == 0) return IONIL(self);
+    v = List_at_(list, 0);
+    List_removeIndex_(list, 0);
+    IoObject_isDirty_(self, 1);
+    return v ? v : IONIL(self);
+}
+
+IO_METHOD(IoList, isEmpty) {
+    //doc List isEmpty Returns true if the list has no items.
+
+    return IOBOOL(self, List_size(DATA(self)) == 0);
+}
+
+IO_METHOD(IoList, isNotEmpty) {
+    //doc List isNotEmpty Returns true if the list has at least one item.
+
+    return IOBOOL(self, List_size(DATA(self)) != 0);
 }
 
 IO_METHOD(IoList, atInsert) {
