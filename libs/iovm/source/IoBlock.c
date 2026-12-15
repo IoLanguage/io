@@ -152,6 +152,8 @@ IoBlock *IoBlock_proto(void *vState) {
         {"call", IoBlock_call},
         {"setPassStops", IoBlock_setPassStops_},
         {"passStops", IoBlock_passStops},
+        {"setNoSlice", IoBlock_setNoSlice_},
+        {"noSlice", IoBlock_noSlice},
         {"setProfilerOn", IoBlock_setProfilerOn},
         {"profilerTime", IoBlock_profilerTime},
         {NULL, NULL},
@@ -187,6 +189,7 @@ IoBlock *IoBlock_rawClone(IoBlock *proto) {
     DATA(self)->scope = protoData->scope;
     IoObject_isActivatable_(self, IoObject_isActivatable(proto));
     DATA(self)->passStops = DATA(proto)->passStops;
+    DATA(self)->noSlice = DATA(proto)->noSlice;
     return self;
 }
 
@@ -572,6 +575,43 @@ IO_METHOD(IoBlock, setPassStops_) {
     DATA(self)->passStops = ISTRUE(IoMessage_locals_valueArgAt_(m, locals, 0));
     return self;
 }
+
+IO_METHOD(IoBlock, noSlice) {
+    /*doc Block noSlice
+    Returns whether a time slice is kept from ending while the receiver
+    runs. See setNoSlice.
+    */
+
+    return IOBOOL(self, DATA(self)->noSlice);
+}
+
+IO_METHOD(IoBlock, setNoSlice_) {
+    /*doc Block setNoSlice(aBool)
+    Coroutines switch only where the code waits or yields, so code between
+    two waits can count on nothing else running in the middle of it. A host
+    that runs Io in time slices (the browser and Node build, when a time
+    slice is set) breaks that: it can park a coroutine anywhere and run
+    others before it carries on. With this set, it does not do so while
+    the receiver is running: the slice ends once the receiver has returned,
+    or the coroutine has waited. Returns self.
+    <br/>
+    For bookkeeping that other coroutines share and that must not be
+    seen half done, such as "look, then pause". The Scheduler, Coroutine,
+    Future and actor methods that keep the run queue, the timers and the
+    actor queues are marked this way. Keep such a method short: while it
+    runs, nothing else does, the host included.
+    */
+
+    int v = ISTRUE(IoMessage_locals_valueArgAt_(m, locals, 0));
+    if (IOSTATE->errorRaised) return self;
+    DATA(self)->noSlice = v;
+    return self;
+}
+
+/*cdoc Block IoBlock_rawNoSlice(self)
+The noSlice flag, for IoState_isInNoSliceMethod.
+*/
+int IoBlock_rawNoSlice(IoBlock *self) { return DATA(self)->noSlice; }
 
 IO_METHOD(IoBlock, performOn) {
     /*doc Block performOn(anObject, optionalLocals, optionalMessage,

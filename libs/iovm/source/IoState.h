@@ -227,6 +227,8 @@ struct IoState {
     // may lower hostPollCountdown to be called sooner). It may raise an
     // error or switch the current coroutine. The browser host uses it to
     // give the page a turn during long-running code, and to interrupt it.
+    // A callback that parks the running coroutine wherever it stands should
+    // ask IoState_isInNoSliceMethod first (IoState_eval.h).
     void (*hostPollCallback)(struct IoState *);
     int hostPollCountdown;
     // Counts Coroutine resume: a host can tell whether the running

@@ -229,13 +229,26 @@ VM hook:
   following `CORO_WAIT_CHILD` frames up through its parents), and the
   request lapses if none turns up within the same gap. The REPL shows a
   separate button while an episode has lasted a second.
-- **yield and pause finish before a slice** (`Coroutine hostNoSlice`).
-  Both take coroutines off the run queue and then switch. Parked between
-  the two, a coroutine went back on the queue, was run again, and
-  completed its `yield` with no queue entry left: parked for good. A
-  `loop(yield)` coroutine stalled within a second with time slices on. The
-  browser's wrappers set `hostNoSlice` on the current coroutine for the
-  duration, and the poll puts the slice off a few steps while it is set.
+- **The VM's coroutine bookkeeping finishes before a slice**
+  (`Block setNoSlice`). Io's code for coroutines, Futures and actors
+  looks at a queue and then acts on what it saw, which is safe only if
+  nothing else runs in between. `yield` and `pause` take coroutines off
+  the run queue and then switch: parked between the two, a coroutine went
+  back on the queue, was run again, and completed its `yield` with no
+  queue entry left, parked for good (a `loop(yield)` coroutine stalled
+  within a second with time slices on). `wait` adds a timer and then
+  pauses; an actor looks at its queue and then pauses; `await` looks at
+  the Promise and then pauses. Each such method is marked with
+  `setNoSlice(true)` where it is defined (the ends of `Exception.io` and
+  `Actor.io`, and `await` in `io_browser.c`). The poll asks
+  `IoState_isInNoSliceMethod`, which walks the running coroutine's frames
+  for an activation of a marked method, and if there is one it puts the
+  slice off and looks again at the next step, every step, until there is
+  none. (Every few steps is not enough: a loop that goes in and out of
+  marked code can keep being looked at while inside.) Methods that run a
+  message's own code are not marked. Until 2026-12-15 only `yield` and
+  `pause` were covered, by a flag the browser's wrappers set on the
+  coroutine (`hostNoSlice`).
 
 Measured cost with no time slice set: within noise (under 3%) on loop and
 method-call benchmarks.

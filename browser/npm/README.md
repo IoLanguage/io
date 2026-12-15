@@ -50,7 +50,7 @@ await io.eval('JS setTimeout(block("tick" println), 100)');
 - `io.interrupt()` stops the eval in progress with an "interrupted" error.
 - `System exit` ends the VM, not the page or the Node process: the eval in progress resolves with status 1, later evals with status -1, and `io.exitCode` gives the code (null while the VM is alive). `io.onExit(code => ...)` is called when it happens, and calls still waiting reject. Call `Io.load()` for a new VM.
 - `io.interruptBackground()` stops a background coroutine (one started with `coroDoLater`, or an actor) that is running without ever waiting. Nothing stops such code automatically: `io.backgroundBusy` and `io.onBackgroundBusy(listener)` report it, and coroutines that wait or yield are never reported or stopped. Needs a `timeSlice`.
-- `Io.load({ timeSlice: 50 })` makes Io hand control back to JS whenever it has run for 50 ms, so a page stays live during long-running code and `interrupt()` can stop a loop that never waits. Without it, code runs until it waits or finishes, and JS timers and event handlers never run partway through an eval.
+- `Io.load({ timeSlice: 50 })` makes Io hand control back to JS whenever it has run for 50 ms, so a page stays live during long-running code and `interrupt()` can stop a loop that never waits. Without it, code runs until it waits or finishes, and JS timers and event handlers never run partway through an eval. With it, other Io coroutines can also run between any two messages of Io code that doesn't wait; mark a method with `setNoSlice(true)` to keep it in one piece.
 - `io.dispose()` stops a VM.
 
 ## Coroutines, actors and waiting

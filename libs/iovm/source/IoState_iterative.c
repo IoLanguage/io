@@ -158,6 +158,31 @@ IoObject *IoState_preEvalArgAt_(IoState *self, IoMessage *msg, int n) {
     return NULL;
 }
 
+/*cdoc State IoState_isInNoSliceMethod(state)
+True if a method marked with Block setNoSlice is running in the current
+coroutine: one of its frames is an activation of such a method. A host
+that parks coroutines when a time slice runs out asks this first, and
+looks again a few steps later if the answer is yes. Each coroutine has a
+frame chain of its own, so a marked method that another coroutine is
+parked in does not count.
+*/
+int IoState_isInNoSliceMethod(IoState *state) {
+    IoEvalFrame *f = state->currentFrame;
+    while (f) {
+        IoEvalFrameData *fd = FRAME_DATA(f);
+        if (fd->call) {
+            IoObject *activated =
+                ((IoCallData *)IoObject_dataPointer(fd->call))->activated;
+            if (activated && ISBLOCK(activated) &&
+                IoBlock_rawNoSlice((IoBlock *)activated)) {
+                return 1;
+            }
+        }
+        f = fd->parent;
+    }
+    return 0;
+}
+
 /*cdoc State IoState_pushFrame_(state)
 Pushes a new IoEvalFrame onto state->currentFrame. Reuses pooled
 frames when available (their pointer fields were nulled on pop for
