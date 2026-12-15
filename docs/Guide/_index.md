@@ -1010,7 +1010,29 @@ The future raises the same exception each time it is used. Nothing can wait for 
 
 #### Auto Deadlock Detection
 
-An advantage of using futures is that when a future requires a wait, it will check to see if pausing to wait for the result would cause a deadlock and if so, avoid the deadlock and raise an exception. It performs this check by traversing the list of connected futures.
+An advantage of using futures is that when a future requires a wait, it will check to see if pausing to wait for the result would cause a deadlock and if so, avoid the deadlock and raise an exception, a `Future Deadlock`. It performs this check by traversing the list of connected futures.
+
+#### Cancelling and Timeouts
+
+A future can be cancelled by whoever holds it. A future passes every message it is sent on to its result, so the future itself is reached through `_future`:
+
+```
+f := server futureSend(fetch(url))
+f _future cancel
+```
+
+Cancelling ends that one message and nothing else. If the actor has not started it, it is taken off the queue and never runs. If it is running, a `Future Cancelled` exception is raised in its code at the point where that code is waiting, so the code can clean up with `try`. Either way the future fails with the `Future Cancelled`, which is raised in whatever uses the future, and the actor goes on to its next message. Code that never waits is not interrupted: it runs to its end, and its result is dropped.
+
+A timeout is a cancel made by a timer:
+
+```
+f := server futureSend(fetch(url))
+f _future timeout(5)
+e := try(page := f size)
+e catch(Future Timeout, writeln("gave up after 5 seconds"))
+```
+
+The exception is a `Future Timeout`, which is a kind of `Future Cancelled`. The time is in seconds and counts from the `timeout` message, so it includes any wait in the actor's queue.
 
 #### Futures and the Command Line Interface
 

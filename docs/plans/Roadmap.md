@@ -40,14 +40,13 @@ turned out.
 
 ### Recommended next
 
-Updated 2026-12-13. Everything on master is released as `2026.12.09`,
-except the two bridge follow-ups and the actor Futures that can fail
-(see "Recently done").
+Updated 2026-12-15. Everything on master is released as `2026.12.15`.
 Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
-One item is queued, below, and its first step is built. The five items
-listed here on 2026-11-23 are done (see "Recently done").
+The item queued below is built and released, apart from the sorts
+(not yet discussed) and `io.asyncEval`. The five items listed here on
+2026-11-23 are done (see "Recently done").
 
 Queued (designed with Steve from 2026-12-09 to 2026-12-12; building
 started 2026-12-13, see "Order of work" at the end of the item):
@@ -261,8 +260,8 @@ started 2026-12-13, see "Order of work" at the end of the item):
     That a cancel ends one call and nothing else was decided earlier
     (above); the rest was Claude's proposal, put to Steve as three
     points on 2026-12-15: "Those all look good to me."
-  - **A wait that would deadlock raises** (built 2026-12-13, not yet
-    released). The Guide ("Auto Deadlock Detection") says a future checks, before it waits,
+  - **A wait that would deadlock raises** (built 2026-12-13, released
+    `2026.12.15`). The Guide ("Auto Deadlock Detection") says a future checks, before it waits,
     whether the wait would deadlock, by following the connected
     futures, and raises an exception if so. Steve, 2026-12-13: "We did
     have the check for deadlocks", and, asked what became of it, that
@@ -1106,7 +1105,7 @@ Housekeeping:
 
 ### Recently done
 
-- **Cancel and timeout** (not yet released; 2026-12-15). The rest of
+- **Cancel and timeout** (released `2026.12.15`). The rest of
   step 3 of the queued item under "Recommended next", where the
   decisions are recorded with their dates. In `libs/iovm/io/Actor.io`
   for every host, and in `browser/` for the JS side.
@@ -1169,8 +1168,8 @@ Housekeeping:
       background code that way. Not built, and it would break the
       rule that the exception arrives where the code waits.
 
-- **A coroutine's wait can be ended with an exception** (not yet
-  released; 2026-12-15). The first part of step 3 of the queued item
+- **A coroutine's wait can be ended with an exception** (released
+  `2026.12.15`). The first part of step 3 of the queued item
   under "Recommended next": the building block that cancel and timeout
   need. Steve, 2026-12-15: "please start work on whatever you'd
   recommend from the roadmap"; this is what Claude recommended. In the
@@ -1222,7 +1221,7 @@ Housekeeping:
       above).
 
 - **A time slice no longer ends inside the VM's coroutine
-  bookkeeping** (not yet released; 2026-12-15). The fault is described
+  bookkeeping** (released `2026.12.15`). The fault is described
   under "Recommended next" > "Queued" ("A time slice can end partway
   through the Scheduler's own bookkeeping"). Steve, 2026-12-15, asked
   whether to fix it before step 3: yes. In the core VM and
@@ -1309,7 +1308,7 @@ Housekeeping:
     - `interrupt()` and `interruptBackground()` still raise inside
       marked code. What that leaves behind was not looked at.
 
-- **JS-to-Io calls follow JS's rules** (not yet released; 2026-12-13).
+- **JS-to-Io calls follow JS's rules** (released `2026.12.15`).
   Step 4 of the queued item under "Recommended next". "JS-to-Io" is JS
   code calling Io. All of it is in `browser/`; the core VM is unchanged.
   - **A plain call may not wait.** `io.lobby.foo()`, or an Io block or
@@ -1374,7 +1373,7 @@ Housekeeping:
     new rule, 4 changed); `browser/test.html` 86 (3 new).
 
 - **A coroutine that finishes no longer wakes the one that started
-  it** (not yet released; 2026-12-13). Step 2 of the queued item under
+  it** (released `2026.12.15`). Step 2 of the queued item under
   "Recommended next", where the fault is described. In the core VM
   (`IoCoroutine.c`, `IoState_iterative.c`, `Exception.io`), so for
   every host.
@@ -1400,7 +1399,7 @@ Housekeeping:
     change), one in `test_iterative_eval.c`, one in
     `browser/test/vm.test.mjs`.
 
-- **Actor Futures that can fail** (not yet released; 2026-12-13). Step
+- **Actor Futures that can fail** (released `2026.12.15`). Step
   1 of the queued item under "Recommended next". All of it is in
   `libs/iovm/io/Actor.io`, inside Io, for every host.
   - A message sent with `futureSend` that raises settles its Future
@@ -1444,8 +1443,8 @@ Housekeeping:
   - Tests: `ActorFutureTest.io`, 21 tests (485 in the Io suite), and 1
     more in `browser/test/vm.test.mjs` (58).
 
-- **Bridge follow-ups from the first user's own list** (not yet
-  released; 2026-12-09). After `2026.12.09` the author of #582 pointed
+- **Bridge follow-ups from the first user's own list** (released
+  `2026.12.15`). After `2026.12.09` the author of #582 pointed
   to their tracking list of eight upstream requests (io-nodejs issue
   #8, section 3). Run against the release: three were fixed by it (the
   error text at the JS boundary, the output buffer, the bridge size),
