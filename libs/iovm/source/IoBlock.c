@@ -24,6 +24,7 @@ optional profiler wraps IoBlock_activate with clock() bookkeeping.
 */
 
 #include "IoBlock.h"
+#include "IoProfiler.h"
 #include "IoMessage.h"
 #include "IoMessage_parser.h"
 #include "IoCFunction.h"
@@ -156,6 +157,10 @@ IoBlock *IoBlock_proto(void *vState) {
         {"noSlice", IoBlock_noSlice},
         {"setProfilerOn", IoBlock_setProfilerOn},
         {"profilerTime", IoBlock_profilerTime},
+        {"profilerTotalTime", IoBlock_profilerTotalTime},
+        {"profilerCalls", IoBlock_profilerCalls},
+        {"profilerSteps", IoBlock_profilerSteps},
+        {"profilerName", IoBlock_profilerName},
         {NULL, NULL},
     };
 
@@ -217,6 +222,7 @@ void IoBlock_mark(IoBlock *self) {
     IoBlockData *bd = DATA(self);
     IoObject_shouldMark(bd->message);
     IoObject_shouldMarkIfNonNull(bd->scope);
+    IoObject_shouldMarkIfNonNull(bd->profName);
     LIST_DO_(bd->argNames, IoObject_shouldMark);
 }
 
@@ -225,6 +231,14 @@ Registered as the tag's freeFunc. Frees the argNames basekit List and
 the IoBlockData payload. The message tree is GC-managed.
 */
 void IoBlock_free(IoBlock *self) {
+    // The profiler keeps its numbers on the Block. A block made for one
+    // use (each future's proxy has one) is often collected before anyone
+    // asks, and what it was charged still belongs in the sum.
+    if (DATA(self)->profSelfTime != 0 || DATA(self)->profSteps != 0) {
+        IoState *state = IOSTATE;
+        state->profilerFreedTime += DATA(self)->profSelfTime;
+        state->profilerFreedSteps += DATA(self)->profSteps;
+    }
     List_free(DATA(self)->argNames);
     io_free(IoObject_dataPointer(self));
 }
@@ -239,34 +253,28 @@ void IoBlock_message_(IoBlock *self, IoMessage *m) {
 
 // calling --------------------------------------------------------
 
-/*cdoc Block IoBlock_activateWithProfiler(self, target, locals, m, slotContext)
-Profiler-enabled wrapper around IoBlock_activate. setProfilerOn(true)
-swaps this in as the tag's activateFunc so every activation of this
-block accumulates elapsed clock() time into profilerTime.
-*/
-IoObject *IoBlock_activateWithProfiler(IoBlock *self, IoObject *target,
-                                       IoObject *locals, IoMessage *m,
-                                       IoObject *slotContext) {
-    clock_t profilerMark = clock();
-    IoObject *result = IoBlock_activate(self, target, locals, m, slotContext);
-    DATA(self)->profilerTime += clock() - profilerMark;
-    return result;
-}
-
 IO_METHOD(IoBlock, setProfilerOn) {
     /*doc Block setProfilerOn(aBool)
-    If aBool is true, the global block profiler is enabled, if false it is
-    disabled. Returns self.
+    Turns the profiler on or off for the whole VM, without resetting
+    what it has gathered. Profiler start and stop are the usual way.
+    Returns self.
     */
 
     IoObject *aBool = IoMessage_locals_valueArgAt_(m, locals, 0);
-    IoTag *tag = IoObject_tag(self);
 
+    if (IOSTATE->errorRaised) return self;
     if (ISTRUE(aBool)) {
-        IoTag_activateFunc_(tag,
-                            (IoTagActivateFunc *)IoBlock_activateWithProfiler);
-    } else {
-        IoTag_activateFunc_(tag, (IoTagActivateFunc *)IoBlock_activate);
+        if (!IOSTATE->profilerOn) {
+            IOSTATE->profilerLastTime = IoProfiler_now();
+            IOSTATE->profilerLastSteps = IOSTATE->profilerSteps;
+            IOSTATE->profilerLastCollect = Collector_collectSeconds(IOSTATE->collector);
+            Collector_setTimesCollections_(IOSTATE->collector, 1);
+            IOSTATE->profilerOn = 1;
+        }
+    } else if (IOSTATE->profilerOn) {
+        IoState_profilerCharge_(IOSTATE, IOSTATE->currentFrame);
+        IOSTATE->profilerOn = 0;
+        Collector_setTimesCollections_(IOSTATE->collector, 0);
     }
 
     return self;
@@ -652,26 +660,58 @@ IO_METHOD(IoBlock, call) {
 
 IO_METHOD(IoBlock, profilerTime) {
     /*doc Block profilerTime
-    Returns clock() time spent in compiler in seconds.
+    Returns the seconds the profiler has charged to the receiver's own
+    code: the time it was running, not counting the methods it called.
+    The primitives it called are part of it. See Profiler.
     */
 
-    return IONUMBER(((double)DATA(self)->profilerTime) /
-                    ((double)CLOCKS_PER_SEC));
+    return IONUMBER(DATA(self)->profSelfTime);
+}
+
+IO_METHOD(IoBlock, profilerTotalTime) {
+    /*doc Block profilerTotalTime
+    Returns the seconds the profiler has charged to the receiver and to
+    the methods it called, while they ran in the same coroutine. Time
+    spent waiting is not counted, nor is code the receiver started in
+    another coroutine (the body of a try is one). A method that calls
+    itself is counted once for each call that is on the stack.
+    */
+
+    return IONUMBER(DATA(self)->profTotalTime);
+}
+
+IO_METHOD(IoBlock, profilerCalls) {
+    //doc Block profilerCalls Returns how many times the receiver was called while the profiler was on.
+
+    return IONUMBER((double)DATA(self)->profCalls);
+}
+
+IO_METHOD(IoBlock, profilerSteps) {
+    //doc Block profilerSteps Returns the evaluator steps the profiler has charged to the receiver's own code.
+
+    return IONUMBER((double)DATA(self)->profSteps);
+}
+
+IO_METHOD(IoBlock, profilerName) {
+    //doc Block profilerName Returns the name the receiver was last called by while the profiler was on, or nil.
+
+    return DATA(self)->profName ? DATA(self)->profName : IONIL(self);
 }
 
 /*cdoc Block IoBlock_rawResetProfilerTime(self)
-Zeros the profiler accumulator. Exposed as a raw helper so profiler
-drivers (scheduler/debug tooling) can reset without synthesizing a
-message send.
+Zeros what the profiler has gathered for the receiver.
 */
 void IoBlock_rawResetProfilerTime(IoBlock *self) {
-    DATA(self)->profilerTime = 0;
+    DATA(self)->profSelfTime = 0;
+    DATA(self)->profTotalTime = 0;
+    DATA(self)->profSteps = 0;
+    DATA(self)->profCalls = 0;
+    DATA(self)->profName = NULL;
 }
 
-/*cdoc Block IoBlock_rawProfilerTime(self)
-Direct accessor for accumulated clock() ticks spent in this block.
-Matched setter is IoBlock_rawResetProfilerTime.
+/*cdoc Block IoBlock_rawWasProfiled(self)
+Whether the profiler has anything for the receiver.
 */
-clock_t IoBlock_rawProfilerTime(IoBlock *self) {
-    return DATA(self)->profilerTime;
+int IoBlock_rawWasProfiled(IoBlock *self) {
+    return DATA(self)->profCalls != 0 || DATA(self)->profSteps != 0;
 }

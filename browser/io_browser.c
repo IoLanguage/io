@@ -797,6 +797,8 @@ static void run_scheduler(int canSlice) {
 	state->hostPollCountdown = 0;
 
 	IoObject *result = state->ioNil;
+	// Profiler: the time since the last tick ended was JS's
+	if (state->profilerOn) IoState_profilerSkip_(state);
 	state->nestedEvalDepth++;
 	for (;;) {
 		result = IoState_evalLoop_(state);

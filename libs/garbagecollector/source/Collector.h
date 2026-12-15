@@ -54,6 +54,11 @@ typedef struct {
     CollectorFreeFunc *freeFunc;
 
     long clocksUsed;
+    // Seconds spent in Collector_collect while timeCollections was set.
+    // The Io Profiler sets it, to report collection apart from the code
+    // that happened to be allocating when one ran.
+    int timeCollections;
+    double collectSeconds;
     size_t sweepCount;
     int debugOn;
     int safeMode;
@@ -155,6 +160,8 @@ COLLECTOR_API void Collector_pushPause(Collector *self);
 COLLECTOR_API void Collector_popPause(Collector *self);
 COLLECTOR_API int Collector_isPaused(Collector *self);
 COLLECTOR_API double Collector_timeUsed(Collector *self);
+COLLECTOR_API void Collector_setTimesCollections_(Collector *self, int b);
+COLLECTOR_API double Collector_collectSeconds(Collector *self);
 
 #ifdef COLLECTOR_USE_REFCOUNT
 COLLECTOR_API void Collector_rcEnqueue_(Collector *self, CollectorMarker *m);

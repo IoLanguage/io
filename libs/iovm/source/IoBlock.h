@@ -26,7 +26,12 @@ typedef struct {
     IoObject *scope; // if 0x0, then use target as the locals proto
     int passStops;
     int noSlice; // see Block setNoSlice
-    clock_t profilerTime;
+    // Profiler (IoProfiler.c)
+    double profSelfTime;          // seconds running its own code
+    double profTotalTime;         // that, plus the methods it called
+    unsigned long long profSteps; // eval loop steps in its own code
+    unsigned long profCalls;
+    IoSymbol *profName;           // the name it was last called by
 } IoBlockData;
 
 IoBlock *IoBlock_proto(void *state);
@@ -67,8 +72,12 @@ int IoBlock_rawNoSlice(IoBlock *self);
 
 IO_METHOD(IoBlock, setProfilerOn);
 IO_METHOD(IoBlock, profilerTime);
+IO_METHOD(IoBlock, profilerTotalTime);
+IO_METHOD(IoBlock, profilerCalls);
+IO_METHOD(IoBlock, profilerSteps);
+IO_METHOD(IoBlock, profilerName);
 void IoBlock_rawResetProfilerTime(IoBlock *self);
-clock_t IoBlock_rawProfilerTime(IoBlock *self);
+int IoBlock_rawWasProfiled(IoBlock *self);
 
 // lobby methods
 

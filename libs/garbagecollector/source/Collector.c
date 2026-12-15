@@ -46,6 +46,8 @@ Collector *Collector_new(void) {
 #endif
 
     self->clocksUsed = 0;
+    self->timeCollections = 0;
+    self->collectSeconds = 0;
 
 #ifdef COLLECTOR_USE_REFCOUNT
     self->rcFreeList = NULL;
@@ -412,8 +414,23 @@ size_t Collector_sweepPhase(Collector *self) {
     return freedCount;
 }
 
+static double Collector_monotonicSeconds(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+void Collector_setTimesCollections_(Collector *self, int b) {
+    self->timeCollections = b ? 1 : 0;
+}
+
+double Collector_collectSeconds(Collector *self) {
+    return self->collectSeconds;
+}
+
 size_t Collector_collect(Collector *self) {
     size_t result;
+    double startedAt = self->timeCollections ? Collector_monotonicSeconds() : 0;
 
     BEGIN_TIMER
     if (self->pauseCount) {
@@ -426,6 +443,10 @@ size_t Collector_collect(Collector *self) {
         result = Collector_sweepPhase(self) + Collector_sweepPhase(self);
     }
     END_TIMER
+    if (self->timeCollections) {
+        double took = Collector_monotonicSeconds() - startedAt;
+        if (took > 0) self->collectSeconds += took;
+    }
     return result;
 }
 

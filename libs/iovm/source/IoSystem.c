@@ -243,11 +243,14 @@ IO_METHOD(IoObject, sleep) {
     double seconds = IoMessage_locals_doubleArgAt_(m, locals, 0);
     if (IOSTATE->errorRaised) return IONIL(self);
     unsigned int microseconds = (seconds * 1000000);
+    // Profiler: time asleep is no method's time
+    if (IOSTATE->profilerOn) IoState_profilerCharge_(IOSTATE, IOSTATE->currentFrame);
     while (microseconds > 999999) {
         usleep(999999);
         microseconds -= 999999;
     }
     usleep(microseconds);
+    if (IOSTATE->profilerOn) IoState_profilerSkip_(IOSTATE);
     return self;
 }
 

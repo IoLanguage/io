@@ -38,6 +38,7 @@ path (activateBlock_) and a tail-call-optimized reuse path
 #include "IoCFunction.h"
 #include "IoNumber.h"
 #include "IoCoroutine.h"
+#include "IoProfiler.h"
 #include "IoMap.h"
 #include "IoList.h"
 #include <stdio.h>
@@ -184,6 +185,110 @@ int IoState_isInNoSliceMethod(IoState *state) {
     return 0;
 }
 
+// ---- Profiler ----
+//
+// Time is charged to methods (Blocks), by what the eval loop is doing:
+// each time a method is called, returns or tail-calls another, and each
+// time the coroutine changes, the time since the last such moment goes to
+// the method whose code was running. That is a method's self time; it
+// includes the primitives the method called, which are counted and not
+// timed. A frame adds up what it and the methods it called were charged,
+// which gives the total time when it returns.
+
+// The block activation `from` belongs to: the nearest frame at or above it
+// that is a method's own.
+static IoEvalFrame *IoState_profilerOwner_(IoEvalFrame *from) {
+    IoEvalFrame *f = from;
+    while (f) {
+        IoEvalFrameData *fd = FRAME_DATA(f);
+        if (fd->call && fd->blockLocals) return f;
+        f = fd->parent;
+    }
+    return NULL;
+}
+
+static IoBlockData *IoState_profilerBlockOf_(IoEvalFrame *owner) {
+    IoObject *activated;
+    if (!owner) return NULL;
+    activated = ((IoCallData *)IoObject_dataPointer(FRAME_DATA(owner)->call))->activated;
+    if (!activated || !ISBLOCK(activated)) return NULL;
+    return (IoBlockData *)IoObject_dataPointer(activated);
+}
+
+/*cdoc State IoState_profilerCharge_(state, fromFrame)
+Charges the time and the eval loop steps since the last charge to the
+method whose code fromFrame is running, or to "outside any method".
+*/
+void IoState_profilerCharge_(IoState *state, IoObject *fromFrame) {
+    double now = IoProfiler_now();
+    double dt = now - state->profilerLastTime;
+    unsigned long long ds = state->profilerSteps - state->profilerLastSteps;
+    IoEvalFrame *owner = IoState_profilerOwner_((IoEvalFrame *)fromFrame);
+    IoBlockData *bd = IoState_profilerBlockOf_(owner);
+
+    state->profilerLastTime = now;
+    state->profilerLastSteps = state->profilerSteps;
+    // Between two readings of the clock lies the work and, in two parts,
+    // about one reading. Left in, it would be most of what a small method
+    // is charged.
+    dt -= state->profilerClockCost;
+    // A collection runs when some allocation tips it over, and takes far
+    // longer than the method that made that allocation. It is reported on
+    // its own.
+    {
+        double collected = Collector_collectSeconds(state->collector) -
+                           state->profilerLastCollect;
+        if (collected > 0) {
+            state->profilerLastCollect += collected;
+            state->profilerCollectTime += collected;
+            dt -= collected;
+        }
+    }
+    if (dt < 0) dt = 0;
+    state->profilerCharges++;
+
+    if (bd) {
+        bd->profSelfTime += dt;
+        bd->profSteps += ds;
+        FRAME_DATA(owner)->profAccum += dt;
+    } else {
+        state->profilerTopTime += dt;
+        state->profilerTopSteps += ds;
+    }
+}
+
+/*cdoc State IoState_profilerSkip_(state)
+Sets aside the time since the last charge instead of charging it to a
+method: the program was asleep, or the host was running its own code
+between two entries into the eval loop.
+*/
+void IoState_profilerSkip_(IoState *state) {
+    double now = IoProfiler_now();
+    double dt = now - state->profilerLastTime;
+    if (dt > 0) state->profilerIdleTime += dt;
+    state->profilerLastTime = now;
+    state->profilerLastCollect = Collector_collectSeconds(state->collector);
+}
+
+// A method is about to be called from callerFrame, by the name in m
+static void IoState_profilerEnter_(IoState *state, IoEvalFrame *callerFrame,
+                                   IoBlock *block, IoMessage *m) {
+    IoBlockData *bd = (IoBlockData *)IoObject_dataPointer(block);
+    IoState_profilerCharge_(state, callerFrame);
+    bd->profCalls++;
+    if (m) bd->profName = IoMessage_name(m);
+}
+
+// The block running in this frame is done with it: it returns, or
+// tail-calls another block that takes the frame over
+static void IoState_profilerLeave_(IoState *state, IoEvalFrame *frame) {
+    IoEvalFrameData *fd = FRAME_DATA(frame);
+    IoBlockData *bd = IoState_profilerBlockOf_(frame);
+    (void)state;
+    if (bd) bd->profTotalTime += fd->profAccum - fd->profBlockStart;
+    fd->profBlockStart = fd->profAccum;
+}
+
 /*cdoc State IoState_pushFrame_(state)
 Pushes a new IoEvalFrame onto state->currentFrame. Reuses pooled
 frames when available (their pointer fields were nulled on pop for
@@ -230,6 +335,8 @@ IoEvalFrame *IoState_pushFrame_(IoState *state) {
     fd->passStops = 0;
     fd->isNestedEvalRoot = 0;
     fd->retainPoolMark = 0;
+    fd->profAccum = 0;
+    fd->profBlockStart = 0;
     fd->loopRetainTop = 0;
     fd->loopRetainStack = NULL;
 
@@ -748,6 +855,8 @@ IoObject *IoState_evalLoop_(IoState *state) {
             continue;  // frame=NULL handler takes over
         }
 
+        state->profilerSteps++;
+
         // Show message if debugging
         if (state->showAllMessages && fd->message) {
             printf("M:%s:%s:%i\n", CSTRING(IoMessage_name(fd->message)),
@@ -1213,6 +1322,11 @@ IoObject *IoState_evalLoop_(IoState *state) {
                             (IoBlockData *)IoObject_dataPointer(slotValue);
                         IoMessage *bodyMsg = blockData->message;
                         if (bodyMsg && BODY_IS_CACHED_LITERAL(bodyMsg)) {
+                            if (state->profilerOn) {
+                                // Counted; its time stays with the caller
+                                blockData->profCalls++;
+                                blockData->profName = IoMessage_name(fd->message);
+                            }
                             fd->result = CACHED_LITERAL_RESULT(bodyMsg);
                             fd->state = FRAME_STATE_CONTINUE_CHAIN;
                             goto continue_chain;
@@ -1244,6 +1358,10 @@ IoObject *IoState_evalLoop_(IoState *state) {
 
                     intptr_t cfunctionPool =
                         (intptr_t)IoState_pushRetainPool(state);
+
+                    if (state->profilerOn && ISCFUNCTION(slotValue)) {
+                        ((IoCFunctionData *)IoObject_dataPointer(slotValue))->profCalls++;
+                    }
 
                     // needsControlFlowHandling is read below as "this
                     // CFunction rearranged frames". Clear it first, so a
@@ -1428,6 +1546,16 @@ IoObject *IoState_evalLoop_(IoState *state) {
             result = fd->result;
             IoEvalFrame *parent = fd->parent;
             int isNestedRoot = fd->isNestedEvalRoot;
+
+            if (state->profilerOn && fd->call && fd->blockLocals) {
+                // A method returns. What it and its callees were charged
+                // is its total, and part of its caller's.
+                IoEvalFrame *callerOwner;
+                IoState_profilerCharge_(state, frame);
+                IoState_profilerLeave_(state, frame);
+                callerOwner = IoState_profilerOwner_(parent);
+                if (callerOwner) FRAME_DATA(callerOwner)->profAccum += fd->profAccum;
+            }
 
 #ifdef DEBUG_EVAL_LOOP
             fprintf(stderr, "  RETURN: msg=%s, parent=%p, isNestedRoot=%d\n",
@@ -2588,6 +2716,10 @@ static void IoState_activateBlock_(IoState *state, IoEvalFrame *callerFrame) {
     IoBlock *block = (IoBlock *)callerFd->slotValue;
     IoBlockData *blockData = (IoBlockData *)IoObject_dataPointer(block);
 
+    if (state->profilerOn) {
+        IoState_profilerEnter_(state, callerFrame, block, callerFd->message);
+    }
+
     // DEBUG
     if (state->showAllMessages) {
         printf("ACTIVATING BLOCK (method call), body message: %s\n",
@@ -2725,6 +2857,13 @@ static void IoState_activateBlockTCO_(IoState *state, IoEvalFrame *blockFrame) {
     IoEvalFrameData *blockFd = FRAME_DATA(blockFrame);
     IoBlock *block = (IoBlock *)blockFd->slotValue;
     IoBlockData *blockData = (IoBlockData *)IoObject_dataPointer(block);
+
+    if (state->profilerOn) {
+        // The frame still holds the Call of the method making the tail
+        // call: charge it, and close its total, before the new one starts
+        IoState_profilerEnter_(state, blockFrame, block, blockFd->message);
+        IoState_profilerLeave_(state, blockFrame);
+    }
 
     // NOTE: We do NOT return old blockLocals to the pool here.
     // The new block's Call object references the old blockLocals
@@ -2874,6 +3013,12 @@ IoObject *IoMessage_locals_performOn_iterative(IoMessage *self,
     fd->cachedTarget = target;
     fd->state = FRAME_STATE_START;
     fd->isNestedEvalRoot = 1;  // Mark this frame as a nested eval boundary
+
+    // Profiler: entered from the host with no eval loop running, so the
+    // time since the last one ended was the host's
+    if (state->profilerOn && state->nestedEvalDepth == 0) {
+        IoState_profilerSkip_(state);
+    }
 
     // Track nested eval depth so the eval loop knows to return when
     // hitting an isNestedEvalRoot boundary during stop-status unwinding

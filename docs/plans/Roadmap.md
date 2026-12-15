@@ -41,8 +41,8 @@ turned out.
 ### Recommended next
 
 Updated 2026-12-15. Everything on master is released as `2026.12.15`,
-except the sort whose block can wait and the first pass over what waits
-cost (see "Recently done").
+except the sort whose block can wait, the first pass over what waits
+cost, and the profiler (see "Recently done").
 Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
@@ -1108,6 +1108,47 @@ Housekeeping:
 
 ### Recently done
 
+- **A profiler that works** (not yet released; 2026-12-15). The first
+  of the four things listed under "Waits and actor sends cost less"
+  below. Steve, 2026-12-15, to building it first: "2 sounds great.
+  Let's do it." The `Profiler` object was there and recorded nothing:
+  it timed a C function that the stackless evaluator no longer calls.
+  - **What it does.** `Profiler profile(code)` runs code and prints,
+    for each method that ran, the time in its own code, the time
+    including the methods it called, the calls, and the evaluator
+    steps; then the primitives by number of calls. `start`, `stop`,
+    `show` and `entries` do the same in pieces.
+  - **How.** While it is on, the eval loop charges the time and steps
+    since the last charge to the method that is running, each time a
+    method is called, returns or tail-calls another, and each time
+    the coroutine changes. A frame adds up what it and its callees
+    were charged, which gives totals. Nothing is sampled.
+  - **What is kept out of a method's time**, and reported on its own:
+    garbage collection (the collector times its own collections while
+    the profiler is on), time asleep waiting for a timer, time the
+    host spent outside Io, and the cost of reading the clock, which
+    is measured at `start`. Before collection was taken out, a
+    two-step method showed 0.3 µs a call in one run and 1.0 in
+    another, by how many collections happened to start inside it.
+  - **Limits, all stated in its documentation.** Primitives are
+    counted, not timed; their time is in the method that called them.
+    A total stops at a tail call, and does not include code started
+    in another coroutine, which the body of a `try` is. Under a JS
+    host reading the clock costs about what a small method takes, so
+    small methods' times are rough there; calls and steps are exact.
+  - **Cost when it is off:** one counter incremented at each step of
+    the eval loop and a flag tested at each method call and return.
+    Measured: no difference (`futureSend` and use 64 µs, a pair of
+    yields 13 µs, `try` 9 µs, before and after).
+  - **The Reference pages were regenerated** (`tools/gendocs.sh`).
+    They had not been since before `2026.12.15`, so this also brings
+    in that release's additions: a page for `Future`, and the new
+    slots of `Coroutine`, `Block`, `List`, `Scheduler` and `Object`.
+  - Tests: `ProfilerTest.io` (17).
+  - Not done: timing primitives one by one (an option, since it
+    costs two clock readings a call); a line-by-line view, which is
+    what found most of the savings below.
+
 - **Waits and actor sends cost less** (not yet released; 2026-12-15).
   The `2026.12.15` work made them dearer, and the release notes said
   nothing had been done to win it back. Steve, 2026-12-15, agreed to
@@ -1145,7 +1186,8 @@ Housekeeping:
       Io versions are easy to read and to change.
     - `try` costs 10 µs, most of it making and running a coroutine
       (5.7 µs in C). Reusing finished coroutines would cut that.
-    - A profiler that works under the stackless evaluator.
+    - A profiler that works under the stackless evaluator (built the
+      same day: the entry above).
 
 - **The comparison block of a sort can wait** (not yet released;
   2026-12-15). The last of the three requests from the bridge's first

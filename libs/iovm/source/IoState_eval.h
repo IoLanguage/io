@@ -50,6 +50,8 @@ IOVM_API IoObject *IoState_evalLoop_(IoState *self);
 IOVM_API IoObject *IoState_pushFrame_(IoState *self);
 IOVM_API void IoState_popFrame_(IoState *self);
 IOVM_API int IoState_isInNoSliceMethod(IoState *self);
+IOVM_API void IoState_profilerCharge_(IoState *self, IoObject *fromFrame);
+IOVM_API void IoState_profilerSkip_(IoState *self);
 
 // sandbox
 

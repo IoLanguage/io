@@ -28,6 +28,8 @@ Must be called every time the iterative evaluator transitions from
 one coroutine's frame chain to another's.
 */
 void IoState_setCurrentCoroutine_(IoState *self, IoObject *coroutine) {
+    // Profiler: what ran up to here belongs to the coroutine being left
+    if (self->profilerOn) IoState_profilerCharge_(self, self->currentFrame);
     self->currentCoroutine = coroutine;
     self->currentIoStack = IoCoroutine_rawIoStack(coroutine);
     Collector_setMarkBeforeSweepValue_(self->collector, coroutine);

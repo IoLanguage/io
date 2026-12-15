@@ -186,47 +186,28 @@ IO_METHOD(IoCFunction, equals) {
     return IOBOOL(self, ISCFUNCTION(v) && (DATA(self)->func == DATA(v)->func));
 }
 
-IO_METHOD(IoCFunction, profilerTime) {
-    /*doc CFunction profilerTime
-    Returns clock() time spent in compiler in seconds.
+IO_METHOD(IoCFunction, profilerCalls) {
+    /*doc CFunction profilerCalls
+    Returns how many times the receiver was called while the profiler was
+    on. Primitives are counted and not timed: their time is part of the
+    method that called them. See Profiler.
     */
 
-    return IONUMBER(((double)DATA(self)->profilerTime) /
-                    ((double)CLOCKS_PER_SEC));
+    return IONUMBER((double)DATA(self)->profCalls);
 }
 
-/*cdoc CFunction IoCFunction_activateWithProfiler(self, target, locals, m, slotContext)
-Profiler-enabled wrapper around IoCFunction_activate. setProfilerOn(true)
-swaps this in as the tag's activateFunc so every call accumulates
-elapsed clock() time into the CFunction's profilerTime.
+/*cdoc CFunction IoCFunction_rawResetProfilerCalls(self)
+Zeros the profiler's count for the receiver.
 */
-IoObject *IoCFunction_activateWithProfiler(IoCFunction *self, IoObject *target,
-                                           IoObject *locals, IoMessage *m,
-                                           IoObject *slotContext) {
-    clock_t profilerMark = clock();
-    IoObject *result =
-        IoCFunction_activate(self, target, locals, m, slotContext);
-    DATA(self)->profilerTime += clock() - profilerMark;
-    return result;
+void IoCFunction_rawResetProfilerCalls(IoCFunction *self) {
+    DATA(self)->profCalls = 0;
 }
 
-IO_METHOD(IoCFunction, setProfilerOn) {
-    /*doc CFunction setProfilerOn(aBool)
-    If aBool is true, the global block profiler is enabled, if false it is
-    disabled. Returns self.
-    */
-
-    IoObject *aBool = IoMessage_locals_valueArgAt_(m, locals, 0);
-    IoTag *tag = IoObject_tag(self);
-
-    if (ISTRUE(aBool)) {
-        IoTag_activateFunc_(
-            tag, (IoTagActivateFunc *)IoCFunction_activateWithProfiler);
-    } else {
-        IoTag_activateFunc_(tag, (IoTagActivateFunc *)IoCFunction_activate);
-    }
-
-    return self;
+/*cdoc CFunction IoCFunction_rawProfilerCalls(self)
+The profiler's count for the receiver.
+*/
+unsigned long IoCFunction_rawProfilerCalls(IoCFunction *self) {
+    return DATA(self)->profCalls;
 }
 
 /*cdoc CFunction IoCFunction_activate(self, target, locals, m, slotContext)
@@ -315,8 +296,7 @@ void IoCFunction_protoFinish(void *state) {
         {"uniqueName", IoCFunction_uniqueName},
         {"typeName", IoCFunction_typeName},
         {"isLazyArgs", IoCFunction_isLazyArgs},
-        {"setProfilerOn", IoCFunction_setProfilerOn},
-        {"profilerTime", IoCFunction_profilerTime},
+        {"profilerCalls", IoCFunction_profilerCalls},
         {NULL, NULL},
     };
 
