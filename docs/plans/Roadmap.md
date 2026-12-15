@@ -497,7 +497,10 @@ started 2026-12-13, see "Order of work" at the end of the item):
     was built.
 
   Found on 2026-12-13 while merging steps 2 and 4 (Claude's, told to
-  Steve that day; not fixed):
+  Steve that day; he said yes to fixing it on 2026-12-15, and it was
+  fixed that day: see "A time slice no longer ends inside the VM's
+  coroutine bookkeeping" under "Recently done", which also has what
+  else turned up):
   - **A time slice can end partway through the Scheduler's own
     bookkeeping.** With a time slice set (browser and Node only), the
     host parks whichever coroutine has used up the slice, wherever it
@@ -1094,6 +1097,94 @@ Housekeeping:
   branch, `native-coroutines-arm64`.
 
 ### Recently done
+
+- **A time slice no longer ends inside the VM's coroutine
+  bookkeeping** (not yet released; 2026-12-15). The fault is described
+  under "Recommended next" > "Queued" ("A time slice can end partway
+  through the Scheduler's own bookkeeping"). Steve, 2026-12-15, asked
+  whether to fix it before step 3: yes. In the core VM and
+  `browser/io_browser.c`. Time slices exist only in the browser and
+  Node build, and only when one is set.
+  - **The fault was wider than the timer list.** Io's own code for
+    coroutines, Futures and actors is written for coroutines that
+    switch only at a wait: it looks at a queue and then acts on what
+    it saw. A time slice parks a coroutine between any two messages,
+    so other coroutines ran in between. Each of these was reproduced:
+    - Two coroutines in `wait` at once: one came back to a timer list
+      the other had changed, and raised from inside it. Reproduced
+      with a very short slice, the VM could end with "Coroutine
+      Exception loop detected".
+    - A `wait` whose timer went off before it reached its `pause`
+      then paused with no timer, and never woke. This was the other
+      half of the failures of the Node test that first showed the
+      fault (a counter that stopped counting).
+    - An actor woken for a message that was not yet on its queue
+      found nothing, went back to sleep, and was never woken for it.
+    - A message could be run before `futureSend` had made its proxy.
+      The result then had no proxy to become, and every use of the
+      proxy called `forward` again without end.
+    - A proxy could become its result between being chosen to answer
+      a message and its first step, which then asked the result for
+      `_future`.
+  - **The rule.** A slice does not end while a method marked with
+    `Block setNoSlice(true)` is running in the current coroutine. The
+    host asks the VM before it parks anything
+    (`IoState_isInNoSliceMethod`, which walks the coroutine's frames),
+    and looks again at every step until the method has returned or
+    the coroutine has waited. Nothing is kept on the coroutine, so an
+    exception out of such a method leaves nothing to undo; the flag
+    the browser set around `yield` and `pause` (`hostNoSlice`) is
+    gone.
+  - **What is marked.** `Scheduler addTimerAt`, `addTimer`,
+    `removeTimerFor`, `wakeExpiredTimers`, `idleUntilNextTimer`;
+    `Coroutine yield`, `pause`, `resumeLater`; `Object wait`,
+    `coroDo`; `Future setResult`, `setError`, `wakeWaiters`,
+    `waitOnResult`, `stopWaiting`; `Object actorRun`, `actorStart`,
+    and three small methods split out so that they could be marked:
+    `actorEnqueue`, `actorWaitForMessage`, `actorTakeOver`; and
+    `JSFuture await` in the browser. Nothing that runs a message's
+    own code is marked (`actorProcessQueue`, `try`, `futureSend`,
+    `actorSend`), since that would keep the slice from ending for as
+    long as that code ran.
+  - **Two changes that are not marks.** `futureSend` makes the proxy
+    before the message goes on the queue (`actorSendForProxy`). A
+    proxy's `forward` is now a block that holds its Future, in place
+    of a method that asked the proxy for it, and it sends the message
+    to the result that `waitOnResult` returns.
+  - **Cost.** Under wasmtime: `futureSend` and use 66 to 70 µs,
+    `asyncSend` 32 to 35 µs; a pair of yields, `wait(0)` and `try`
+    unchanged. The check itself runs only when a slice has run out.
+  - **Tests.** `NoSliceTest.io` (11). One in
+    `browser/test/vm.test.mjs`, which sets a slice so short that every
+    check parks what is running, and pads the code so the cut falls
+    on every step of a wait, an actor send, a Future's wait and an
+    `await`; it fails without the change. The Node test that showed
+    the fault, run 40 at a time: 35 of 480 runs failed before (the
+    three sets of 160 above), 1 of 480 after, and that one for
+    another reason (below). That test now disposes its VM when an
+    assertion fails, so a failure no longer hangs the run.
+  - **Open, Claude's notes, not agreed.**
+    - The name `setNoSlice` is Claude's. It is a new slot on Block,
+      and so a small addition to the language that only one host
+      gives a meaning to.
+    - **User code has the same exposure.** With a time slice set,
+      another coroutine can run between any two messages of code
+      that does not wait: `n = n + 1` on a shared slot can lose an
+      update. That has been so since time slices were added and the
+      READMEs did not say it; they do now, with `setNoSlice` as the
+      way to keep a method in one piece. It sits badly with "code
+      between waits is never interrupted", which Io code otherwise
+      relies on, and with Direction's "don't break what running code
+      expects". A slice is opt-in, which is the present answer.
+    - The one remaining failure in the 480 loaded runs: a coroutine
+      that waits was counted as busy for 149 ms. "Busy" is measured
+      on the wall clock, so a machine that stops the whole process
+      for most of a slice can make a waiting coroutine look as if it
+      ran that long. Not seen in the 480 runs before the change,
+      most of which got that far; one in 480 does not show whether
+      the change made it likelier.
+    - `interrupt()` and `interruptBackground()` still raise inside
+      marked code. What that leaves behind was not looked at.
 
 - **JS-to-Io calls follow JS's rules** (not yet released; 2026-12-13).
   Step 4 of the queued item under "Recommended next". "JS-to-Io" is JS

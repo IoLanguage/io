@@ -387,21 +387,19 @@ static const char *scheduler_io_source =
 	// one. A time slice must not end partway through: the coroutine would go
 	// back on the queue, be run again, and finish its yield with no entry of
 	// its own left, parked for good (or return from pause without pausing).
-	// hostNoSlice makes the slice wait until they are done.
+	// The VM's own yield and pause are marked for that (Block setNoSlice),
+	// as is the rest of its bookkeeping for coroutines, Futures and actors;
+	// host_poll asks before it parks anything.
 	//
 	// Both refuse before they touch the queue when the switch can't happen.
 	// Refusing only at the resume left the queue changed: the coroutine they
 	// were about to switch to had been taken off it and never ran again, and
 	// a caller that caught the error failed at its next wait with "nothing
 	// left to resume".
-	"Coroutine hostNoSlice := false\n"
 	"Coroutine hostYield := Coroutine getSlot(\"yield\")\n"
 	"Coroutine yield := method(\n"
 	"	Scheduler hostCheckSwitch\n"
-	"	c := Coroutine currentCoroutine\n"
-	"	c hostNoSlice := true\n"
 	"	self hostYield\n"
-	"	c hostNoSlice := false\n"
 	"	self\n"
 	")\n"
 	"Coroutine hostPause := Coroutine getSlot(\"pause\")\n"
@@ -412,13 +410,12 @@ static const char *scheduler_io_source =
 	"		if(getSlot(\"f\"), f stopWaiting(self))\n"
 	"		Scheduler hostCheckSwitch\n"
 	"	)\n"
-	"	c := Coroutine currentCoroutine\n"
-	"	c hostNoSlice := true\n"
 	"	self hostPause\n"
-	"	c hostNoSlice := false\n"
 	"	self\n"
 	")\n"
 	// JS Promises: await parks the coroutine until the Promise settles.
+	// It looks at the Promise and then pauses, so it is marked too: settled
+	// in between, the Promise would wake a coroutine that then went to sleep.
 	"JSFuture do(\n"
 	"	await := method(\n"
 	"		if(isReady not,\n"
@@ -432,7 +429,7 @@ static const char *scheduler_io_source =
 	"			Scheduler hostAwaiters remove(Coroutine currentCoroutine)\n"
 	"		)\n"
 	"		rawAwait\n"
-	"	)\n"
+	"	) setNoSlice(true)\n"
 	// Any other message waits for the value and is sent on to it. Only this
 	// message: the eval loop carries on with the rest of the chain itself.
 	"	forward := method(\n"
@@ -595,8 +592,13 @@ static void host_poll(IoState *s) {
 	}
 	if (now < slice_end) return;
 	if (CORO_DATA(tick_sched)->frameStack == NULL) return;
-	if (ISTRUE(IoObject_getSlot_(active, IoState_symbolWithCString_(s, "hostNoSlice")))) {
-		s->hostPollCountdown = 8;   // partway through yield or pause: look again shortly
+	if (IoState_isInNoSliceMethod(s)) {
+		// Partway through yield, pause, or other bookkeeping that must not
+		// be seen half done (Block setNoSlice). Look again at the next
+		// step, and every step until it is over: looking every few steps
+		// could keep landing inside marked code in a loop that goes in
+		// and out of it, and never park the loop.
+		s->hostPollCountdown = 1;
 		return;
 	}
 

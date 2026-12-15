@@ -25,22 +25,29 @@ FutureProxy := Object clone do(
 	with := method(future,
 		p := self clone
 		p _future := future
-		p forward := self getSlot("_forward")
+		// What the proxy does with a message: wait for the result, which
+		// the proxy becomes, and send the message to it. Only this
+		// message: the evaluator continues with the rest of the chain
+		// itself, so passing the whole chain would run it twice.
+		//
+		// If the message failed, waitOnResult raises here: there is no
+		// result to become, so the proxy stays a proxy and raises each
+		// time it is touched.
+		//
+		// A block, which reaches the Future through its scope, and not a
+		// method, which would reach it through the proxy: under a host
+		// that runs coroutines in time slices, the proxy can become the
+		// result after this was chosen to answer the message and before
+		// its first step, and the result has no _future.
+		p forward := block(
+			r := future waitOnResult
+			getSlot("r") doMessage(call message clone setNext(nil), call sender)
+		) setIsActivatable(true)
 		p _become := self getSlot("become")
 		//p xyz := method(_future writeln("XYZ!"))
 		p type := "FutureProxy"
 		p removeAllProtos
 		p
-	)
-
-	_forward := method(
-		//_future writeln("FutureProxy forward ", call message)
-		// Raises here if the message failed: there is no result to become,
-		// so the proxy stays a proxy and raises each time it is touched.
-		_future waitOnResult
-		// Send only this message. The evaluator continues with the rest
-		// of the chain itself, so passing the whole chain would run it twice.
-		self doMessage(call message clone setNext(nil), call sender)
 	)
 )
 
@@ -344,8 +351,26 @@ Object do(
 				if(actorQueue first, yield)
 			)
 
-			coro pause
+			self actorWaitForMessage
 		)
+	)
+
+	// Pauses the actor's coroutine if its queue is empty. One method, and
+	// marked (see the end of this file): actorRun wakes the coroutine only
+	// when it finds the queue empty, so a message that arrived between the
+	// look and the pause would sit in the queue with the actor asleep.
+	actorWaitForMessage := method(
+		if(actorQueue first isNil, Coroutine currentCoroutine pause)
+		self
+	)
+
+	// Puts aFuture on the queue and makes sure the actor's coroutine will
+	// run. One method, and marked, for the same reason: woken before the
+	// message is on the queue, the coroutine would find nothing and pause.
+	actorEnqueue := method(future,
+		self actorRun
+		self actorQueue append(future)
+		future
 	)
 
 	// Runs a queued message. A method of its own, so that a return in code
@@ -377,6 +402,15 @@ Object do(
 	messages.
 	*/
 	actorFailed := method(e, future,
+		failed := self actorTakeOver(e, future)
+		if(failed, self actorReport(e, future), e showStack)
+		self
+	)
+
+	// The bookkeeping of actorFailed: settles the message in hand and
+	// hands the queue to a new coroutine. One method, and marked. Answers
+	// whether aFuture was failed here.
+	actorTakeOver := method(e, future,
 		failed := false
 		if(future,
 			if(actorQueue first == future, actorQueue removeFirst)
@@ -385,8 +419,7 @@ Object do(
 		if(self getSlot("actorCoroutine") == Coroutine currentCoroutine,
 			if(actorQueue isEmpty, self removeSlot("actorCoroutine"), self actorStart)
 		)
-		if(failed, self actorReport(e, future), e showStack)
-		self
+		failed
 	)
 
 	/*doc Object handleActorException(exception, aFuture)
@@ -436,12 +469,25 @@ Object do(
 	Future for it. futureSend and asyncSend are written with this.
 	*/
 	actorSend := method(m, sender,
+		self actorEnqueue(self actorFutureFor(m, sender))
+	)
+
+	// The Future for aMessage, not yet on the queue. Evaluates the
+	// message's arguments, unless the target reads them as code.
+	actorFutureFor := method(m, sender,
 		f := Future clone
 		f setSlot("runTarget", self)
 		self futureSetMessage(f, m, sender)
-		self actorRun
-		self actorQueue append(f)
-		f
+	)
+
+	// actorSend, answering the FutureProxy. The proxy is made before the
+	// message goes on the queue: from then on the actor can run it, and a
+	// result that arrives before there is a proxy has nothing to become.
+	actorSendForProxy := method(m, sender,
+		f := self actorFutureFor(m, sender)
+		p := f futureProxy
+		self actorEnqueue(f)
+		p
 	)
 
 	/*doc Object futureSend(aMessage)
@@ -459,7 +505,7 @@ Object do(
 	Usage: obj futureSend(someMethod(a, b, c))
 	*/
 	futureSend := method(
-		self actorSend(call argAt(0), call sender) futureProxy
+		self actorSendForProxy(call argAt(0), call sender)
 	)
 
 	/*doc Object asyncSend(aMessage)
@@ -479,7 +525,7 @@ Object do(
 	*/
 	setSlot("@", method(
 		Future warnAboutSymbol(call message, "futureSend")
-		self actorSend(call argAt(0), call sender) futureProxy
+		self actorSendForProxy(call argAt(0), call sender)
 	))
 
 	/*doc Object @@
@@ -492,4 +538,15 @@ Object do(
 		self actorSend(call argAt(0), call sender)
 		nil
 	))
+)
+
+// As at the end of Exception.io: a host's time slice does not end partway
+// through these (see Block setNoSlice). Each looks at a Future or an actor
+// queue and then acts on what it saw, most often by pausing, and nothing
+// else may run in between. None of them runs the code of a message.
+list("setResult", "setError", "wakeWaiters", "waitOnResult", "stopWaiting") foreach(name,
+	Future getSlot(name) setNoSlice(true)
+)
+list("actorRun", "actorStart", "actorEnqueue", "actorWaitForMessage", "actorTakeOver") foreach(name,
+	Object getSlot(name) setNoSlice(true)
 )

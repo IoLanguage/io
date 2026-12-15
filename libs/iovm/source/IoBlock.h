@@ -25,6 +25,7 @@ typedef struct {
     List *argNames;
     IoObject *scope; // if 0x0, then use target as the locals proto
     int passStops;
+    int noSlice; // see Block setNoSlice
     clock_t profilerTime;
 } IoBlockData;
 
@@ -60,6 +61,9 @@ IO_METHOD(IoBlock, scope);
 
 IO_METHOD(IoBlock, setPassStops_);
 IO_METHOD(IoBlock, passStops);
+IO_METHOD(IoBlock, noSlice);
+IO_METHOD(IoBlock, setNoSlice_);
+int IoBlock_rawNoSlice(IoBlock *self);
 
 IO_METHOD(IoBlock, setProfilerOn);
 IO_METHOD(IoBlock, profilerTime);

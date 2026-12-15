@@ -467,8 +467,10 @@ test("System exit from a JS call into Io ends an eval that is waiting", async ()
 	vm.dispose();
 });
 
-test("background code that never waits is reported, and stopped only when asked", async () => {
+test("background code that never waits is reported, and stopped only when asked", async (t) => {
 	const vm = await Io.load({ timeSlice: 10 });
+	// If an assertion fails, the loops below would keep Node running
+	t.after(() => vm.dispose());
 	const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 	const num = async (name) => Number((await vm.eval(name)).output.replace("==> ", ""));
 	let printed = "";
@@ -526,6 +528,102 @@ test("background code that never waits is reported, and stopped only when asked"
 	assert.deepEqual(reports, [true, false]);
 	assert.equal(vm.interruptBackground(), false);
 	vm.dispose();
+});
+
+test("a time slice never ends partway through a wait, an actor send or an await", async (t) => {
+	// Io code counts on nothing else running between two waits. A time
+	// slice parks a coroutine anywhere, except in the VM's own bookkeeping
+	// for coroutines, Futures and actors (Block setNoSlice). With a slice
+	// this short, every check the VM makes (one each 1024 steps) parks
+	// whatever is running, and the padding moves that point through every
+	// step of the code after it. Cut partway, a wait slept for good or
+	// raised from inside the timer list, an actor slept with a message in
+	// its queue, and a proxy never became its result.
+	//
+	// Each worker is an object of its own, so its method's locals are its
+	// own, and what they share is changed with one message (List append):
+	// code that is not marked can be parked between any two messages.
+	globalThis.soon = (v) => new Promise((resolve) => setTimeout(() => resolve(v), 1));
+	globalThis.already = (v) => Promise.resolve(v);
+	const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+	const scenario = async (name, setup, doneExpr, expected) => {
+		const vm = await Io.load({ timeSlice: 0.0001 });
+		t.after(() => vm.dispose());
+		let printed = "";
+		vm.onOutput((text) => (printed += text));
+		assert.deepEqual(await vm.eval(setup), { status: 0, output: "" }, name);
+		let got = "";
+		for (const start = Date.now(); Date.now() - start < 10000; await sleep(10)) {
+			got = (await vm.eval(doneExpr)).output;
+			if (got === expected) break;
+		}
+		assert.equal(printed, "", name);
+		assert.equal(got, expected, name);
+		vm.dispose();
+	};
+
+	await scenario("timers", `
+		done := list()
+		W := Object clone do(
+			run := method(
+				for(j, 1, 150, ((pad + j * 7) % 1024) repeat(nil); wait(0.0005))
+				done append(pad)
+			)
+		)
+		for(i, 0, 11, w := W clone; w pad := i * 97 + 3; w coroDoLater(run))
+		nil`, "done size", "==> 12\n");
+
+	await scenario("actors", `
+		A := Object clone do(seen := list(); note := method(k, seen append(k); k))
+		B := Object clone do(echo := method(v, v))
+		done := list()
+		W := Object clone do(
+			run := method(
+				mine := 0
+				30 repeat(
+					pad repeat(nil)
+					x := A futureSend(note(1))
+					pad repeat(nil)
+					y := B futureSend(echo(2))
+					mine = mine + (y + 0) + (x + 0)
+				)
+				done append(mine)
+			)
+		)
+		for(i, 0, 9, w := W clone; w pad := i * 131 + 7; w coroDoLater(run))
+		nil`, "list(done size, done sum, A seen size)", "==> list(10, 900, 300)\n");
+
+	await scenario("await", `
+		done := list()
+		W := Object clone do(
+			run := method(
+				mine := 0
+				for(j, 1, 60,
+					((pad + j * 7) % 1024) repeat(nil)
+					mine = mine + (JS soon(1) await)
+					((pad + j * 13) % 1024) repeat(nil)
+					mine = mine + (JS already(1) await)
+				)
+				done append(mine)
+			)
+		)
+		for(i, 0, 9, w := W clone; w pad := i * 113 + 5; w coroDoLater(run))
+		nil`, "list(done size, done sum)", "==> list(10, 1200)\n");
+
+	await scenario("yield, coroDo and wait", `
+		done := list(); inner := list()
+		W := Object clone do(
+			run := method(
+				for(j, 1, 80,
+					((pad + j * 7) % 1024) repeat(nil); yield
+					coroDo(inner append(1))
+					((pad + j * 13) % 1024) repeat(nil); wait(0.0005)
+				)
+				done append(pad)
+			)
+		)
+		for(i, 0, 9, w := W clone; w pad := i * 89 + 11; w coroDoLater(run))
+		nil`, "list(done size, inner size)", "==> list(10, 800)\n");
 });
 
 test("eval's onOutput receives output as it is printed", async () => {

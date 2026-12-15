@@ -771,3 +771,20 @@ System userInterruptHandler := method(
 	Scheduler currentCoroutine showStack
 	exit
 )
+
+// Coroutines switch only where code waits or yields, and the methods
+// below count on it: each changes the run queue or the timers in several
+// steps, or looks at them and then pauses. A host that runs Io in time
+// slices can park a coroutine anywhere else, but not partway through one
+// of these (see Block setNoSlice). Cut there, a wait whose timer went off
+// before it paused would sleep for good, and two coroutines' waits would
+// each find the timer list changed under them.
+list("addTimerAt", "addTimer", "removeTimerFor", "wakeExpiredTimers", "idleUntilNextTimer") foreach(name,
+	Scheduler getSlot(name) setNoSlice(true)
+)
+list("yield", "pause", "resumeLater") foreach(name,
+	Coroutine getSlot(name) setNoSlice(true)
+)
+list("wait", "coroDo") foreach(name,
+	Object getSlot(name) setNoSlice(true)
+)
