@@ -1,6 +1,6 @@
 {
   "title": "Profiler",
-  "subtitle": "A sampling profiler for timing message execution.",
+  "subtitle": "Shows where a program's time goes, method by method.\n<pre>\nProfiler profile(doFile(\"slow.io\"))\n</pre>\nprints each method that ran with the time spent in its own code, the\ntime including the methods it called, how often it was called and how\nmany evaluator steps it took, then the primitives by number of calls.\n<tt>start</tt>, <tt>stop</tt> and <tt>show</tt> do the same in pieces, and\n<tt>entries</tt> returns what <tt>show</tt> prints, as objects.\n<br/>\nWhat the numbers mean:\n<ul>\n<li>A method's own time (\"self\") is the time its code was running. It\nincludes the primitives the method called: those are counted and not\ntimed, since timing each would cost more than most of them take.</li>\n<li>Its total adds the methods it called, in the same coroutine. Time\nspent waiting is in neither, and neither is code it started in another\ncoroutine, which the body of a <tt>try</tt> is.</li>\n<li>A method whose last message calls another method hands its frame\nover to it (a tail call), and its total ends there. A method that calls\nitself is counted once for each call on the stack. A method that has not\nreturned has no total.</li>\n<li>Steps are steps of the evaluator, about one for each message. They\ndo not depend on the clock, so they are the same from run to run.</li>\n<li>Garbage collection, time asleep waiting for a timer, and time the\nhost spent outside Io are reported apart and are in no method's time.</li>\n<li>Blocks made from the same code share a line. A block that has been\ncollected by the time of the report is no longer listed; what it was\ncharged is reported as one sum.</li>\n</ul>\nThe clock is read at each method call, return and coroutine switch. What\na reading costs is measured at <tt>start</tt> and taken out of each\ninterval, so the times are close to what the code takes when it is not\nbeing profiled. Under a JavaScript host a reading costs about as much as\na small method takes, and the times of small methods are rough there;\ncalls and steps are exact everywhere.",
   "content": [
     {
       "type": "ContentClassDoc",
@@ -10,8 +10,22 @@
           "categories": [
             {
               "members": [
-                {"name": "reset", "description": "Resets the profilerTime on all Block objects in the system."},
-                {"name": "timedObjects", "description": "Returns a list of objects found in the system that have profile times."}
+                {"name": "Entry", "description": "What the profiler gathered for one method or primitive: name, where\n\t(the file and line of a method's code), kind (\"method\" or\n\t\"primitive\"), calls, steps, selfTime and totalTime (seconds; nil for a\n\tprimitive). See Block profilerTime and profilerTotalTime for what the\n\ttwo times cover."},
+                {"name": "collectedSteps", "description": "Returns the evaluator steps charged to blocks that have since been freed."},
+                {"name": "collectedTime", "description": "Returns the seconds charged to blocks that the collector has since\n    freed, which entries can no longer list: blocks made for one use, such\n    as the one each future's proxy has."},
+                {"name": "collectingTime", "description": "Returns the seconds spent collecting garbage while the profiler was\n    on. They are not in any method's time: a collection runs when some\n    allocation tips it over, whichever method made it."},
+                {"name": "entries", "description": "Returns a list of Profiler Entry objects, one for each method and\n\tprimitive that ran while the profiler was on. Blocks made from the\n\tsame code (a block created each time a method runs, say) share an\n\tentry."},
+                {"name": "idleTime", "description": "Returns the seconds the program was asleep waiting for a timer, or the\n    host was running its own code between calls into Io, while the\n    profiler was on. They are in no method's time."},
+                {"name": "isOn", "description": "Returns true while the profiler is measuring."},
+                {"name": "measuringTime", "description": "Returns the seconds that reading the clock took, by the profiler's\n    own estimate. They have been taken out of the times it reports, and\n    are how much longer the code ran for being profiled, at the least."},
+                {"name": "profile", "signature": "(code)", "description": "Runs code with the profiler on, then prints what it gathered (see\n\tshow). Returns what code returned."},
+                {"name": "reset", "description": "Forgets everything gathered so far. Returns self."},
+                {"name": "show", "signature": "(optionalCount)", "description": "Prints what was gathered: the methods by the time spent in their own\n\tcode, then the primitives by calls, the first optionalCount of each\n\t(20 if it isn't given). Times are in milliseconds. Returns self.\n\t<br/>\n\tEach line is sent to the receiver as writeln, so a clone with a\n\twriteln of its own receives the report."},
+                {"name": "start", "description": "Forgets what was gathered before and starts measuring. Returns self."},
+                {"name": "stop", "description": "Stops measuring. What was gathered is kept until the next start or\n    reset. Returns self."},
+                {"name": "timedObjects", "description": "Returns a list of the methods (Blocks) and primitives (CFunctions) that\n    ran while the profiler was on."},
+                {"name": "topLevelSteps", "description": "Returns the evaluator steps charged to code that is in no method."},
+                {"name": "topLevelTime", "description": "Returns the seconds charged to code that is in no method: a script's\n    own statements, and the code a coroutine was started with."}
               ]
             }
           ]

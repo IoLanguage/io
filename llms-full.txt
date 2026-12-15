@@ -4568,7 +4568,7 @@ Source: /docs/Implementation/Reference/Message/
 
 # Message
 
-C implementation of Io's first-class Message. An IoMessage is the AST node and the runtime perform record rolled into one: it holds a name (IoSymbol), an args List of sub-message trees, an optional cachedResult (literal or inline-cache value), a `next` pointer to the rest of the chain, an inline slot-lookup cache (inlineCacheValue / inlineCacheContext, marked with the containing tag version), and source-location fields (label, lineNumber). Evaluation goes through IoMessage_locals_performOn_, which delegates to the iterative evaluator in IoState_iterative.c whenever a frame exists; a bootstrap-only recursive fallback handles the short window before the first eval loop starts. Most Io-visible getters/setters are thin wrappers around IoMessage_raw*_ helpers; the raw helpers are also how IoMessage_parser and IoMessage_opShuffle build and rewrite trees without running the perform machinery.
+C implementation of Io's first-class Message. An IoMessage is the AST node and the runtime perform record rolled into one: it holds a name (IoSymbol), an args List of sub-message trees, an optional cachedResult (literal or inline-cache value), a `next` pointer to the rest of the chain, a slot-lookup cache (inlineCacheProto / inlineCacheContext, valid while the state's slotVersion is unchanged), and source-location fields (label, lineNumber). Evaluation goes through IoMessage_locals_performOn_, which delegates to the iterative evaluator in IoState_iterative.c whenever a frame exists; a bootstrap-only recursive fallback handles the short window before the first eval loop starts. Most Io-visible getters/setters are thin wrappers around IoMessage_raw*_ helpers; the raw helpers are also how IoMessage_parser and IoMessage_opShuffle build and rewrite trees without running the perform machinery.
 
 
 ---
@@ -4598,7 +4598,7 @@ Source: /docs/Implementation/Reference/Profiler/
 
 # Profiler
 
-C implementation of Profiler — walks the full heap via the collector to reset or report per-Block timing data. Profiler owns no state of its own; the profiler timings live on individual IoBlocks (IoBlock_rawProfilerTime / IoBlock_rawResetProfilerTime). This module just provides the bulk reset and bulk query entry points. A commented-out CFunction branch is kept as a placeholder for extending profiling to native functions.
+The Profiler object's primitives. The measuring is in the eval loop (IoState_iterative.c, "Profiler"): while state->profilerOn, it charges time and steps to the Block that is running. What is gathered lives on each Block (and a call count on each CFunction), so reset and timedObjects walk the heap.
 
 
 ---
@@ -4712,6 +4712,7 @@ Browse every built-in object and method in Io's standard library.
   - [EvalFrame](EvalFrame/index.html)
   - [Exception](Exception/index.html)
   - [FileImporter](FileImporter/index.html)
+  - [Future](Future/index.html)
   - [Importer](Importer/index.html)
   - [List](List/index.html)
   - [Map](Map/index.html)
@@ -4935,6 +4936,16 @@ An Importer for local source files.
 
 ---
 
+<!-- Page: docs/Reference/Future -->
+Source: /docs/Reference/Future/
+
+# Future
+
+What an actor message will answer. futureSend makes one for the message it queues and returns a FutureProxy for it, which becomes the result. The Future itself holds the outcome: a result, or the exception that ended the message.
+
+
+---
+
 <!-- Page: docs/Reference/Importer -->
 Source: /docs/Reference/Importer/
 
@@ -5030,7 +5041,7 @@ Source: /docs/Reference/Profiler/
 
 # Profiler
 
-A sampling profiler for timing message execution.
+Shows where a program's time goes, method by method. Profiler profile(doFile("slow.io")) prints each method that ran with the time spent in its own code, the time including the methods it called, how often it was called and how many evaluator steps it took, then the primitives by number of calls. start, stop and show do the same in pieces, and entries returns what show prints, as objects. What the numbers mean: A method's own time ("self") is the time its code was running. It includes the primitives the method called: those are counted and not timed, since timing each would cost more than most of them take. Its total adds the methods it called, in the same coroutine. Time spent waiting is in neither, and neither is code it started in another coroutine, which the body of a try is. A method whose last message calls another method hands its frame over to it (a tail call), and its total ends there. A method that calls itself is counted once for each call on the stack. A method that has not returned has no total. Steps are steps of the evaluator, about one for each message. They do not depend on the clock, so they are the same from run to run. Garbage collection, time asleep waiting for a timer, and time the host spent outside Io are reported apart and are in no method's time. Blocks made from the same code share a line. A block that has been collected by the time of the report is no longer listed; what it was charged is reported as one sum. The clock is read at each method call, return and coroutine switch. What a reading costs is measured at start and taken out of each interval, so the times are close to what the code takes when it is not being profiled. Under a JavaScript host a reading costs about as much as a small method takes, and the times of small methods are rough there; calls and steps are exact everywhere.
 
 
 ---
@@ -7375,6 +7386,8 @@ Io uses date-based versioning. This page collects the notable changes of the las
 
 - **The comparison block of a sort can wait** — the block given to `sortBy` or `sortInPlaceBy` was called from inside a C sort, so it could not wait: on a timer, on an actor’s result, or on a JS Promise. The sort is now run by the evaluator itself, and the block can wait like any other code. It is also faster: 20,000 numbers sort in about a quarter of the time. Three things change with it. The sort is stable, so items the block does not order keep the order they had. The list is written once, at the end: a block that raises leaves it as it was, where it used to be left half sorted, and a change made to the list during the sort is lost. And a block that answers true for equal items, such as `a <= b`, still sorts but puts equal items in the reverse of their old order.
 - **Waits and actor sends cost less** — a first pass over the cost the last release added, with no change to what any code does. Under wasmtime a `futureSend` and use of its result goes from 74 to 64 &micro;s and a pair of yields from 16 to 13 &micro;s. `List removeFirst`, `isEmpty` and `isNotEmpty` are primitives now, which helps any code that uses them.
+- **The Profiler works** — `Profiler profile(code)` printed “sample size to small” for any code: it timed a function the evaluator no longer calls. It now reports, for each method that ran, the time in its own code, the time including the methods it called, the number of calls and the evaluator steps, and counts the primitives. Garbage collection, time asleep and time outside Io are reported apart. With the profiler off there is no measurable cost.
+- **The Reference pages are up to date** — they had not been regenerated for `2026.12.15`: `Future` has a page, and `cancel`, `timeout`, `endWaitWith`, `setNoSlice` and the rest of that release’s additions are listed.
 
 ## 2026.12.15 — Futures that fail, cancel and time out; JS calls that follow JS’s rules
 

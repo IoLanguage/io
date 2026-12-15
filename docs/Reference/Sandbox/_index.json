@@ -10,11 +10,11 @@
           "categories": [
             {
               "members": [
-                {"name": "doSandboxString", "signature": "(aString)", "description": "Evaluate aString inside the Sandbox."},
+                {"name": "doSandboxString", "signature": "(aString)", "description": "Evaluate aString inside the Sandbox and return the result if it is a\n    Number or a Sequence, otherwise nil. If the code runs past the time\n    limit or the message count limit, it is stopped and an exception is\n    raised here: \"Sandbox: time limit exceeded\" or \"Sandbox: message count\n    limit exceeded\". Code in the Sandbox can't catch that. State the code\n    had already changed in the Sandbox stays changed."},
                 {"name": "messageCount", "description": "Returns a number containing the messageCount limit of the Sandbox."},
                 {"name": "printCallback", "signature": "(string)", "description": "default implementation is; method(string, string print)"},
-                {"name": "setMessageCount", "signature": "(anInteger)", "description": "Sets the messageCount limit of the receiver."},
-                {"name": "setTimeLimit", "signature": "(aDouble)", "description": "Sets the time limit of the Sandbox."},
+                {"name": "setMessageCount", "signature": "(anInteger)", "description": "Sets the limit on the work one doSandboxString call may do, counted in\n    evaluator steps (roughly one per message sent, or per pass of a loop).\n    0, the default, means no limit. Returns self."},
+                {"name": "setTimeLimit", "signature": "(aDouble)", "description": "Sets the longest one doSandboxString call may run, in seconds. 0, the\n    default, means no limit. The clock is checked every 1024 evaluator\n    steps, so a single long-running primitive can overrun it. Returns self."},
                 {"name": "timeLimit", "description": "Returns a number containing the time limit of calls made to the Sandbox."}
               ]
             }

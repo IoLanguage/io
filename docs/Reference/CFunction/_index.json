@@ -14,10 +14,10 @@
                 {"name": "asSimpleString", "description": "Returns the CFunction name."},
                 {"name": "asString", "description": "Same as asSimpleString."},
                 {"name": "id", "description": "Returns a number containing a unique id for the receiver's internal C\n    function."},
+                {"name": "isLazyArgs", "description": "Returns true if the CFunction is a special form: one that receives its\n    arguments as unevaluated messages, such as if, while or foreach."},
                 {"name": "name", "description": "Returns the CFunction name in the form CFunction_Pointer."},
                 {"name": "performOn", "signature": "(target, blockLocals, optionalMessage,", "description": "optionalContext) Activates the CFunctions with the supplied settings."},
-                {"name": "profilerTime", "description": "Returns clock() time spent in compiler in seconds."},
-                {"name": "setProfilerOn", "signature": "(aBool)", "description": "If aBool is true, the global block profiler is enabled, if false it is\n    disabled. Returns self."},
+                {"name": "profilerCalls", "description": "Returns how many times the receiver was called while the profiler was\n    on. Primitives are counted and not timed: their time is part of the\n    method that called them. See Profiler."},
                 {"name": "typeName", "description": "Returns the owning type of the CFunction or nil if the CFunction can be\n    called on any object."},
                 {"name": "uniqueName", "description": "Returns the name given to the CFunction."}
               ]

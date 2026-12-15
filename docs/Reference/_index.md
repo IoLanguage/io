@@ -16,6 +16,7 @@ Browse every built-in object and method in Io's standard library.
   - [EvalFrame](EvalFrame/index.html)
   - [Exception](Exception/index.html)
   - [FileImporter](FileImporter/index.html)
+  - [Future](Future/index.html)
   - [Importer](Importer/index.html)
   - [List](List/index.html)
   - [Map](Map/index.html)

@@ -1,6 +1,6 @@
 {
   "title": "Profiler",
-  "subtitle": "C implementation of Profiler — walks the full heap via the collector\nto reset or report per-Block timing data. Profiler owns no state of\nits own; the profiler timings live on individual IoBlocks\n(IoBlock_rawProfilerTime / IoBlock_rawResetProfilerTime). This module\njust provides the bulk reset and bulk query entry points. A\ncommented-out CFunction branch is kept as a placeholder for\nextending profiling to native functions.",
+  "subtitle": "The Profiler object's primitives. The measuring is in the eval loop\n(IoState_iterative.c, \"Profiler\"): while state->profilerOn, it charges\ntime and steps to the Block that is running. What is gathered lives on\neach Block (and a call count on each CFunction), so reset and\ntimedObjects walk the heap.",
   "content": [
     {
       "type": "ContentClassDoc",
@@ -10,7 +10,8 @@
           "categories": [
             {
               "members": [
-                {"name": "IoProfiler_proto", "signature": "(state)", "description": "Creates the Profiler singleton: an IoObject with a `type` slot and\nthe reset / timedObjects method table. No proto registration — the\nProfiler is reached by name from the lobby, and there is nothing to\nclone. State lives on each profiled Block, not here."}
+                {"name": "IoProfiler_now", "signature": "()", "description": "Seconds on a clock that does not go backwards, for measuring intervals."},
+                {"name": "IoProfiler_proto", "signature": "(state)", "description": "Creates the Profiler singleton: an IoObject with a `type` slot and its\nmethod table. It is reached by name from the lobby, and there is nothing\nto clone: what is gathered lives on each Block and in the IoState."}
               ]
             }
           ]

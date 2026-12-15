@@ -149,6 +149,7 @@
                 {"name": "print", "description": "Prints contents of a sequence."},
                 {"name": "product", "description": "Returns the product of all the sequence's values multipled together."},
                 {"name": "rangeFill", "description": "Sets the values of the Sequence to their index values.\n    Returns self."},
+                {"name": "rawInterpolateParts", "signature": "(asSymbol, part, ...)", "description": "Used by interpolate and interpolateInPlace. Replaces the receiver's\n    contents with the parts joined together, each converted with asString.\n    Returns the receiver, or a Symbol copy if asSymbol is true."},
                 {"name": "removeAt", "signature": "(index)", "description": "Removes the item at the specified index and returns the value removed.\n    Returns nil if the index is out of bounds."},
                 {"name": "removeEvenIndexes", "description": "Removes even indexes in the receiver.\n    For example, list(1,2,3) removeEvenIndexes == list(1, 3). Returns self."},
                 {"name": "removeLast", "description": "Removes the last element from the receiver. Returns self."},
