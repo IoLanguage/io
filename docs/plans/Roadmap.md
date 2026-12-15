@@ -40,12 +40,13 @@ turned out.
 
 ### Recommended next
 
-Updated 2026-12-15. Everything on master is released as `2026.12.15`.
+Updated 2026-12-15. Everything on master is released as `2026.12.15`,
+except the sort whose block can wait (see "Recently done").
 Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
 The item queued below is built and released, apart from the sorts
-(not yet discussed) and `io.asyncEval`. The five items listed here on
+(built since, not yet released) and `io.asyncEval`. The five items listed here on
 2026-11-23 are done (see "Recently done").
 
 Queued (designed with Steve from 2026-12-09 to 2026-12-12; building
@@ -56,7 +57,9 @@ started 2026-12-13, see "Order of work" at the end of the item):
   "Bridge follow-ups" under "Recently done"): a call from JS returns
   `null` when the Io method waits, nothing can cancel a call that is
   waiting, and a sort's block can't wait. Steve and Claude went through
-  the first two. The sorts are still to be discussed. In what follows,
+  the first two. The sorts were not discussed; on 2026-12-15 Steve asked
+  Claude to choose the next step, and Claude chose them (see "The
+  comparison block of a sort can wait" under "Recently done"). In what follows,
   "JS-to-Io" is JS code calling Io and "Io-to-JS" is Io code calling JS.
 
   Decided by Steve:
@@ -598,11 +601,10 @@ Parked, worth doing only if a real use turns up:
     it, whether or not something still refers to it. Locals have an
     `localsEscaped` flag for this; Calls don't. The kept reference then
     aliases whichever later activation takes the Call from the pool.
-- **`sortBy`, `sortInPlaceBy` can't wait.** The comparison block runs
-  inside C `qsort`. A merge sort in Io was measured at about 3x slower on
-  20,000 numbers, so this needs a sort written as a frame state machine.
-  Also unable to wait: `Date cpuSecondsToRun`, and Io callbacks JS calls
-  synchronously during an Io call (not fixable from the Io side).
+- **What still can't wait.** `Date cpuSecondsToRun`, and Io callbacks JS
+  calls synchronously during an Io call (not fixable from the Io side).
+  The comparison block of `sortBy` and `sortInPlaceBy` was on this list
+  until 2026-12-15 (see "Recently done").
 - **Ctrl-C in the terminal REPL** (the rest of #441). WASI delivers no
   signals, so under wasmtime Ctrl-C ends the process. Nothing to do until
   the host offers a way.
@@ -1104,6 +1106,45 @@ Housekeeping:
   branch, `native-coroutines-arm64`.
 
 ### Recently done
+
+- **The comparison block of a sort can wait** (not yet released;
+  2026-12-15). The last of the three requests from the bridge's first
+  user (their 3.1), and the last common place where Io code could not
+  wait, which Direction says any method can ("Concurrency without
+  ceremony"). Steve, 2026-12-15, with the release done: "could you
+  choose the next step to work on?" This is Claude's choice, and the
+  design was not discussed first.
+  - `sortInPlaceBy` (and `sortBy`, which is written with it) was a C
+    `qsort` that called the block from C for each comparison. It is
+    now a bottom-up merge sort that the eval loop runs (two frame
+    states, `SORT_STEP` and `SORT_AFTER_COMPARE`), with each call of
+    the block an ordinary frame. So the block can wait on anything:
+    `wait`, `yield`, an actor's result, a JS Promise.
+  - **It is faster.** 20,000 numbers with `block(a, b, a < b)`, under
+    wasmtime: 606 ms before, 161 ms now. Each comparison used to start
+    an eval loop of its own. A merge sort written in Io took 1,470 ms
+    (the roadmap had said about 3 times slower).
+  - **What changes for existing code.**
+    - The sort is stable: items the block does not order keep the
+      order they had. `qsort` promised nothing.
+    - The list is written once, at the end, with the items it held
+      when the sort began. A block that raises leaves the list as it
+      was (it used to be left half sorted), and a change made to the
+      list during the sort is lost.
+    - The block is asked whether the right-hand item of a pair goes
+      before the left-hand one, so a block that answers true for
+      equal items (`a <= b`) still sorts, but puts equal items in the
+      reverse of their old order.
+  - Not changed: `sortInPlace` with no argument compares in C and
+    calls no Io code; `sortInPlace(expression)` has worked out its
+    keys in Io since 2026-11-22.
+  - With `IO_CALLCC` (off by default) the two new frame states are
+    not written out or read back by the continuation code.
+  - Tests: `ListSortByTest.io` (19); one in
+    `browser/test/vm.test.mjs` (a block that awaits JS Promises, a
+    sort inside an `asyncCall`, and a long sort giving JS a turn).
+    The two tests that used a sort's block as their example of code
+    run from C now use `Date cpuSecondsToRun`.
 
 - **Cancel and timeout** (released `2026.12.15`). The rest of
   step 3 of the queued item under "Recommended next", where the

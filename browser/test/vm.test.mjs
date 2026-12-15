@@ -822,6 +822,31 @@ test("Io can cancel or time out its wait on a JS Promise", async (t) => {
 	assert.equal(printed, "");
 });
 
+test("the comparison block of a sort can wait", async (t) => {
+	const vm = await Io.load({ timeSlice: 10 });
+	t.after(() => vm.dispose());
+	// On JS Promises, from an eval
+	assert.equal((await vm.eval("list(3, 1, 2) sortBy(block(a, b, (JS later(a) await) < (JS later(b) await)))")).output, "==> list(1, 2, 3)\n");
+	// From a call, with a wait, and in place
+	await vm.eval(`
+		Shelf := Object clone do(
+			items := list(5, 3, 9, 1, 4)
+			tidy := method(items sortInPlaceBy(block(a, b, wait(0.001); a > b)); items)
+		)
+		nil`);
+	assert.deepEqual(await vm.asyncCall(vm.lobby.Shelf(), "tidy"), [9, 5, 4, 3, 1]);
+	// A plain call from JS still may not wait, in a sort's block as anywhere
+	await vm.eval('lazySort := method(list(2, 1) sortBy(block(a, b, wait(0.001); a < b)))');
+	assert.throws(() => vm.lobby.lazySort(), /can't wait or switch coroutines here/);
+	// A long sort gives JS a turn like any other long-running code
+	let turns = 0;
+	const timer = setInterval(() => turns++, 5);
+	const big = await vm.eval("l := list(); 20000 repeat(i, l append((i * 7919) % 20011)); s := l sortBy(block(a, b, a < b)); list(s first, s last, s size)");
+	clearInterval(timer);
+	assert.equal(big.output, "==> list(0, 20010, 20000)\n");
+	assert.ok(turns >= 1, `JS had ${turns} turns during the sort`);
+});
+
 test("eval's onOutput receives output as it is printed", async () => {
 	const collect = async (vm, code) => {
 		const pieces = [];
@@ -1278,8 +1303,9 @@ test("a wait that is refused leaves the coroutines as they were", async () => {
 		const src = `e := try(JS callNow(block(${body}; 1))); wait(0.005); v := JS later(5) await; list(e error containsSeq("can't wait"), v)`;
 		assert.deepEqual(await vm.eval(src), { status: 0, output: "==> list(true, 5)\n" }, body);
 	}
-	// The same from a block run by a primitive
-	assert.deepEqual(await vm.eval("e := try(list(2, 1) sortBy(block(a, b, wait(0.01); a < b))); wait(0.005); list(e isNil, JS later(7) await)"),
+	// The same from code that a primitive runs from C. (A sort's comparison
+	// block was the example here until it became able to wait.)
+	assert.deepEqual(await vm.eval("e := try(Date cpuSecondsToRun(wait(0.01))); wait(0.005); list(e isNil, JS later(7) await)"),
 		{ status: 0, output: "==> list(false, 7)\n" });
 
 	// A coroutine that was waiting for its turn still gets it
