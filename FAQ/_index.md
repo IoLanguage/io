@@ -28,7 +28,7 @@ JavaScript has classes, `new`, statements, keywords, and a sharp distinction bet
 
 Control flow has no syntax of its own. In Io, `if`, `while`, and `for` are ordinary messages: a method can take its arguments as unevaluated message trees and decide which to evaluate. The built-in ones are primitives written in C, and a program can define others of its own in Io.
 
-Concurrency is coroutine-based rather than callback- or `async`/`await`-based. There is no function coloring — any method can yield, and any object can be sent asynchronously with `@` (futures) or `@@` (fire-and-forget). Code that waits on a future reads like straight-line code; there is no separate async function type or await keyword to propagate through call sites.
+Concurrency is coroutine-based rather than callback- or `async`/`await`-based. There is no function coloring — any method can yield, and any object can be sent a message asynchronously with `futureSend` (futures) or `asyncSend` (fire-and-forget). Code that waits on a future reads like straight-line code; there is no separate async function type or await keyword to propagate through call sites.
 
 The evaluator is stackless — execution runs on heap-allocated frames rather than the C stack — so a computation can be captured as a first-class continuation (`callcc`), something JavaScript does not expose at all. `callcc` is a build option, off by default.
 
@@ -42,7 +42,7 @@ Yes — a WebAssembly module is an embeddable binary by design. You can run the 
 
 ## How does concurrency work?
 
-Every object can receive async messages (`@@`) or future messages (`@`) that run in their own coroutine. Coroutines are cooperative user-level tasks — not OS threads — so a single Io process can run thousands of them at once. Futures are transparent: the caller keeps running until it tries to use the result, then blocks only if the result isn't ready yet.
+Every object can receive async messages (`asyncSend`) or future messages (`futureSend`) that run in their own coroutine. Coroutines are cooperative user-level tasks — not OS threads — so a single Io process can run thousands of them at once. Futures are transparent: the caller keeps running until it tries to use the result, then blocks only if the result isn't ready yet.
 
 ## How is Io pronounced?
 

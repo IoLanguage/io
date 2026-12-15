@@ -16,4 +16,7 @@ void IoFuture_reject(IoObject *self, IoObject *error);
 int IoFuture_isPending(IoObject *self);
 int IoFuture_promiseHandle(IoObject *self);
 
+// Whether an object is one of these (a JSFuture), not the actor Future of Actor.io
+int IoFuture_isFuture(IoObject *self);
+
 #endif

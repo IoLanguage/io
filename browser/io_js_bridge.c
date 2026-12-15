@@ -152,6 +152,8 @@ JS_IMPORT(js_get_global) extern int js_get_global(void);
 JS_IMPORT(js_release)    extern void js_release(int h);
 JS_IMPORT(js_new_function) extern int js_new_function(const char *code, int code_len);
 JS_IMPORT(js_watch_promise) extern void js_watch_promise(int promise_handle, int future_io_handle);
+JS_IMPORT(js_new_promise) extern int js_new_promise(int io_handle);
+JS_IMPORT(js_settle_promise) extern void js_settle_promise(int promise_handle, int how, int argc);
 
 // ---- Io handle table (for JS→Io references) ----
 
@@ -353,6 +355,73 @@ const unsigned char *IoJSBridge_seqAsUTF8(IoObject *seq, size_t *len, void **own
 }
 
 // [length:u32][bytes] at `off`. Returns the offset after it, or BRIDGE_NOMEM.
+// ---- Io Futures as JS Promises ----
+//
+// An actor Future (Actor.io) that Io hands to JS arrives there as a JS
+// Promise, the mirror of a JS Promise arriving in Io as a JSFuture. So does
+// the FutureProxy that futureSend returns, for as long as it has no result:
+// once it has one it has become that value, and crosses as the value.
+//
+// The first time a Future crosses, JS makes the Promise (js_new_promise) and
+// the Future keeps it in its hostPromise slot, so it is the same Promise
+// each time. When the Future settles, Io code (Future hostSettle, in
+// io_browser.c) settles the Promise through Scheduler hostSettlePromise,
+// below. JS is given a handle to the Io object that crossed, so that the
+// Promise, handed back to Io before it settles, arrives as that object.
+// Both sides let go of the other's handle when the Promise settles.
+//
+// Nothing here sends the Future or its proxy a message: any message to a
+// proxy with no result waits for one.
+
+void io_browser_run_later(IoObject *target, IoMessage *msg);   // io_browser.c
+
+static IoSymbol *bridge_symbol(IoState *state, const char *s) {
+	return IoState_symbolWithCString_(state, s);
+}
+
+// The actor Future that `obj` is, or is the proxy for. NULL if neither.
+static IoObject *actor_future_of(IoState *state, IoObject *obj) {
+	IoObject *proto = IoObject_rawGetSlot_(state->lobby, bridge_symbol(state, "Future"));
+
+	if (!proto || obj == proto) return NULL;
+	if (IoObject_rawHasProto_(obj, proto)) return obj;
+
+	// A FutureProxy has no protos, and holds its Future in this slot
+	// until it becomes the result
+	IoObject *held = IoObject_rawGetSlot_(obj, bridge_symbol(state, "_future"));
+
+	if (held && held != proto && IoObject_rawHasProto_(held, proto)) return held;
+	return NULL;
+}
+
+// The JS handle of the Promise that stands for `future`, made now if it
+// has none. `crossing` is the object being sent: the Future or its proxy.
+// Returns 0 if a Promise could not be made, < 0 if out of memory.
+static int actor_future_promise(IoState *state, IoObject *crossing, IoObject *future) {
+	IoSymbol *slot = bridge_symbol(state, "hostPromise");
+	IoObject *held = IoObject_rawGetSlot_(future, slot);
+
+	if (held && IS_JSOBJECT(held) && HANDLE(held)) return HANDLE(held);
+
+	int ioH = ioHandles_register(crossing);
+	if (ioH < 0) return -1;
+
+	int jsH = js_new_promise(ioH);
+	if (jsH <= 0) {
+		ioHandles_release(ioH);
+		return 0;
+	}
+	IoObject_setSlot_to_(future, slot, IoJSObject_newWithHandle_(state, jsH));
+
+	// One that has settled already tells JS so as soon as Io next runs.
+	// Not now: this is in the middle of writing the buffer.
+	IoObject *st = IoObject_rawGetSlot_(future, bridge_symbol(state, "state"));
+	if (st && ISSEQ(st) && strcmp(CSTRING(st), "pending") != 0) {
+		io_browser_run_later(future, IoMessage_newWithName_(state, bridge_symbol(state, "hostSettle")));
+	}
+	return jsH;
+}
+
 static ptrdiff_t bridge_put_text(size_t off, IoObject *seq) {
 	size_t len;
 	void *owned;
@@ -473,6 +542,29 @@ static ptrdiff_t bridge_write_r(IoState *state, IoObject *obj, size_t off,
 	if (IS_JSOBJECT(obj)) {
 		if (!bridge_put_byte(off, TYPE_JSREF) || !bridge_put_u32(off + 1, (uint32_t)HANDLE(obj))) return BRIDGE_NOMEM;
 		return (ptrdiff_t)off + 5;
+	}
+
+	// A JS Promise that Io was given (a JSFuture) goes back as that Promise
+	if (IoFuture_isFuture(obj) && IoFuture_promiseHandle(obj) > 0) {
+		if (!bridge_put_byte(off, TYPE_JSREF) ||
+			!bridge_put_u32(off + 1, (uint32_t)IoFuture_promiseHandle(obj))) return BRIDGE_NOMEM;
+		return (ptrdiff_t)off + 5;
+	}
+
+	// An actor Future, or the proxy for one with no result yet, goes as a
+	// JS Promise (see "Io Futures as JS Promises")
+	{
+		IoObject *future = actor_future_of(state, obj);
+
+		if (future) {
+			int jsH = actor_future_promise(state, obj, future);
+
+			if (jsH < 0) return BRIDGE_NOMEM;
+			if (jsH > 0) {
+				if (!bridge_put_byte(off, TYPE_JSREF) || !bridge_put_u32(off + 1, (uint32_t)jsH)) return BRIDGE_NOMEM;
+				return (ptrdiff_t)off + 5;
+			}
+		}
 	}
 
 	// Other Io objects: register as ioHandle reference
@@ -844,6 +936,47 @@ static IoObject *bridge_read_result(IoObject *self, IoMessage *m) {
 	return bridge_read(IOSTATE, &pos);
 }
 
+// Scheduler hostSettlePromise(aJSPromise, rejected, values...)
+// Tells JS that the Io Future a Promise stands for has settled. Resolved:
+// one value, the result. Rejected: the exception's message, its backtrace
+// and the exception.
+IoObject *IoJSBridge_settlePromise(IoObject *self, IoObject *locals, IoMessage *m) {
+	IoState *state = IOSTATE;
+	int argc = IoMessage_argCount(m) - 2;
+	IoObject *args[3];
+
+	if (argc < 0 || argc > 3) {
+		IoState_error_(state, m, "hostSettlePromise takes a Promise, whether it is rejected, and up to 3 values");
+		return IONIL(self);
+	}
+
+	IoObject *promise = IoMessage_locals_valueArgAt_(m, locals, 0);
+	if (state->errorRaised) return IONIL(self);
+	IoObject *rejected = IoMessage_locals_valueArgAt_(m, locals, 1);
+	if (state->errorRaised) return IONIL(self);
+	for (int i = 0; i < argc; i++) {
+		args[i] = IoMessage_locals_valueArgAt_(m, locals, i + 2);
+		if (state->errorRaised) return IONIL(self);
+	}
+	if (!IS_JSOBJECT(promise) || !HANDLE(promise)) return IONIL(self);
+
+	// how: 0 resolved, 1 rejected by an Io exception, 2 the result can't cross
+	int how = ISTRUE(rejected) ? 1 : 0;
+	const char *problem = bridge_write_values(state, args, argc);
+
+	if (problem) {
+		char text[160];
+		IoObject *reason;
+
+		snprintf(text, sizeof(text), "bridge error: the result can't be sent to JS: %s", problem);
+		reason = IoState_symbolWithCString_(state, text);
+		how = 2;
+		argc = bridge_write_values(state, &reason, 1) ? 0 : 1;
+	}
+	js_settle_promise(HANDLE(promise), how, argc);
+	return self;
+}
+
 // forward: dispatched for any unrecognized message on JSObject
 IO_METHOD(IoObject, JSObject_forward) {
 	IoSymbol *name = IoMessage_name(m);
@@ -1039,11 +1172,10 @@ IoObject *IoJSObject_proto(void *state) {
 // Reference to the global IoState (defined in io_browser.c)
 extern IoState *io_bridge_state;
 extern int io_browser_send(IoObject *target, IoMessage *msg, IoObject **result, IoObject **exception);
-extern void io_browser_start(IoObject *target, IoMessage *msg);
 
-static int io_send_inner(IoState *state, int io_handle, const char *name_ptr, int name_len, int argc, int start);
+static int io_send_inner(IoState *state, int io_handle, const char *name_ptr, int name_len, int argc);
 
-static int io_send_pooled(int io_handle, const char *name_ptr, int name_len, int argc, int start) {
+static int io_send_pooled(int io_handle, const char *name_ptr, int name_len, int argc) {
 	IoState *state = io_bridge_state;
 	if (!state) return -1;
 
@@ -1052,7 +1184,7 @@ static int io_send_pooled(int io_handle, const char *name_ptr, int name_len, int
 	// on the running coroutine's stack and its frames release them.)
 	int topLevel = (state->currentFrame == NULL);
 	if (topLevel) IoState_pushRetainPool(state);
-	int status = io_send_inner(state, io_handle, name_ptr, name_len, argc, start);
+	int status = io_send_inner(state, io_handle, name_ptr, name_len, argc);
 	if (topLevel) IoState_popRetainPool(state);
 	return status;
 }
@@ -1063,19 +1195,10 @@ static int io_send_pooled(int io_handle, const char *name_ptr, int name_len, int
 // error in the buffer for JS to throw, or -1 if there is no such object.
 __attribute__((export_name("io_send")))
 int io_send(int io_handle, const char *name_ptr, int name_len, int argc) {
-	return io_send_pooled(io_handle, name_ptr, name_len, argc, 0);
+	return io_send_pooled(io_handle, name_ptr, name_len, argc);
 }
 
-// Exported: the same, for a send JS is not waiting on. The message runs as
-// a coroutine of its own, which a time slice can pause, and whatever it
-// returns or raises is its own business: JS gets nil. Called while Io is
-// running, it starts when that code next lets other coroutines run.
-__attribute__((export_name("io_start")))
-int io_start(int io_handle, const char *name_ptr, int name_len, int argc) {
-	return io_send_pooled(io_handle, name_ptr, name_len, argc, 1);
-}
-
-static int io_send_inner(IoState *state, int io_handle, const char *name_ptr, int name_len, int argc, int start) {
+static int io_send_inner(IoState *state, int io_handle, const char *name_ptr, int name_len, int argc) {
 
 	IoObject *target = ioHandles_get(io_handle);
 	if (!target) return -1;
@@ -1100,16 +1223,10 @@ static int io_send_inner(IoState *state, int io_handle, const char *name_ptr, in
 		IoMessage_addCachedArg_(msg, bridge_read(state, &pos));
 	}
 
-	if (start) {
-		io_browser_start(target, msg);
-		bridge_begin();
-		bridge_put_byte(0, TYPE_NIL);
-		return 0;
-	}
-
 	// Perform the message send. From inside Io (JS called back during an Io
 	// call) it runs nested, on the caller's coroutine. From the JS event loop
-	// it runs as its own coroutine under the scheduler, so it may wait.
+	// it runs as its own coroutine under the scheduler. Either way JS is
+	// waiting for the result, so the code may not wait (io_browser_send).
 	IoObject *result = state->ioNil;
 	IoObject *exception = NULL;
 	state->errorRaised = 0;

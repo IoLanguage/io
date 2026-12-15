@@ -211,6 +211,10 @@ int IoFuture_promiseHandle(IoObject *self) {
 	return DATA(self)->promiseHandle;
 }
 
+int IoFuture_isFuture(IoObject *self) {
+	return IoObject_hasCloneFunc_(self, (IoTagCloneFunc *)IoFuture_rawClone);
+}
+
 // ---- Proto ----
 
 IoObject *IoFuture_proto(void *state) {

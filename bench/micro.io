@@ -64,7 +64,7 @@ Bench := Object clone do(
 	coroutineSwitches := method(
 		Lobby setSlot("benchCoroRunning", true)
 		other := Object clone do(run := method(while(Lobby benchCoroRunning, yield)))
-		other @@run
+		other asyncSend(run)
 		yield
 		n := 50000
 		t1 := Date clone now

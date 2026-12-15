@@ -1,6 +1,6 @@
 # Io — Full Documentation
 
-Site build: Io · 2026-12-09 · bd02cfa2
+Site build: Io · 2026-12-13 · 64e75ba4
 
 Io is a dynamic, prototype-based language built on a few simple ideas taken from Smalltalk (all values are objects), Self (prototypes, not classes), NewtonScript (differential inheritance), Act1 (actors and futures for concurrency), Lisp (code is a runtime-inspectable message tree), and Lua (small and embeddable).
 
@@ -288,6 +288,17 @@ handleRequest(aSocket)
 
 Io's futures are transparent. That is, when the result is ready, they become the result. If a message is sent to a future (besides the two methods it implements), it waits until it turns into the result before processing the message. Transparent futures are powerful because they allow programs to minimize blocking while also freeing the programmer from managing the fine details of synchronization.
 
+
+### Exceptions in Futures
+
+If the message raises an exception, the future has no result to become. The exception is raised instead in the coroutine that uses the future, at the point where it would have waited, so `try` works around the use of a future as it does around an ordinary send:
+
+```
+f := obj futureSend(mightFail)
+e := try(f doSomething)
+```
+
+The future raises the same exception each time it is used. Nothing can wait for a message sent with `asyncSend`, so its exception is passed to the object's `handleActorException` method, which prints it by default.
 
 ### Auto Deadlock Detection
 
@@ -2975,6 +2986,17 @@ Arguments of a future send are evaluated when the message is sent. The exception
 ```
 big := list(5, 1, 4, 2) futureSend(select(x, x > 3))
 ```
+
+#### Exceptions in Futures
+
+If the message raises an exception, the future has no result to become. The exception is raised instead in the coroutine that uses the future, at the point where it would have waited, so `try` works around the use of a future as it does around an ordinary send:
+
+```
+f := obj futureSend(mightFail)
+e := try(f doSomething)
+```
+
+The future raises the same exception each time it is used. Nothing can wait for a message sent with `asyncSend`, so its exception is passed to the object's `handleActorException` method, which prints it by default.
 
 #### Auto Deadlock Detection
 
@@ -5675,27 +5697,27 @@ sumTo(100)  // => 5050, uses heap frames
 
 Coroutines work by saving and restoring the frame pointer — no C stack switching. A suspended coroutine's entire state is a single pointer to its saved frame chain. Switching is O(1).
 
-### Async Dispatch (@@)
+### Async Dispatch (asyncSend)
 
-The `@@` operator dispatches a message to a new coroutine:
+`asyncSend` dispatches a message to the receiver's own coroutine:
 
 ```io
 o := Object clone
 o work := method(
     for(i, 1, 5, i println; yield)
 )
-o @@work
+o asyncSend(work)
 for(i, 1, 5, yield)
 ```
 
-### Futures (@)
+### Futures (futureSend)
 
-The `@` operator returns a future that resolves when the coroutine completes:
+`futureSend` returns a future that resolves when the message has been run:
 
 ```io
 obj := Object clone
 obj double := method(v, v * 2)
-future := obj @double(2)
+future := obj futureSend(double(2))
 future println  // => 4
 ```
 
@@ -5727,7 +5749,7 @@ o l := method(
     )
 )
 
-o @@l
+o asyncSend(l)
 for(i, 1, 4,
     yield
     o s appendSeq("b", i asString, ".")
@@ -5793,14 +5815,14 @@ loop(endDate isPast ifTrue(break); yield)
 
 ### Futures and Waiting on Results
 
-The `@` operator returns a `FutureProxy`. When you send any message to the proxy, the calling coroutine pauses until the result is ready. The actor's coroutine calls `setResult` when done, which `resumeLater`s all waiting coroutines:
+`futureSend` returns a `FutureProxy`. When you send any message to the proxy, the calling coroutine pauses until the result is ready. The actor's coroutine calls `setResult` when done, which `resumeLater`s all waiting coroutines:
 
 ```io
 obj := Object clone do(
     compute := method(n, n * n)
 )
 
-result := obj @compute(7)
+result := obj futureSend(compute(7))
 // result is a FutureProxy — calling coroutine keeps running
 doOtherWork
 result println  // pauses here until compute finishes, then prints 49
@@ -5846,7 +5868,7 @@ The VM's `IoState_activeCoroCallback` hook (in `IoState_callbacks.c`) lets an ex
 
 ### Actor Pattern
 
-Objects become actors with `@` and `@@`. Each actor gets its own coroutine and message queue, processing messages one at a time with `yield` between each:
+Objects become actors with `futureSend` and `asyncSend`. Each actor gets its own coroutine and message queue, processing messages one at a time with `yield` between each:
 
 ```io
 Database := Object clone do(
@@ -5856,12 +5878,12 @@ Database := Object clone do(
     )
 )
 
-// Fire-and-forget (@@) — returns nil
-Database @@store("a", 1)
-Database @@store("b", 2)
+// Fire-and-forget (asyncSend) — returns nil
+Database asyncSend(store("a", 1))
+Database asyncSend(store("b", 2))
 
-// Future (@) — returns a proxy that blocks on access
-result := Database @store("c", 3)
+// Future (futureSend) — returns a proxy that blocks on access
+result := Database futureSend(store("c", 3))
 result println  // pauses here until store completes
 ```
 
@@ -6112,7 +6134,7 @@ o := Object clone
 o work := method(
     for(i, 1, 5, i println; yield)
 )
-o @@work
+o asyncSend(work)
 for(i, 1, 5, yield)
 ```
 
@@ -7046,9 +7068,10 @@ Io> File with("hello.txt") openForReading foreachLine(line, line println)
 Coroutines are cooperative, scheduled in-process. `yield` hands control back to the scheduler.
 
 ```
-Io> task := method(n, for(i, 1, n, writeln("tick ", i); yield))
+Io> Ticker := Object clone
+Io> Ticker run := method(n, for(i, 1, n, writeln("tick ", i); yield))
 
-Io> task(3) @@; task(3) @@
+Io> Ticker clone asyncSend(run(3)); Ticker clone asyncSend(run(3))
 Io> Scheduler waitForCorosToComplete
 tick 1
 tick 1
@@ -7060,13 +7083,13 @@ tick 3
 
 ## Actors and Futures
 
-Send a message asynchronously with `@` (returns a future) or `@@` (no return).
+Send a message asynchronously with `futureSend` (returns a future) or `asyncSend` (returns nil).
 
 ```
 Io> slow := Object clone
 Io> slow compute := method(x, System sleep(1); x * x)
 
-Io> f := slow @compute(5)
+Io> f := slow futureSend(compute(5))
 Io> "doing other work..." println
 Io> f                          // blocks until ready
 ==> 25
@@ -7116,7 +7139,7 @@ JavaScript has classes, `new`, statements, keywords, and a sharp distinction bet
 
 Control flow has no syntax of its own. In Io, `if`, `while`, and `for` are ordinary messages: a method can take its arguments as unevaluated message trees and decide which to evaluate. The built-in ones are primitives written in C, and a program can define others of its own in Io.
 
-Concurrency is coroutine-based rather than callback- or `async`/`await`-based. There is no function coloring — any method can yield, and any object can be sent asynchronously with `@` (futures) or `@@` (fire-and-forget). Code that waits on a future reads like straight-line code; there is no separate async function type or await keyword to propagate through call sites.
+Concurrency is coroutine-based rather than callback- or `async`/`await`-based. There is no function coloring — any method can yield, and any object can be sent a message asynchronously with `futureSend` (futures) or `asyncSend` (fire-and-forget). Code that waits on a future reads like straight-line code; there is no separate async function type or await keyword to propagate through call sites.
 
 The evaluator is stackless — execution runs on heap-allocated frames rather than the C stack — so a computation can be captured as a first-class continuation (`callcc`), something JavaScript does not expose at all. `callcc` is a build option, off by default.
 
@@ -7130,7 +7153,7 @@ Yes — a WebAssembly module is an embeddable binary by design. You can run the 
 
 ## How does concurrency work?
 
-Every object can receive async messages (`@@`) or future messages (`@`) that run in their own coroutine. Coroutines are cooperative user-level tasks — not OS threads — so a single Io process can run thousands of them at once. Futures are transparent: the caller keeps running until it tries to use the result, then blocks only if the result isn't ready yet.
+Every object can receive async messages (`asyncSend`) or future messages (`futureSend`) that run in their own coroutine. Coroutines are cooperative user-level tasks — not OS threads — so a single Io process can run thousands of them at once. Futures are transparent: the caller keeps running until it tries to use the result, then blocks only if the result isn't ready yet.
 
 ## How is Io pronounced?
 

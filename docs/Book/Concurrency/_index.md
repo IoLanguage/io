@@ -81,6 +81,17 @@ handleRequest(aSocket)
 Io's futures are transparent. That is, when the result is ready, they become the result. If a message is sent to a future (besides the two methods it implements), it waits until it turns into the result before processing the message. Transparent futures are powerful because they allow programs to minimize blocking while also freeing the programmer from managing the fine details of synchronization.
 
 
+### Exceptions in Futures
+
+If the message raises an exception, the future has no result to become. The exception is raised instead in the coroutine that uses the future, at the point where it would have waited, so `try` works around the use of a future as it does around an ordinary send:
+
+```
+f := obj futureSend(mightFail)
+e := try(f doSomething)
+```
+
+The future raises the same exception each time it is used. Nothing can wait for a message sent with `asyncSend`, so its exception is passed to the object's `handleActorException` method, which prints it by default.
+
 ### Auto Deadlock Detection
 
 An advantage of using futures is that when a future requires a wait, it will check to see if pausing to wait for the result would cause a deadlock and if so, avoid the deadlock and raise an exception. It performs this check by traversing the list of connected futures.

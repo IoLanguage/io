@@ -49,6 +49,19 @@ export function ioProxyInfo(value) {
 	return (typeof value === "function") ? ioProxies.get(value) : undefined;
 }
 
+// The JS Promises that stand for Io Futures which have not settled yet, and
+// which VM and Io object each is for. Handed back to Io, such a Promise
+// arrives as that object. Once it settles it is an ordinary Promise.
+const ioPromises = new WeakMap();
+
+export function noteIoPromise(promise, vm, handle) {
+	ioPromises.set(promise, { vm, handle });
+}
+
+export function forgetIoPromise(promise) {
+	ioPromises.delete(promise);
+}
+
 // Bytes on their way to the VM. Values are written here first and copied
 // into the bridge buffer in one piece, so a value can be any size: the VM
 // is asked for a buffer that fits once the size is known.
@@ -179,6 +192,14 @@ function write(vm, w, val, visited) {
 		}
 		visited.delete(val);
 		return;
+	}
+
+	// The Promise for an Io Future that has not settled goes back as the Io
+	// object it was made for
+	const made = ioPromises.get(val);
+	if (made && made.vm === vm) {
+		w.u8(TYPE_IOREF);
+		return w.i32(made.handle);
 	}
 
 	// Promise/thenable → TYPE_FUTURE (pass Promise by handle, C side creates IoFuture)

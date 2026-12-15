@@ -59,6 +59,19 @@ typedef struct {
                                       // it runs handleException as its last act,
                                       // 2 if that raised and its exception is
                                       // being printed. Kept until it is run again.
+    IoObject *resumedBy;              // The coroutine whose `resume` last gave
+                                      // control to this one, or to a coroutine
+                                      // this one ran and was waiting for.
+    IoObject *resumedAs;              // The coroutine that `resume` was sent to.
+                                      // When this one finishes, control goes
+                                      // back to resumedBy if it is still parked
+                                      // in that `resume` (see the eval loop).
+    int ownsEvalLoop;                 // C code started it with an eval loop of
+                                      // its own and is waiting for that loop to
+                                      // return (rawRun with no loop running,
+                                      // IoCoroutine_try, a host's scheduler).
+                                      // When it finishes the loop returns
+                                      // there, whoever switched to it last.
 } IoCoroutineData;
 
 IOVM_API IoCoroutine *IoCoroutine_proto(void *state);

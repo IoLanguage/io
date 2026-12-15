@@ -12,7 +12,7 @@ CoroTest := UnitTest clone do(
         )
 
         run := method(
-            o @@l
+            o asyncSend(l)
 
             for(i,1,4,
                 yield

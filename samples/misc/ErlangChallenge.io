@@ -7,7 +7,7 @@ Test := Object clone do(
 	id ::= nil
 	ping := method(
 		//writeln("ping ", id)
-		if(next, next @@ping)
+		if(next, next asyncSend(ping))
 		yield
 	)
 )
@@ -19,7 +19,7 @@ t := Test clone
 setup := method(
 	for(i, 1, max, 
 		t := Test clone setId(i) setNext(t)
-		t @@id 
+		t asyncSend(id)
 		yield
 	)
 )

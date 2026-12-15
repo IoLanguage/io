@@ -361,6 +361,18 @@ const tests = [
 	{ name: "implicit forward rejected raises", code: [
 		'try(JS get("Promise") reject("nope") size) type',
 	], expect: "==> Exception\n", asyncAwait: true },
+
+	// An Io Future handed to JS is a Promise there
+	{ name: "Io Future reaches JS as a Promise", code: [
+		'FW := Object clone; FW slow := method(n, wait(0.01); n * 2); FW fails := method(wait(0.01); Exception raise("no good"))',
+		'f := FW clone futureSend(slow(4)); g := FW clone futureSend(slow(5)); JS get("Promise") all(list(f, g)) await',
+	], expect: "==> list(8, 10)\n", asyncAwait: true },
+	{ name: "a failed Io Future rejects its Promise", code: [
+		'f := FW clone futureSend(fails); e := try(JS get("Promise") all(list(f)) await); e error',
+	], expect: "==> Future rejected: no good\n", asyncAwait: true },
+	{ name: "the Promise for a pending Io Future comes back as the Future", code: [
+		'f := FW clone futureSend(slow(3)); p := JS get("Promise") resolve(f); list(p type, p + 1, p type)',
+	], expect: '==> list("FutureProxy", 7, "Number")\n', asyncAwait: true },
 ];
 
 function escapeText(s) {

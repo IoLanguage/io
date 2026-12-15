@@ -99,7 +99,7 @@ BacktraceTest := UnitTest clone do(
 		o handleActorException := method(e, self caught = e)
 		o thing := Thing
 		o work := method(r := thing outer(1); r)
-		o @@work
+		o asyncSend(work)
 		5 repeat(yield)
 		assertTrue(o caught != nil)
 		assertEquals(list("Number +", "Thing inner", "Thing outer"), calls(o caught) slice(0, 3))

@@ -34,7 +34,7 @@ IoState *io_bridge_state = NULL;
 // What the JS module and this build must agree on: the exports and imports
 // and the bridge's wire format. Raise it when a change to one would break
 // the other; the module refuses a build with a different number.
-#define IO_BROWSER_ABI 2
+#define IO_BROWSER_ABI 3
 
 __attribute__((export_name("io_abi_version")))
 int io_abi_version(void) {
@@ -142,13 +142,22 @@ static void browser_exception_callback(void *context, IoObject *coroutine) {
 void IoAddonsInit(IoObject *context) { (void)context; }
 
 static void host_poll(IoState *s);   // see "Time slices and interrupt"
+static int in_sync_call(void);       // see io_browser_send
 
 // Scheduler hostCanSwitch — false inside a nested C eval loop. A scheduler
 // tick runs its eval loop at depth 1; anything deeper is a C function that
 // is evaluating Io code itself and expects it to finish before it returns.
 static IoObject *IoObject_hostCanSwitch(IoObject *self, IoObject *locals, IoMessage *m) {
 	(void)locals; (void)m;
-	return IOSTATE->nestedEvalDepth <= 1 ? IOSTATE->ioTrue : IOSTATE->ioFalse;
+	return IOSTATE->nestedEvalDepth <= 1 && !in_sync_call() ? IOSTATE->ioTrue : IOSTATE->ioFalse;
+}
+
+// Scheduler hostInSyncCall — true in code that JS called and is waiting
+// for (a message sent through a proxy, an Io object called as a function).
+// JS wants the result when the call returns, so the code may not wait.
+static IoObject *IoObject_hostInSyncCall(IoObject *self, IoObject *locals, IoMessage *m) {
+	(void)locals; (void)m;
+	return in_sync_call() ? IOSTATE->ioTrue : IOSTATE->ioFalse;
 }
 
 // A finished coroutine keeps whatever its last frames left on its retain
@@ -227,6 +236,8 @@ int io_init(void) {
 	{
 		IoMethodTable schedulerMethods[] = {
 			{"hostCanSwitch", IoObject_hostCanSwitch},
+			{"hostInSyncCall", IoObject_hostInSyncCall},
+			{"hostSettlePromise", IoJSBridge_settlePromise},
 			{"hostRelease", IoObject_hostRelease},
 			{NULL, NULL},
 		};
@@ -306,36 +317,64 @@ static const char *scheduler_io_source =
 	"		if(getSlot(\"r\") isNil, nil, getSlot(\"r\") asString)\n"
 	"	)\n"
 	"\n"
-	// io.call in JS: send a message and tell JS how it ended, by calling one
-	// of two JS functions. It runs as a coroutine of its own (io_start), so
-	// it can wait. An exception reaches reject through the coroutine's
-	// handleException, which also hears of one that `try` can't catch.
-	"	hostCall := method(target, name, args, resolve, reject,\n"
-	"		c := Coroutine currentCoroutine\n"
-	"		c hostReject := reject\n"
-	"		c handleException := method(e, Scheduler hostCallFailed(e, hostReject))\n"
+	// io.asyncCall in JS: queue the message on the target as an actor send.
+	// What this answers is the Future for it, which JS receives as a Promise.
+	"	hostAsyncCall := method(target, name, args,\n"
 	"		m := Message clone setName(name)\n"
 	"		args foreach(a, m appendCachedArg(getSlot(\"a\")))\n"
-	"		r := getSlot(\"target\") doMessage(m)\n"
-	"		resolve call(getSlot(\"r\"))\n"
-	"		nil\n"
+	"		getSlot(\"target\") actorSend(m, Lobby)\n"
 	"	)\n"
-	"	hostCallFailed := method(e, reject,\n"
+	")\n"
+	// An actor Future that JS holds as a Promise (see "Io Futures as JS
+	// Promises" in io_js_bridge.c, which puts the Promise in hostPromise).
+	// When the Future settles, so does the Promise: with the result, or
+	// with the exception's message, its backtrace and the exception. The
+	// slot is then set to nil, which lets the Promise go; that the slot is
+	// still there says JS was told.
+	"Future hostPromise := nil\n"
+	"Future hostSettle := method(\n"
+	"	p := self hostPromise\n"
+	"	if(p isNil, return self)\n"
+	"	self hostPromise := nil\n"
+	"	e := self error\n"
+	"	if(e,\n"
 	"		text := nil\n"
 	"		try(text = e error asString)\n"
 	"		trace := nil\n"
 	"		try(trace = e backTraceString)\n"
-	"		sent := try(reject call(text, trace, e))\n"
-	"		if(sent, try(reject call(\"the Io call failed, and its error could not be sent to JS: \" .. sent error asString, nil, nil)))\n"
-	"		nil\n"
+	"		Scheduler hostSettlePromise(p, true, text, trace, e)\n"
+	"	,\n"
+	"		Scheduler hostSettlePromise(p, false, self getSlot(\"result\"))\n"
 	"	)\n"
+	"	self\n"
+	")\n"
+	"Future hostWakeWaiters := Future getSlot(\"wakeWaiters\")\n"
+	"Future wakeWaiters := method(\n"
+	"	if(self hasLocalSlot(\"hostPromise\"),\n"
+	"		e := try(self hostSettle)\n"
+	"		if(e, e showStack)\n"
+	"	)\n"
+	"	self hostWakeWaiters\n"
+	")\n"
+	// A failed message whose Future JS holds as a Promise is not printed:
+	// the Promise rejects, and JS decides what an unhandled rejection means.
+	"Object hostHandleActorException := Object getSlot(\"handleActorException\")\n"
+	"Object handleActorException := method(e, future,\n"
+	"	if(future and(future hasLocalSlot(\"hostPromise\")), return self)\n"
+	"	self hostHandleActorException(e, future)\n"
 	")\n"
 	// Switching coroutines only works from frames the scheduler's own eval
 	// loop is running. Inside a nested C eval loop (a JS callback made during
 	// an Io call, a comparison block run by sortBy) the switch would leave
 	// that C call half-finished, so make it an error instead of a hang.
+	//
+	// A message JS sent and is waiting for is in the same position: JS wants
+	// its result when the call returns.
 	"Scheduler hostCheckSwitch := method(\n"
 	"	if(hostCanSwitch not,\n"
+	"		if(hostInSyncCall,\n"
+	"			Exception raise(\"can't wait or switch coroutines here: JS called this code and needs its result when the call returns. Call it with io.asyncCall, or have it return a Future (obj futureSend(msg)), which JS receives as a Promise\")\n"
+	"		)\n"
 	"		Exception raise(\"can't wait or switch coroutines here: this code was called by something that needs its result immediately (a JS callback made during an Io call, or a block run by a primitive such as sortBy)\")\n"
 	"	)\n"
 	")\n"
@@ -369,6 +408,8 @@ static const char *scheduler_io_source =
 	"Coroutine pause := method(\n"
 	"	if(isCurrent and(Scheduler hostCanSwitch not),\n"
 	"		Scheduler removeTimerFor(self)\n"   // wait adds its timer before it pauses
+	"		f := self getSlot(\"waitingFuture\")\n"   // and Future waitOnResult records the wait
+	"		if(getSlot(\"f\"), f stopWaiting(self))\n"
 	"		Scheduler hostCheckSwitch\n"
 	"	)\n"
 	"	c := Coroutine currentCoroutine\n"
@@ -407,6 +448,22 @@ static IoObject *evalCoro = NULL;   // eval in progress, or NULL
 static size_t eval_output_len = 0;  // output bytes that belong to the last eval
 static double next_wake = -1;       // seconds until the next tick; see hostRun
 static int nothing_due = 0;         // last tick left nothing runnable, timed or awaited
+
+void io_browser_make_runnable(IoObject *coro);
+
+// Run a message send as a coroutine of its own the next time the scheduler
+// runs, never now. For C code that is in the middle of something else.
+void io_browser_run_later(IoObject *target, IoMessage *msg) {
+	IoCoroutine *coro = IoCoroutine_new(state);   // kept alive by the queue
+	IoCoroutine_rawSetRunTarget_(coro, target);
+	IoCoroutine_rawSetRunLocals_(coro, target);
+	IoCoroutine_rawSetRunMessage_(coro, msg);
+	io_browser_make_runnable(coro);
+	// Outside a tick, the last one's answer to "when is the next tick
+	// needed" is out of date now. (Inside one, its answer replaces this.)
+	next_wake = 0;
+	nothing_due = 0;
+}
 
 static IoObject *scheduler_object(void) {
 	return IoObject_getSlot_(state->lobby, IoState_symbolWithCString_(state, "Scheduler"));
@@ -484,6 +541,17 @@ static IoCoroutine *top_coro_of(IoCoroutine *c) {
 		if (FRAME_DATA(frame)->controlFlow.coroInfo.childCoroutine != (IoObject *)c) return c;
 		c = parent;
 	}
+}
+
+// The coroutine of the message JS sent and is waiting for (io_browser_send)
+static IoCoroutine *sync_coro = NULL;
+
+// Whether the code running now is that message, or something it is waiting
+// on through a `try`.
+static int in_sync_call(void) {
+	if (!sync_coro || !state) return 0;
+	IoCoroutine *current = IoState_currentCoroutine(state);
+	return current && top_coro_of(current) == sync_coro;
 }
 
 // The coroutine the eval in progress is running in.
@@ -667,6 +735,9 @@ static void run_scheduler(int canSlice) {
 	fd->cachedTarget = scheduler;
 	fd->state = FRAME_STATE_START;
 
+	// This function's loop below is the eval loop it runs in
+	CORO_DATA(sched)->ownsEvalLoop = 1;
+
 	tick_sched = sched;
 	tick_can_slice = canSlice;
 	slice_end = Date_SecondsFrom1970ToNow() + slice_seconds;
@@ -722,9 +793,14 @@ static void run_scheduler(int canSlice) {
 }
 
 // Run a message sent from JS (a proxy call, an event handler) as its own
-// coroutine, so it can wait without blocking JS. Returns 1 with *result or
-// *exception set if it finished; 0 if it parked, in which case later ticks
-// carry it on and JS gets nil. Must not be called while Io code is running.
+// coroutine, to its end: JS is waiting for the result, so the code may not
+// wait. A wait or a switch to another coroutine raises an Io exception
+// there (Scheduler hostCheckSwitch), which the code can catch, and which
+// goes to JS if it doesn't. Code that needs to wait returns a Future, which
+// JS receives as a Promise (io.asyncCall does that for any message).
+// Returns 1 with *result or *exception set. (0 if it did not finish, which
+// only the VM exiting part way should cause.) Must not be called while Io
+// code is running.
 int io_browser_send(IoObject *target, IoMessage *msg, IoObject **result, IoObject **exception) {
 	IoObject *scheduler = scheduler_object();
 	IoCoroutine *coro = IoCoroutine_new(state);   // kept alive by io_send's retain pool
@@ -738,7 +814,9 @@ int io_browser_send(IoObject *target, IoMessage *msg, IoObject **result, IoObjec
 	IoObject_setSlot_to_(coro, handleException, state->ioNil);
 
 	// No time slices: JS is waiting for the result of this call
+	sync_coro = coro;
 	run_scheduler(0);
+	sync_coro = NULL;
 
 	int finished = CORO_DATA(coro)->hasFinished;
 	*exception = NULL;
@@ -749,29 +827,11 @@ int io_browser_send(IoObject *target, IoMessage *msg, IoObject **result, IoObjec
 		else *result = IoCoroutine_rawResult(coro);
 		release_finished(coro);   // result and exception are held by its slots
 	} else {
-		// It parked, and JS has stopped listening: from here it reports
-		// an exception like any other background coroutine
+		// It did not finish, and JS has stopped listening: from here it
+		// reports an exception like any other background coroutine
 		IoObject_removeSlot_(coro, handleException);
 	}
 	return finished;
-}
-
-// Start a message send that JS is not waiting on (io_start), as a coroutine
-// of its own. With no Io code running it runs now, for up to a time slice,
-// and later ticks carry it on. Otherwise it joins the run queue.
-void io_browser_start(IoObject *target, IoMessage *msg) {
-	IoCoroutine *coro = IoCoroutine_new(state);   // kept alive by io_start's retain pool, or the queue
-	IoCoroutine_rawSetRunTarget_(coro, target);
-	IoCoroutine_rawSetRunLocals_(coro, target);
-	IoCoroutine_rawSetRunMessage_(coro, msg);
-
-	if (state->currentFrame) {
-		io_browser_make_runnable(coro);
-		return;
-	}
-	IoObject_setSlot_to_(scheduler_object(), IoState_symbolWithCString_(state, "hostStart"), coro);
-	run_scheduler(1);
-	if (CORO_DATA(coro)->hasFinished) release_finished(coro);
 }
 
 // If the eval in progress has finished, write its result and return its

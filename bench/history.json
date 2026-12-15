@@ -847,5 +847,68 @@
 			"nsieve6": 0.497,
 			"cheapconc50": 4.043
 		}
+	},
+	{
+		"date": "2026-12-14",
+		"commit": "1db3f347",
+		"machine": "github-ci",
+		"ioVersion": "2026.12.09-19-g1db3f347",
+		"metrics": {
+			"localAccesses": 35.887,
+			"localSets": 10.324,
+			"slotAccesses": 25.967,
+			"slotSets": 6.061,
+			"blockActivations": 20.015,
+			"instantiations": 1.862,
+			"cfuncActivations": 19.998,
+			"coroutineSwitches": 0.184,
+			"vectorGflops": 3.425,
+			"binarytrees10": 1.287,
+			"nbody50k": 1.966,
+			"nsieve6": 0.505,
+			"cheapconc50": 4.187
+		}
+	},
+	{
+		"date": "2026-12-14",
+		"commit": "7a193153",
+		"machine": "github-ci",
+		"ioVersion": "2026.12.09-22-g7a193153",
+		"metrics": {
+			"localAccesses": 44.254,
+			"localSets": 13.126,
+			"slotAccesses": 32.652,
+			"slotSets": 7.875,
+			"blockActivations": 25.903,
+			"instantiations": 2.362,
+			"cfuncActivations": 25.212,
+			"coroutineSwitches": 0.228,
+			"vectorGflops": 4.303,
+			"binarytrees10": 1.046,
+			"nbody50k": 1.553,
+			"nsieve6": 0.386,
+			"cheapconc50": 3.155
+		}
+	},
+	{
+		"date": "2026-12-14",
+		"commit": "2564c6b7",
+		"machine": "github-ci",
+		"ioVersion": "2026.12.09-37-g2564c6b7",
+		"metrics": {
+			"localAccesses": 27.2,
+			"localSets": 7.753,
+			"slotAccesses": 21.921,
+			"slotSets": 5.228,
+			"blockActivations": 16.607,
+			"instantiations": 1.736,
+			"cfuncActivations": 15.822,
+			"coroutineSwitches": 0.153,
+			"vectorGflops": 2.821,
+			"binarytrees10": 1.45,
+			"nbody50k": 2.488,
+			"nsieve6": 0.636,
+			"cheapconc50": 5.322
+		}
 	}
 ]

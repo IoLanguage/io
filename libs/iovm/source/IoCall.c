@@ -223,7 +223,7 @@ IO_METHOD(IoCall, evalArgAt) {
     IoMessage *arg = (IoMessage *)List_at_(IOMESSAGEDATA(data->message)->args, n);
 
     // An argument that is more than a literal is evaluated as a frame when
-    // possible, so that it can wait or yield (as in `aList map(x, x @work)`).
+    // possible, so that it can wait or yield (as in `aList map(x, x futureSend(work))`).
     if (arg && !(IOMESSAGEDATA(arg)->cachedResult && !IOMESSAGEDATA(arg)->next) &&
         IoState_evalInFrame_(IOSTATE, m, arg, data->sender, data->sender, NULL)) {
         return IONIL(self);

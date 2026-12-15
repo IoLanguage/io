@@ -430,17 +430,17 @@ int test_coro_yield(IoState *state) {
 	return 1;
 }
 
-// Test @@ async dispatch (actor pattern)
+// Test asyncSend dispatch (actor pattern)
 int test_coro_async(IoState *state) {
-	printf("Test 21: @@ async dispatch... ");
+	printf("Test 21: asyncSend dispatch... ");
 
-	// @@ creates a future and runs in an actor coroutine
+	// asyncSend creates a future and runs in an actor coroutine
 	// Use Lobby setSlot since the method's locals don't inherit from Lobby
 	IoObject *result = testEvalCode(state,
 		"asyncResult := nil; "
 		"o := Object clone; "
 		"o test := method(Lobby setSlot(\"asyncResult\", \"async done\")); "
-		"o @@test; yield; "
+		"o asyncSend(test); yield; "
 		"asyncResult");
 
 	if (!ISSEQ(result)) {
@@ -761,6 +761,37 @@ int test_continuation_asMap(IoState *state) {
 }
 #endif /* IO_CALLCC */
 
+// A coroutine that C code started with an eval loop of its own (here, as
+// for a script in the CLI, the one IoState_doCString_ runs its code in)
+// returns to that C code when it finishes. It is not handed to the
+// coroutine that switched to it last, which would run on with the script
+// already over.
+int test_coro_finish_returns_to_c(IoState *state) {
+	printf("Test 30: a coroutine C started returns to C when it ends... ");
+
+	IoState_doCString_(state,
+		"Lobby ticks := 0\n"
+		"coroDoLater(100 repeat(Lobby ticks = Lobby ticks + 1; yield))\n"
+		"yield; yield\n");
+
+	IoObject *result = testEvalCode(state,
+		"Lobby ticksAtEnd := Lobby ticks; Scheduler yieldingCoros removeAll; ticksAtEnd");
+
+	if (!ISNUMBER(result)) {
+		printf("FAILED (not a number, got type %s)\n", IoObject_name(result));
+		return 0;
+	}
+
+	if (IoNumber_asInt(result) != 2) {
+		printf("FAILED (the other coroutine ran %d times, expected 2)\n",
+			   IoNumber_asInt(result));
+		return 0;
+	}
+
+	printf("PASSED\n");
+	return 1;
+}
+
 int main(int argc, char **argv) {
     printf("=== Iterative Evaluator Tests ===\n\n");
 
@@ -808,6 +839,7 @@ int main(int argc, char **argv) {
 #endif
     total++; passed += test_tco_if_stop_status(state);
     total++; passed += test_question_mark_continue(state);
+    total++; passed += test_coro_finish_returns_to_c(state);
 #ifdef IO_CALLCC
     total++; passed += test_continuation_asMap(state);
 #endif

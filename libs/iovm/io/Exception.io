@@ -175,6 +175,12 @@ Coroutine do(
 	//doc Coroutine setLabel(aLabel) Sets the comment label for the Coro. Return self.
 	label ::= ""
 
+	//doc Coroutine waitingFuture The Future the coroutine is parked on (see Future waitOnResult), or nil.
+	waitingFuture := nil
+
+	//doc Coroutine tryCaller The coroutine that is running the receiver with try, and so does nothing else until the receiver ends. Nil for a coroutine that try did not make.
+	tryCaller := nil
+
 	//doc Coroutine inException Set to true when processing an exception in the coroutine.
 	//doc Coroutine setInException(aBool) Set the inException status. Returns self.
 	inException ::= false
@@ -205,7 +211,8 @@ Coroutine do(
 		Coroutines whose timer deadlines have passed are moved back
 		onto the queue first. Stale entries for finished coroutines
 		are dropped (resuming one would restart its body). Does
-		nothing if yieldingCoros is empty.
+		nothing if yieldingCoros is empty. Returns when the receiver's
+		own turn comes round.
 		*/
 		//showYielding("yield")
 		//writeln("Coro ", self uniqueId, " yielding - yieldingCoros = ", yieldingCoros size)
@@ -218,7 +225,14 @@ Coroutine do(
 		)
 		if(next == self, return)
 		//writeln(Scheduler currentCoroutine label, " yield - ", next label, " resume")
-		if(next, next resume)
+		if(next resume, return)
+		// resume answered nil: that coroutine ran to its end and handed
+		// control straight back. This one is still on the queue, behind
+		// any others, and they have their turn first.
+		while(next := yieldingCoros removeFirst,
+			if(next == self, return)
+			if(next isFinished not, if(next resume, return))
+		)
 	)
 
 	resumeLater := method(
@@ -261,10 +275,12 @@ Coroutine do(
 				)
 				if(next == self, return)
 				if(next isFinished not,
-					next resume
-					return
+					// resume answers nil if that coroutine ran to its
+					// end and handed control straight back. Nothing has
+					// resumed this one, so it stays paused: retry.
+					if(next resume, return)
 				)
-				// stale entry for a finished coroutine — drop it and retry
+				// (or a stale entry for a finished coroutine: drop it and retry)
 			)
 		,
 			yieldingCoros remove(self)
@@ -381,9 +397,10 @@ Object wait := method(s,
 	if(s <= 0, yield; return self)
 	coro := Scheduler currentCoroutine
 	wakeTime := Date clone now asNumber + s
-	// A finished child coroutine resumes its parent directly, so pause can
-	// return before the deadline. Re-park for the remaining time until the
-	// deadline has actually passed (condition-variable semantics).
+	// Something other than the timer can resume this coroutine (resume,
+	// resumeLater), so pause can return before the deadline. Re-park for
+	// the remaining time until the deadline has actually passed
+	// (condition-variable semantics).
 	loop(
 		if(wakeTime <= Date clone now asNumber, break)
 		Scheduler addTimerAt(wakeTime, coro)
@@ -419,6 +436,7 @@ Object do(
 		*/
 		coro := Coroutine clone
 		coro setSlot("parentCoroutine", Scheduler currentCoroutine)
+		coro setSlot("tryCaller", Scheduler currentCoroutine)
 		coro setSlot("handleException", nil) // try returns the exception instead
 		coro setSlot("runTarget", call sender)
 		coro setSlot("runLocals", call sender)
@@ -469,8 +487,13 @@ Object do(
 		coro setSlot("runTarget", call sender)
 		coro setSlot("runLocals", call sender)
 		coro setSlot("runMessage", call argAt(0))
-		Coroutine yieldingCoros atInsert(0, Scheduler currentCoroutine)
+		current := Scheduler currentCoroutine
+		Coroutine yieldingCoros atInsert(0, current)
 		coro run
+		// If coro ran to its end without yielding, nothing took this
+		// coroutine's entry off the queue. Left there, it would resume
+		// this coroutine in the middle of some later wait.
+		Coroutine yieldingCoros remove(current)
 		coro
 	)
 

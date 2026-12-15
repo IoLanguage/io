@@ -997,6 +997,17 @@ Arguments of a future send are evaluated when the message is sent. The exception
 big := list(5, 1, 4, 2) futureSend(select(x, x > 3))
 ```
 
+#### Exceptions in Futures
+
+If the message raises an exception, the future has no result to become. The exception is raised instead in the coroutine that uses the future, at the point where it would have waited, so `try` works around the use of a future as it does around an ordinary send:
+
+```
+f := obj futureSend(mightFail)
+e := try(f doSomething)
+```
+
+The future raises the same exception each time it is used. Nothing can wait for a message sent with `asyncSend`, so its exception is passed to the object's `handleActorException` method, which prints it by default.
+
 #### Auto Deadlock Detection
 
 An advantage of using futures is that when a future requires a wait, it will check to see if pausing to wait for the result would cause a deadlock and if so, avoid the deadlock and raise an exception. It performs this check by traversing the list of connected futures.
