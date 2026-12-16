@@ -1202,6 +1202,15 @@ IO_METHOD(IoList, sortInPlaceBy) {
         List_copy_(IoList_rawList(src), DATA(self));
         dst = IoList_new(state);
         List_setSize_(IoList_rawList(dst), n);
+        // The collector marks dst while the sort is under way, and marks
+        // every item of a list without checking it: an item left NULL
+        // here was read as an object at address 0.
+        {
+            size_t i;
+            for (i = 0; i < n; i++) {
+                List_at_put_(IoList_rawList(dst), i, state->ioNil);
+            }
+        }
         callMsg = IoMessage_newWithName_(state, IOSYMBOL("call"));
         IoMessage_addCachedArg_(callMsg, state->ioNil);
         IoMessage_addCachedArg_(callMsg, state->ioNil);
