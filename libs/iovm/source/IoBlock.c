@@ -249,6 +249,7 @@ Block so the new message tree stays live.
 */
 void IoBlock_message_(IoBlock *self, IoMessage *m) {
     DATA(self)->message = IOREF(m);
+    DATA(self)->reachesCall = 0;
 }
 
 // calling --------------------------------------------------------
@@ -511,6 +512,7 @@ IO_METHOD(IoBlock, setMessage) {
     IoMessage *message = IoMessage_locals_messageArgAt_(m, locals, 0);
     if (IOSTATE->errorRaised) return IONIL(self);
     DATA(self)->message = IOREF(message);
+    DATA(self)->reachesCall = 0;
     return self;
 }
 

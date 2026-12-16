@@ -47,6 +47,12 @@ typedef struct {
     // not been operator-shuffled yet. See IoMessage_opShuffleStatement_.
     unsigned char shufflePending;
 
+    // Whether an argument of this message can get at the Call or the
+    // locals of the method it is evaluated in: 0 not looked at yet, 1 no,
+    // 2 yes. See IoState_blockReachesCall_ in IoState_iterative.c. Cleared
+    // by setArguments and appendArg.
+    unsigned char argsReachCall;
+
     // debugging info
     // int charNumber;
     int lineNumber;

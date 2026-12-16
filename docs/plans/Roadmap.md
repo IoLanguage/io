@@ -40,9 +40,10 @@ turned out.
 
 ### Recommended next
 
-Updated 2026-12-15. Everything on master is released as `2026.12.15`,
+Updated 2026-12-16. Everything on master is released as `2026.12.15`,
 except the sort whose block can wait, the first pass over what waits
-cost, and the profiler (see "Recently done").
+cost, the profiler, and the work on what a call recycles (see "Recently
+done"; the last has one point waiting for Steve's decision).
 Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
@@ -1107,6 +1108,104 @@ Housekeeping:
   branch, `native-coroutines-arm64`.
 
 ### Recently done
+
+- **Calls recycle what they should, and tail recursion stays small**
+  (not yet released; 2026-12-16). It began as two small speed fixes.
+  Discussion #587 proposes one contiguous block per coroutine for
+  activation records, and asks first how often a method's locals
+  escape. Measuring that (1% over the correctness suite) and Steve's
+  recollection that the C implementation recycled objects led to
+  measuring how well the recycling here works. It worked for the
+  innermost 8 calls and not for tail calls. Steve, 2026-12-16, to
+  fixing those two: "Sounds good." Each turned out to sit on a fault,
+  and a third was found on the way.
+  - **The pools hold 256, not 8.** A method's locals object and its
+    `Call` are taken from a pool and returned to it. With 8 in each
+    pool, code nested deeper than that allocated on the way down and
+    discarded on the way up. Under wasmtime, per call: 20 deep 1.23 µs
+    before and 0.91 now; 100 deep 1.42 and 0.93; 4 deep 0.83 and 0.84;
+    2,000 deep 2.0 both (deeper than the pool).
+  - **A stored `call` was wiped (fault).** The `Call` was returned to
+    its pool whatever held it. `self saved := call` read nil for
+    everything once the method had returned, and later showed another
+    method's call. Locals had a flag for "something kept a reference";
+    a `Call` now has the same, and is also kept when the locals are,
+    since their `call` slot refers to it. A kept `Call` is there to
+    evaluate its arguments later, in the sender's locals, so those are
+    kept too, and the sender's own `Call`, and so on up as each
+    returns. This is the language behaving as it always did before the
+    pools: nothing here is a new rule.
+  - **Tail recursion kept every activation (fault).** A tail call
+    reuses the frame, but the new `Call` has the caller's locals as its
+    sender, those hold the caller's `Call`, and that has the caller
+    before as its sender. Every value computed also stayed on the
+    retain stack until the last call returned. A million iterations:
+    600 MB and 41 s, the time going to the collector marking a set
+    that only grew. Now 80 MB (level from there on: 4 million is the
+    same) and 1.2 s.
+    - At a tail call, callers before the one making it are released,
+      and its sender becomes the nearest method still waiting for a
+      result. The retain stack is cut back as a return would.
+    - When a frame returns, the callers whose tail calls led to it are
+      returned to the pools as well: a call ending in a tail call cost
+      0.80 µs, more than one that did not (0.58), and now costs 0.47.
+  - **The release at a tail call is the one place this changes what a
+    program can see. Not agreed: Steve has not seen it.** Direction
+    says the implementation gets faster and the language stays as it
+    is. So the release happens only when the code about to run can't
+    look at what is released:
+    - nothing kept a reference to the calling method's `Call` or
+      locals, and neither is the target of the call (`call delegateTo`
+      and `delegateToMethod` are methods of the `Call`);
+    - the method called has no message named `call`,
+      `thisLocalContext` or `thisContext` in it, nor one that runs
+      code or finds a slot by a name made at run time (`doString`,
+      `doMessage`, `doFile`, `perform`, `getSlot` and their
+      variants). Without one of those it can't reach its caller's
+      `Call`, nor evaluate an argument itself. `resend`, `super` and
+      `relayStopStatus` all use `call`, so calling them by a tail call
+      releases nothing;
+    - the arguments of the message have none of those words either
+      (`resend` in the method called evaluates them a second time).
+    - **What is left:** a method called in the ordinary way from the
+      tail-called one can walk three senders up (`call sender call
+      sender call sender`) and will find the method waiting for the
+      result where a caller that had made its tail call used to be;
+      and a method whose message tree is edited in place after it has
+      run is not looked at again. Nothing in the library does either.
+    - **The alternative** is to release only when the frame returns.
+      That changes nothing visible and keeps the speed, and a
+      tail-recursive loop goes on growing as it did. It is the
+      `if (ocd->senderMadeTailCall ...)` block in
+      `IoState_activateBlockTCO_`, and can be taken out alone.
+  - **A sort could crash the collector (fault, in the unreleased
+    sort).** The list a sort merges into started with empty entries.
+    The collector marks every item of a list without checking it, and
+    took an empty entry for an object at address 0; whether that did
+    harm turned on which of its two alternating passes it was in. The
+    larger pools changed the timing enough to hit it in
+    `StackOverflowTest`. The list is filled with nil first.
+  - Other costs, before and after: `fib(24)` 144 and 143 ms; a
+    `futureSend` and use 64 µs both; `asyncSend` 35 and 32 µs; a pair
+    of yields 13 and 12 µs; a sort of 20,000 161 and 163 ms; a pair of
+    calls with no tail call 0.58 and 0.59 µs.
+  - Tests: `CallKeptTest.io` (11); 14 added to `TailCallTest.io` (the
+    size of a tail recursion at its deepest, and what a tail-called
+    method can see: its sender, lazily evaluated arguments, `resend`,
+    `super`, delegation, stop status); one added to
+    `ListSortByTest.io`.
+  - **On #587 itself** (Claude's reading, not agreed): the recycling
+    already gives ordinary calls most of what that proposal would. What
+    it would add is a parked coroutine's state sitting together.
+    Measured here, a resume into memory that has left the cache costs
+    about 0.5 µs more than a warm one (2.64 against 2.14 µs for the
+    round trip, 100,000 parked coroutines resumed in a shuffled order),
+    and about 0.13 µs more when neighbours in memory are resumed in
+    turn. A `yield` costs about 6.5 µs, nearly all scheduler code in
+    Io, so that comes first. Steve also recalled sizing a new object's
+    slot table from its prototype's: clones do grow at exactly the same
+    points, but a growth costs 0.07 µs against 0.4 µs for the evaluator
+    to run one slot assignment, so it is not worth adding now.
 
 - **A profiler that works** (not yet released; 2026-12-15). The first
   of the four things listed under "Waits and actor sends cost less"

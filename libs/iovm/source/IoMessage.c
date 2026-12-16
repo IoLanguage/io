@@ -1275,6 +1275,7 @@ IO_METHOD(IoMessage, setArguments) {
         });
 
     List_removeAll(DATA(self)->args);
+    DATA(self)->argsReachCall = 0;
 
     LIST_FOREACH(
         newArgs, i, argMessage,
@@ -1298,6 +1299,7 @@ IO_METHOD(IoMessage, appendArg) {
     IoMessage *msg = IoMessage_locals_messageArgAt_(m, locals, 0);
     if (IOSTATE->errorRaised) return IONIL(self);
     IoMessage_addArg_(self, msg);
+    DATA(self)->argsReachCall = 0;
     return self;
 }
 
