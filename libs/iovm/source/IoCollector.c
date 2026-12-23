@@ -4,23 +4,16 @@
 // metadoc Collector category Core
 /*metadoc Collector description
 A singleton containing methods related to Io's garbage collector.
-Io currently uses a incremental, non-moving, generational
-collector based on the tri-color (black/gray/white)
-algorithm with a write-barrier.
+Io uses a non-moving mark and sweep collector based on the tri-color
+(black/gray/white) algorithm. A collection marks every object
+reachable from the roots and frees the rest.
 <p>
-Every N number of object allocs, the collector will walk
-some of the objects marked as gray, marking their connected
-white objects as gray and turning themselves black.
-Every M allocs, it will pause for a sweep where it makes sure
-all grays are marked black and io_frees all whites.
-<p>
-If the sweepsPerGeneration is set to zero, it will immediately mark
-all blacks as white again and mark the root objects as gray. Otherwise,
-it will wait until the sweepsPerGeneration count is reached to do this.
-By adjusting the allocsPerSweep and sweepsPerGeneration appropriately, the
-collector can be tuned efficiently for various usage cases.
-
-Generally, the more objects in your heap, the larger you'll want this number.
+The collector starts a collection by itself once the number of objects
+allocated since the last one exceeds both allocsPerSweep and the number
+of objects that were alive after the last one. So the heap grows to
+about twice what is alive between collections, and the time spent
+collecting stays about the same per allocation however much is alive.
+<tt>Collector collect</tt> starts one at once.
 */
 
 /*cmetadoc Collector description
@@ -261,6 +254,12 @@ IO_METHOD(IoCollector, checkObjectPointers) {
 #ifdef COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP
 
 IO_METHOD(IoCollector, setAllocsPerSweep) {
+    /*doc Collector setAllocsPerSweep(aNumber)
+    Sets the least number of allocations between two collections the
+    collector starts by itself (10000 to begin with). When more objects
+    than that were alive after the last collection, the next waits for
+    that many allocations instead. Returns self.
+    */
     int n = IoMessage_locals_intArgAt_(m, locals, 0);
     if (IOSTATE->errorRaised) return IONIL(self);
     // With a negative count every allocation starts a collection,
@@ -271,6 +270,10 @@ IO_METHOD(IoCollector, setAllocsPerSweep) {
 }
 
 IO_METHOD(IoCollector, allocsPerSweep) {
+    /*doc Collector allocsPerSweep
+    Returns the least number of allocations between two collections the
+    collector starts by itself. See setAllocsPerSweep.
+    */
     return IONUMBER(Collector_allocsPerSweep(IOSTATE->collector));
 }
 

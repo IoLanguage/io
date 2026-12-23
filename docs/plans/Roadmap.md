@@ -40,9 +40,9 @@ turned out.
 
 ### Recommended next
 
-Updated 2026-12-15. Everything on master is released as `2026.12.15`,
+Updated 2026-12-23. Everything on master is released as `2026.12.15`,
 except the sort whose block can wait, the first pass over what waits
-cost, and the profiler (see "Recently done").
+cost, the profiler, and the collector's pacing (see "Recently done").
 Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
@@ -1107,6 +1107,60 @@ Housekeeping:
   branch, `native-coroutines-arm64`.
 
 ### Recently done
+
+- **The collector paces itself by what is alive** (not yet released;
+  2026-12-23). Measuring why a long tail recursion was slow showed the
+  time going to the collector, not the language, and Steve asked for a
+  look at how it could do better ("Okay, would you like to investigate
+  ways to improve the collector performance?", then "Sounds good." to
+  the change). Measured over eight workloads under wasmtime with a
+  build that timed every collection: with little alive the collector
+  took 1 to 9% of the run; with a lot alive it took most of it (a map
+  growing to 200,000 entries 94%, 300,000 objects kept while 2 million
+  more were made 79%, a tail recursion of 100,000 turns 79%).
+  - **Two causes, both in when and how often it ran.** It started a
+    collection every 10,000 allocations whatever the size of the heap,
+    and each marks everything alive. And each automatic collection ran
+    the full mark and free twice: the second is there for incremental
+    marking, which this build does not use. Counted over every workload
+    and the test suite, the second pass freed nothing.
+  - **Now:** a collection starts when the allocations since the last one
+    exceed both `allocsPerSweep` (10,000) and the number of objects
+    alive after the last one, and it runs once. `Collector collect`,
+    which a program calls, still runs twice. Nothing a program can see
+    changes: objects are freed later, never earlier.
+  - **Under Node (the browser build), before and after:** the map
+    7.4 s and 0.43 s; the 300,000 objects 14.4 s and 2.1 s; the tail
+    recursion 0.38 s and 0.08 s; 3 million small lists 2.2 s and 1.8 s;
+    300,000 string concatenations 0.70 s and 0.61 s; `fib(25)` 0.09 s
+    both. Peak memory is unchanged except where a lot is alive: the
+    300,000 objects 93 MB before and 151 MB after (the heap can reach
+    about twice the live set between collections). Pacing at twice the
+    live set was a little faster again and reached 201 MB under
+    wasmtime, so it was not chosen.
+  - Tests: `CollectorTest.io` (4): the heap stays within twice what is
+    alive plus twice `allocsPerSweep`, with much or little alive; what
+    is kept is not freed; `allocsPerSweep` is the least interval. Checks:
+    the Io suite, the C suite, the bad-argument sweep, 69 Node tests and
+    86 in headless Chromium.
+  - **What is left** (Claude's notes, not agreed): with little alive the
+    collector still takes about 20% of a run that makes and drops many
+    small objects, about 0.8 ms a collection for 14,000 objects marked.
+    Most of that looks like freeing. Every object is two blocks of
+    memory, the collector's header (which C code points to) and the
+    object's data, so making and freeing one is two allocations, and
+    every slot lookup or tag check follows one more pointer. The split
+    exists for `become`, which futures use to turn into their result.
+    Steve suggested, 2026-12-23, that a future could instead find and
+    change the references to it when it resolves, since there is no
+    longer C code outside the VM holding them. Smalltalk's Spur VM does
+    something close: the old object becomes a forwarder, a message sent
+    to it follows the forward and fixes the reference, and the
+    collector fixes the rest as it marks. The hard part here is that
+    primitives read an object's tag and data directly, so each place C
+    takes an object would have to follow forwards. Next step: measure
+    what the extra pointer and the second allocation cost before
+    proposing it.
 
 - **A profiler that works** (not yet released; 2026-12-15). The first
   of the four things listed under "Waits and actor sends cost less"

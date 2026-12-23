@@ -64,8 +64,12 @@ typedef struct {
     int safeMode;
 
 #ifdef COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP
+    // Allocations since the last collection, and the least number that
+    // starts the next one. The number that does is the larger of
+    // allocsPerSweep and liveAfterSweep: see Collector_shouldCollect_.
     int newMarkerCount;
     int allocsPerSweep;
+    size_t liveAfterSweep; // objects alive after the last collection
 #endif
 
 #ifdef COLLECTOR_USE_REFCOUNT

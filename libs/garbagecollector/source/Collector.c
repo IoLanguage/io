@@ -43,6 +43,7 @@ Collector *Collector_new(void) {
 
 #ifdef COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP
     self->allocsPerSweep = 10000;
+    self->liveAfterSweep = 0;
 #endif
 
     self->clocksUsed = 0;
@@ -184,6 +185,45 @@ void Collector_removeAllRetainedValues(Collector *self) {
 
 int Collector_isPaused(Collector *self) { return (self->pauseCount != 0); }
 
+#ifdef COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP
+
+/*cdoc Collector Collector_shouldCollect_(self, least)
+Whether enough has been allocated since the last collection to start
+another: more than least, and more than there were objects alive after
+the last one. A collection marks every live object, so its cost grows
+with the live set; tying the interval to the live set keeps the cost of
+collecting per allocation about the same however much is alive, and
+lets the heap reach about twice the live set between collections. With
+a fixed interval of 10,000, a program with 300,000 objects alive marked
+all of them every 10,000 allocations and spent three quarters of its
+time doing it.
+*/
+static int Collector_shouldCollect_(Collector *self, size_t least) {
+    size_t n = (size_t)self->newMarkerCount;
+    return n > least && n > self->liveAfterSweep;
+}
+
+static double Collector_monotonicSeconds(void);
+
+/*cdoc Collector Collector_collectAutomatically_(self)
+A collection the collector starts itself. One sweepPhase: it marks
+everything reachable from the roots and frees the rest, since without
+incremental marking no object can be left marked from an earlier pass.
+Collector_collect, which a program calls, still makes two.
+*/
+static void Collector_collectAutomatically_(Collector *self) {
+    double startedAt = self->timeCollections ? Collector_monotonicSeconds() : 0;
+
+    self->newMarkerCount = 0;
+    Collector_sweepPhase(self);
+    if (self->timeCollections) {
+        double took = Collector_monotonicSeconds() - startedAt;
+        if (took > 0) self->collectSeconds += took;
+    }
+}
+
+#endif
+
 void Collector_pushPause(Collector *self) { self->pauseCount++; }
 
 void Collector_popPause(Collector *self) {
@@ -193,14 +233,12 @@ void Collector_popPause(Collector *self) {
 
     // printf("collect newMarkerCount %i\n", self->newMarkerCount);
 #ifdef COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP
-    if (self->pauseCount == 0 && self->newMarkerCount > self->allocsPerSweep) {
-        // printf("collect newMarkerCount %i\n", self->newMarkerCount);
+    if (self->pauseCount == 0 &&
+        Collector_shouldCollect_(self, (size_t)self->allocsPerSweep)) {
         if (self->debugOn) {
             printf("\n  newMarkerCount %i\n", (int)self->newMarkerCount);
         }
-
-        self->newMarkerCount = 0;
-        Collector_collect(self);
+        Collector_collectAutomatically_(self);
     }
 #else
     if (self->pauseCount == 0 && self->queuedMarks > 1.0) {
@@ -229,12 +267,11 @@ CollectorMarker *Collector_newMarker(Collector *self) {
     // never trigger GC via popPause, so dead objects can accumulate without
     // bound.  Collect here before allocating the new marker to bound memory
     // growth.  The 50x multiplier amortizes the O(live_set) sweep cost:
-    // ~1 sweep per 500K allocations, <40ms overhead per cycle.
+    // ~1 sweep per 500K allocations, or per live set if that is larger.
 #ifdef COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP
     if (self->pauseCount == 0 &&
-        self->newMarkerCount > self->allocsPerSweep * 50) {
-        self->newMarkerCount = 0;
-        Collector_collect(self);
+        Collector_shouldCollect_(self, (size_t)self->allocsPerSweep * 50)) {
+        Collector_collectAutomatically_(self);
     }
 #endif
 
@@ -409,7 +446,9 @@ size_t Collector_sweepPhase(Collector *self) {
     Collector_initPhase(self);
 
     self->allocatedSweepLevel = self->allocated * self->allocatedStep;
-    // printf("allocatedSweepLevel = %i\n", self->allocatedSweepLevel);
+#ifdef COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP
+    self->liveAfterSweep = self->allocated;
+#endif
 
     return freedCount;
 }
