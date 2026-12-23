@@ -43,7 +43,7 @@ turned out.
 Updated 2026-12-16. Everything on master is released as `2026.12.15`,
 except the sort whose block can wait, the first pass over what waits
 cost, the profiler, and the work on what a call recycles (see "Recently
-done"; the last has one point waiting for Steve's decision).
+done").
 Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
@@ -568,8 +568,9 @@ started 2026-12-13, see "Order of work" at the end of the item):
 Parked, worth doing only if a real use turns up:
 
 - **A long tail recursion keeps every caller alive.** Found 2026-12-03
-  while fixing #568; the analysis and the recommendation are Claude's,
-  not agreed. A tail call reuses the frame, so depth stays flat, but the
+  while fixing #568; the analysis is Claude's, and the decision
+  (2026-12-16, below) is Steve's. A tail call reuses the frame, so
+  depth stays flat, but the
   new Call's `sender` is the old locals, whose `call` slot holds the old
   Call, whose `sender` is the locals before that. Nothing in the chain is
   ever released. Measured: 100,000 tail calls, 0.44 s and 78 MB; a
@@ -592,18 +593,69 @@ Parked, worth doing only if a real use turns up:
     code reading three senders back through a chain of tail calls gets
     nil. The check on "mentions `call`" can't see `doString` and similar,
     so it is a heuristic.
-  - Recommendation (Claude): leave it until someone runs a long loop as a
-    tail call. Io has `loop`, `while` and `for`; no doc promises constant
-    memory for tail calls; and the change sits in the code path that #568
-    was in. If it is wanted, the rule above is a language decision about
-    what `call sender` promises after a tail call, so it is Steve's.
-  - Related, also not fixed: a Call kept after its method returns
-    (`f := method(call); c := f`) has a nil `message` and `sender`,
-    because the RETURN handler returns every Call to a pool and clears
-    it, whether or not something still refers to it. Locals have an
-    `localsEscaped` flag for this; Calls don't. The kept reference then
-    aliases whichever later activation takes the Call from the pool.
-- **What still can't wait.** `Date cpuSecondsToRun`, and Io callbacks JS
+  - **Built, then taken out, 2026-12-16.** The work on what a call
+    recycles (see "Recently done") included the version above, with a
+    stricter check: callers were released at a tail call when the method
+    called, and the arguments of the message, had none of eleven words in
+    their code (`call`, `thisLocalContext`, `thisContext`, `doString`,
+    `doMessage`, `doFile`, `doRelativeFile`, `perform`,
+    `performWithArgList`, `getSlot`, `getLocalSlot`). A million turns ran
+    in 1.2 s at a level 80 MB, and the library's own uses (`resend`,
+    `super`, `call delegateTo`, `?`) kept working. Three things could
+    still tell the difference:
+    - a method called in the ordinary way from the tail-called one,
+      walking three senders up;
+    - a method whose message tree was edited in place after it had run;
+    - any method that reached the same objects under another name.
+      `Object here := Object getSlot("thisLocalContext")`, and a helper
+      `callOf := method(l, l getSlot("call"))`, and a method using
+      `here` and `callOf` has none of the eleven words in it. Tried: it
+      saw the wrong caller. The check went by names, and a name in Io
+      is a slot anyone can fill.
+  - **Steve, 2026-12-16**, asked which way to go: "Io really doesn't
+    have any practical applications at the moment. It's mostly an
+    experiment in going all the way when it comes to being dynamic and
+    flexible. So I think we shouldn't take any shortcuts here, but
+    instead should make a note to review it as time goes by." And on
+    what the experiment is for: "My hope with all of this, and I say it
+    with some skepticism, is that if we can build a simple enough and
+    elegant enough system that will lend itself towards elegant and
+    powerful optimization techniques. I haven't seen much evidence for
+    that yet, and I'm not well versed in optimization techniques at
+    all, but I'd like to see how far we can go down that path to see if
+    there's anything there."
+  - So a tail call releases nothing a program could look at. The
+    callers are released when the frame returns. A tail-recursive
+    method grows by one locals object and one `Call` for each turn, as
+    it did: a million turns, 576 MB and 55 s. Three tests in
+    `TailCallTest.io` hold this: every caller in a chain of tail calls
+    can be found, including by a method that never says `call`.
+  - **To look at again** (Claude's notes, not agreed):
+    - *The time is the collector's, and can go without touching the
+      language.* The memory follows from the rule that every caller can
+      be reached. The 55 s does not: the collector runs every 10,000
+      allocations however much is alive, so it marks a growing set over
+      and over. An experiment (not kept) that ran it after a number of
+      allocations at least half the objects alive: the same million
+      turns in 2.1 s, 2 µs a turn at 100,000 and at a million, same
+      576 MB. That would help any program with a lot alive, not only
+      this one. It lets more garbage wait (a short run that peaked at
+      87 MB peaked at 187), so it needs measuring in the browser before
+      it is proposed.
+    - *Bounded space needs a rule, not a check.* A program can only
+      lose its callers safely if the language says a method that has
+      made a tail call is no longer anyone's sender, as Scheme does.
+      That is a change to layer 1, simple to state, and it would break
+      `resend`, `super` and `call delegateTo` as they are written when
+      they are reached by a tail call. Anything short of the rule is a
+      guess about what code will do later.
+    - *What would make a guess safe* is being able to take it back. A
+      guess that only skips work can be undone (do the work when the
+      guess fails). Releasing a caller can't be: once its locals have
+      been given to another method there is nothing to restore. So this
+      one does not fit the usual way a dynamic language is made fast,
+      which is to assume, check, and fall back.
+- **What still can't wait.**- **What still can't wait.** `Date cpuSecondsToRun`, and Io callbacks JS
   calls synchronously during an Io call (not fixable from the Io side).
   The comparison block of `sortBy` and `sortInPlaceBy` was on this list
   until 2026-12-15 (see "Recently done").
@@ -1109,16 +1161,15 @@ Housekeeping:
 
 ### Recently done
 
-- **Calls recycle what they should, and tail recursion stays small**
-  (not yet released; 2026-12-16). It began as two small speed fixes.
+- **Calls recycle what they should** (not yet released; 2026-12-16). It began as two small speed fixes.
   Discussion #587 proposes one contiguous block per coroutine for
   activation records, and asks first how often a method's locals
   escape. Measuring that (1% over the correctness suite) and Steve's
   recollection that the C implementation recycled objects led to
   measuring how well the recycling here works. It worked for the
   innermost 8 calls and not for tail calls. Steve, 2026-12-16, to
-  fixing those two: "Sounds good." Each turned out to sit on a fault,
-  and a third was found on the way.
+  fixing those two: "Sounds good." The first turned out to sit on a
+  fault, and another was found on the way.
   - **The pools hold 256, not 8.** A method's locals object and its
     `Call` are taken from a pool and returned to it. With 8 in each
     pool, code nested deeper than that allocated on the way down and
@@ -1135,49 +1186,25 @@ Housekeeping:
     kept too, and the sender's own `Call`, and so on up as each
     returns. This is the language behaving as it always did before the
     pools: nothing here is a new rule.
-  - **Tail recursion kept every activation (fault).** A tail call
-    reuses the frame, but the new `Call` has the caller's locals as its
-    sender, those hold the caller's `Call`, and that has the caller
-    before as its sender. Every value computed also stayed on the
-    retain stack until the last call returned. A million iterations:
-    600 MB and 41 s, the time going to the collector marking a set
-    that only grew. Now 80 MB (level from there on: 4 million is the
-    same) and 1.2 s.
-    - At a tail call, callers before the one making it are released,
-      and its sender becomes the nearest method still waiting for a
-      result. The retain stack is cut back as a return would.
-    - When a frame returns, the callers whose tail calls led to it are
-      returned to the pools as well: a call ending in a tail call cost
-      0.80 µs, more than one that did not (0.58), and now costs 0.47.
-  - **The release at a tail call is the one place this changes what a
-    program can see. Not agreed: Steve has not seen it.** Direction
-    says the implementation gets faster and the language stays as it
-    is. So the release happens only when the code about to run can't
-    look at what is released:
-    - nothing kept a reference to the calling method's `Call` or
-      locals, and neither is the target of the call (`call delegateTo`
-      and `delegateToMethod` are methods of the `Call`);
-    - the method called has no message named `call`,
-      `thisLocalContext` or `thisContext` in it, nor one that runs
-      code or finds a slot by a name made at run time (`doString`,
-      `doMessage`, `doFile`, `perform`, `getSlot` and their
-      variants). Without one of those it can't reach its caller's
-      `Call`, nor evaluate an argument itself. `resend`, `super` and
-      `relayStopStatus` all use `call`, so calling them by a tail call
-      releases nothing;
-    - the arguments of the message have none of those words either
-      (`resend` in the method called evaluates them a second time).
-    - **What is left:** a method called in the ordinary way from the
-      tail-called one can walk three senders up (`call sender call
-      sender call sender`) and will find the method waiting for the
-      result where a caller that had made its tail call used to be;
-      and a method whose message tree is edited in place after it has
-      run is not looked at again. Nothing in the library does either.
-    - **The alternative** is to release only when the frame returns.
-      That changes nothing visible and keeps the speed, and a
-      tail-recursive loop goes on growing as it did. It is the
-      `if (ocd->senderMadeTailCall ...)` block in
-      `IoState_activateBlockTCO_`, and can be taken out alone.
+  - **A frame that made tail calls gives back all of them when it
+    returns.** A tail call reuses the frame, but the method that made
+    it stays, as the `call sender` of the method it called. No frame of
+    its own will ever return for it, so it was left for the collector.
+    Each `Call` now records whether its sender made a tail call, and
+    when the frame returns those senders go back to the pools with the
+    method that returned. A call ending in a tail call cost 0.80 µs,
+    more than one that did not (0.58), and now costs 0.47. The tail
+    call also cuts the frame's retain stack back, as a return would;
+    no program can see that stack.
+  - **Tail recursion still grows, by decision.** Releasing callers at
+    the tail call itself was built, and a million turns went from 41 s
+    and 600 MB to 1.2 s and a level 80 MB. But it could only be done
+    by guessing, from the names in a method's code, that the method
+    would not look at its callers, and a program could tell. Steve,
+    2026-12-16: "we shouldn't take any shortcuts here, but instead
+    should make a note to review it as time goes by." It was taken
+    out. The note, his words in full, and what to look at again are
+    under "Parked": "A long tail recursion keeps every caller alive".
   - **A sort could crash the collector (fault, in the unreleased
     sort).** The list a sort merges into started with empty entries.
     The collector marks every item of a list without checking it, and
@@ -1189,10 +1216,10 @@ Housekeeping:
     `futureSend` and use 64 µs both; `asyncSend` 35 and 32 µs; a pair
     of yields 13 and 12 µs; a sort of 20,000 161 and 163 ms; a pair of
     calls with no tail call 0.58 and 0.59 µs.
-  - Tests: `CallKeptTest.io` (11); 14 added to `TailCallTest.io` (the
-    size of a tail recursion at its deepest, and what a tail-called
-    method can see: its sender, lazily evaluated arguments, `resend`,
-    `super`, delegation, stop status); one added to
+  - Tests: `CallKeptTest.io` (11); 13 added to `TailCallTest.io`
+    (every caller in a chain of tail calls can be found, and what a
+    tail-called method can see: its sender, lazily evaluated arguments,
+    `resend`, `super`, delegation, stop status); one added to
     `ListSortByTest.io`.
   - **On #587 itself** (Claude's reading, not agreed): the recycling
     already gives ordinary calls most of what that proposal would. What

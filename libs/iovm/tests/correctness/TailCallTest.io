@@ -100,45 +100,66 @@ TailCallTest := UnitTest clone do(
 	//
 	// A method that makes a tail call is finished, but its locals are the
 	// `call sender` of the method it called, and they hold its own Call,
-	// whose sender is the method before. A tail-recursive method used to
-	// keep every one of its activations that way, and every value it had
-	// computed stayed on the retain stack: a million iterations took 600 MB
-	// and, with the collector marking all of it over and over, 41 seconds.
-	// Now a tail call releases the callers before the one making it, when
-	// the method called has no means to look at them.
+	// whose sender is the method before. Every caller in a chain of tail
+	// calls can be reached that way, so every one is kept until the frame
+	// returns: a tail call saves the frame and nothing a program can see.
+	//
+	// For a while (not released) a tail call let go of the callers before
+	// the one making it, when the method called had none of the words that
+	// reach them in its code (`call`, `thisLocalContext`, `getSlot` and so
+	// on). That is a guess about what code will do, made from its names,
+	// and names in Io are slots like any other: these tests are the ways
+	// around it. Steve, 2026-12-16: no shortcuts here.
 
-	Deep := Object clone do(
-		// Each answers the number of objects alive at the bottom
-		live := method(Collector collect; Collector allObjects size)
-		byReturn := method(n, acc, if(n == 0, return live); byReturn(n - 1, acc + 1))
-		byIf := method(n, acc, if(n == 0, live, byIf(n - 1, acc + 1)))
-		even := method(n, if(n == 0, return live); odd(n - 1))
-		odd := method(n, even(n - 1))
-		withList := method(n, l, if(n == 0, return live); withList(n - 1, list(n, n)))
+	Seen := Object clone do(
+		// Called in the ordinary way: the mark of each method that led here,
+		// nearest first, as far up as there is a mark
+		marks := method(
+			r := list
+			l := call sender
+			while(l hasLocalSlot("mark"),
+				r append(l getSlot("mark"))
+				l = l getSlot("call") sender
+			)
+			r
+		)
+		a := method(mark := "a"; b)
+		b := method(mark := "b"; c)
+		c := method(mark := "c"; d)
+		d := method(mark := "d"; r := marks; r)
+
+		// The same walk, by a method with none of those words in it
+		here := Object getSlot("thisLocalContext")
+		callOf := method(l, l getSlot("call"))
+		p := method(mark := "p"; q)
+		q := method(mark := "q"; r)
+		r := method(mark := "r"; s)
+		s := method(callOf(callOf(callOf(here) sender) sender) sender mark)
+
+		// How many turns of a tail recursion can be found from the last
+		turns := method(c,
+			k := 1
+			while(c sender getSlot("call") activated isIdenticalTo(c activated),
+				k = k + 1
+				c = c sender getSlot("call")
+			)
+			k
+		)
+		down := method(n, if(n == 0, return turns(call)); down(n - 1))
+		downIf := method(n, if(n == 0, turns(call), downIf(n - 1)))
 	)
 
-	testTailRecursionStaysTheSameSize := method(
-		d := Deep clone
-		d byReturn(50, 0)
-		assertTrue(d byReturn(20000, 0) - d byReturn(50, 0) < 100)
+	testEveryCallerInAChainOfTailCallsCanBeFound := method(
+		assertEquals(list("d", "c", "b", "a"), Seen clone a)
 	)
 
-	testTheSameWithIfInTailPosition := method(
-		d := Deep clone
-		d byIf(50, 0)
-		assertTrue(d byIf(20000, 0) - d byIf(50, 0) < 100)
+	testTheSameFromAMethodThatNeverSaysCall := method(
+		assertEquals("p", Seen clone p)
 	)
 
-	testTwoMethodsCallingEachOther := method(
-		d := Deep clone
-		d even(50)
-		assertTrue(d even(20000) - d even(50) < 100)
-	)
-
-	testValuesMadeOnTheWayAreNotKept := method(
-		d := Deep clone
-		d withList(50, nil)
-		assertTrue(d withList(20000, nil) - d withList(50, nil) < 100)
+	testEveryTurnOfATailRecursionCanBeFound := method(
+		assertEquals(301, Seen clone down(300))
+		assertEquals(301, Seen clone downIf(300))
 	)
 
 	testALongTailRecursionGivesTheRightAnswer := method(

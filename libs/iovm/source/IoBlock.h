@@ -26,9 +26,6 @@ typedef struct {
     IoObject *scope; // if 0x0, then use target as the locals proto
     int passStops;
     int noSlice; // see Block setNoSlice
-    // Whether the code can get at its own Call or locals as objects: 0 not
-    // looked at yet, 1 no, 2 yes. See IoState_blockReachesCall_.
-    int reachesCall;
     // Profiler (IoProfiler.c)
     double profSelfTime;          // seconds running its own code
     double profTotalTime;         // that, plus the methods it called
