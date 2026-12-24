@@ -694,8 +694,24 @@ intentions, recorded so that nearer work doesn't close them off.
 
 - **A much faster Io** (Direction, goal 9). The implementation gets
   faster and the language stays as it is. Two routes are described on the
-  site's Future Work "Performance" page, a pure JavaScript interpreter
-  and a more optimized WASM VM; neither is chosen.
+  site's Future Work
+  ["Performance"](../Technical%20Notes/Future%20Work/Performance/_index.md)
+  page, a pure JavaScript interpreter and a more optimized WASM VM;
+  neither is chosen.
+  - **Within the WASM route, bytecode is not the first step.** Steve
+    asked whether a bytecode interpreter would make sense; Claude's
+    assessment was not now, and probably not as the main step, and
+    Steve agreed (2026-12-24). Almost everything a bytecode compiler
+    would settle ahead of time can change while an Io program runs, so
+    it would mostly emit message sends. Better: make the message tree
+    faster (shared layouts for objects, more that a message remembers),
+    and later compile hot methods to WebAssembly from what it learned.
+    The page had made bytecode a foundation; it is revised.
+    The plan, with the state of the WebAssembly features it could use,
+    is [Compilation.md](../../agents/wasm/subplans/Compilation.md).
+  - **First, measure** where the time goes in a few real programs.
+    That tree walking costs less than lookups and object creation is a
+    judgement so far. Not started.
 - **Ideas from strvct at the language level** (Direction, goal 10;
   Steve, 2026-11-29). Three related pieces, none designed yet. The
   descriptions of how each might look in Io are sketches.
