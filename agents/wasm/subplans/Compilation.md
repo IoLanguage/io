@@ -21,7 +21,7 @@ Written by Claude. Steve agreed on 2026-12-24 that bytecode is not the first ste
 
 Bytecode pays off where a compiler can settle things ahead of time. Io leaves nearly all of them open while the program runs, so most instructions would be "send this message", doing what the eval loop does now. The gain would be in walking the tree, probably a smaller cost than slot lookup and creating locals, Calls and Numbers. That is a judgement, and step 1 tests it.
 
-Bytecode may still be useful as the compiler's input. It is not a goal of its own.
+Bytecode may still be useful as the compiler's input. It is not a goal of its own. What the compiler does need is a description of the primitives: see "Inlining and the primitives".
 
 ## What compiled code must keep
 
@@ -52,6 +52,33 @@ Each step is worth having if the next never happens.
 3. **Find the ceiling by hand.** Write the WebAssembly for two or three hot methods, one numeric and one mostly sends, with the guards and frame writes above, and compare them with the interpreter. This takes no compiler, and it decides whether to build one. If the send-heavy method barely gains, stop here.
 4. **A simple compiler.** One method at a time, built-in operations inline behind guards, everything else a call into the VM. When a guard fails, write the frame and continue in the interpreter.
 5. **Specialise** from recorded types, and join hot methods into larger modules.
+
+## Inlining and the primitives
+
+Steve's question (2026-12-24): to inline as Self did, wouldn't the primitive methods need some bytecode representation of what they do? Yes, in the sense that the compiler must know what a primitive does. The answer below is Claude's and not agreed.
+
+**Methods written in Io already have a representation:** their message trees. The compiler can inline those, given a guard that the same method is still found. Primitives are the gap. To the compiler a C function is a closed box: it can call one but not see into it.
+
+It matters because the useful part is so small. `Number +` in C fetches and checks an argument, checks for an error, adds, and makes a Number. Only the add is the operation. In `a + b + c`, a compiler that can see inside keeps the first sum as a plain number and never makes the object between. One that can't must make it and pass it on.
+
+**This needs a representation for the compiler, not a bytecode the interpreter runs.** The two are separate choices, and the case against bytecode as the interpreter's format still stands.
+
+Ways to provide it:
+
+1. **Describe the few that matter.** The compiler has its own version of a few dozen: arithmetic, comparison, `if` and the loops, slot access, `List at`. The rest stay calls. This is the usual start. The cost is two definitions that must agree, so each needs a test that runs both and compares them.
+2. **Define them once in a small typed language**, from which both the C function and the compiler's version are generated. The two can't disagree. It is worth it when the first way has grown too large to keep in step.
+3. **Reuse the compiled C.** The VM is itself WebAssembly, so each primitive's code already exists in a portable form that could be copied into a generated module. But it includes the argument fetching, the checks and the making of the result, which are what inlining should remove.
+4. **Write more of the library in Io**, over fewer and smaller primitives, as Self did. Those methods are then inlined like any others, and it suits the aim of few primitives. But it slows the interpreter, so it should follow the compiler, one method at a time.
+
+Suggested: 1 for the first compiler, then 2 if it grows, and 4 where it pays.
+
+**A step that is useful before any compiler:** state facts about each primitive in a table beside its function.
+
+- the arguments it takes and their types
+- whether it evaluates them itself
+- whether it can raise, make objects, change slots or run Io code
+
+The compiler needs these even for primitives it only calls: one that can't run Io code can't suspend or redefine anything, so guards checked before it still hold after. Without a compiler they could replace the separate list of functions with lazy arguments in `IoState.c`, and move argument checks out of the function bodies, where forgetting one is a bug that `make check-sweep` exists to catch.
 
 ## How it works today
 
