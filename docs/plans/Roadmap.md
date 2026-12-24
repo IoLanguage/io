@@ -1153,10 +1153,16 @@ Housekeeping:
     `IoState_iterative.c`, and one pool mechanism for block locals,
     Call objects and perhaps frames. `call-pools` changes the same code,
     so these wait until it is merged.
-  - **Noticed, left alone:** `System maxRecycledObjects`,
-    `setMaxRecycledObjects` and `recycledObjectCount` do nothing since
-    object recycling went. They are visible to Io programs, so removing
-    them is Steve's call.
+  - **Object recycling stays removed**, and so do `System
+    maxRecycledObjects`, `setMaxRecycledObjects` and
+    `recycledObjectCount`, which did nothing once it went ("Ok, let's
+    remove them", Steve, 2026-12-24). It handed out a freed object again
+    with part of its old self: WeakLinks to the dead object were not
+    told and would point at the new one, and the type's free function
+    was skipped. Memory is reused safely by type (markers, Number data,
+    frames, block locals, Calls). If profiling shows allocation costing
+    real time, Claude's suggestion is free lists of data blocks and slot
+    tables by size, initialised in full like fresh memory.
   - **Open, Steve's call:** callcc is compiled out by default
     (`IO_CALLCC`), though CLAUDE.md and the FAQ describe first-class
     continuations as one of the stackless evaluator's gains. It now

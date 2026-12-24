@@ -22,7 +22,6 @@
 #include "IoCoroutine.h"
 
 #define IOMESSAGE_INLINE_PERFORM 1
-#define IOSTATE_DEFAULT_MAX_RECYCLED_OBJECTS 1000
 
 #ifdef __cplusplus
 extern "C" {
@@ -137,10 +136,6 @@ struct IoState {
     IoObject *lobby;
     IoObject *core;
 
-    // recycling
-
-    List *recycledObjects;
-    size_t maxRecycledObjects;
 
     // startup environment
 

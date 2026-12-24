@@ -47,9 +47,6 @@ IoObject *IoSystem_proto(void *state) {
         {"platformVersion", IoObject_platformVersion},
         {"sleep", IoObject_sleep},
         {"activeCpus", IoObject_activeCpus},
-        {"recycledObjectCount", IoObject_recycledObjectCount},
-        {"maxRecycledObjects", IoObject_maxRecycledObjects},
-        {"setMaxRecycledObjects", IoObject_setMaxRecycledObjects},
         {"symbols", IoObject_symbols},
         {"setLobby", IoObject_setLobby},
         {"thisProcessPid", IoObject_thisProcessPid},
@@ -252,33 +249,6 @@ IO_METHOD(IoObject, sleep) {
     usleep(microseconds);
     if (IOSTATE->profilerOn) IoState_profilerSkip_(IOSTATE);
     return self;
-}
-
-IO_METHOD(IoObject, maxRecycledObjects) {
-    /*doc System maxRecycledObjects
-    Returns the max number of recycled objects used.
-    */
-
-    return IONUMBER(IOSTATE->maxRecycledObjects);
-}
-
-IO_METHOD(IoObject, setMaxRecycledObjects) {
-    /*doc System setMaxRecycledObjects(aNumber)
-    Sets the max number of recycled objects used.
-    */
-
-    size_t max = IoMessage_locals_sizetArgAt_(m, locals, 0);
-    if (IOSTATE->errorRaised) return IONIL(self);
-    IOSTATE->maxRecycledObjects = max;
-    return self;
-}
-
-IO_METHOD(IoObject, recycledObjectCount) {
-    /*doc System recycledObjectCount
-    Returns the current number of objects being held for recycling.
-    */
-
-    return IONUMBER(List_size(IOSTATE->recycledObjects));
 }
 
 #include "IoList.h"
