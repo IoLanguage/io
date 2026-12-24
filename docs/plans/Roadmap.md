@@ -1177,10 +1177,10 @@ Housekeeping:
   - **`perform` of a missing slot lost its arguments**, so `forward` saw
     none.
 
-  **Open:** `aBlock call(a, b)` evaluates every argument, where a method
-  evaluates only the ones it names. The recursive VM treated both alike.
-  It was kept on purpose in November 2026 and has a test, so it is
-  unchanged until Steve decides.
+  Also changed: `aBlock call(a, b)` evaluates only the arguments the
+  block names, as a method does and as the recursive VM did. The
+  stackless evaluator had evaluated all of them, and one again when the
+  block asked for it with `call evalArgAt`. (Steve agreed, 2026-12-24.)
 
 - **More arguments than a method names no longer overwrite memory**
   (not yet released; found 2026-12-24 while reading the activation code,
