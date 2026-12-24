@@ -1109,6 +1109,44 @@ Housekeeping:
 
 ### Recently done
 
+- **A cleanup of the C code** (not yet released; 2026-12-23). Asked
+  what Claude thought of the C code's quality, then: "Yes, let's go with
+  your cleanup recommendations. Also, I'm not sure if all the if-defs
+  are still needed for multi-platform support." (Steve). Each step
+  leaves behaviour unchanged and passed every check, with the micro
+  benchmark run before and after.
+  - **Every store of an object reference says how the collector learns
+    of it.** `IOREF(holder, value)` names its holder, `IOSET(holder,
+    field, value)` stores through it, and stores that need no barrier
+    say why in a `// no barrier:` comment. `tools/check_stores.py`
+    finds the rest; `make check-collector` (part of `make check`) runs
+    it and the Io suite in collector check mode.
+  - **Switched-off builds removed or checked.** Gone: reference
+    counting, object recycling, block locals recycling, the retain
+    stack's pop callback, `IoState_iterative_fast.c`, the collector's
+    old driver and timer. `make check-variants` compiles the two that
+    remain switchable: non-incremental marking and callcc.
+  - **No warnings, and the bug-shaped kinds are errors.** Three were
+    bugs: two unused functions returned an Io object as a `UArray`;
+    `Date gmtOffset` wrote `-03-30` for `-0330`; BigInt ignored every
+    libtommath error (`BigInt from(1/0)` was a silent 0, now an
+    exception).
+  - **Inlining and LTO.** The pre-C99 inline scaffolding is gone. LTO
+    is on (`make LTO=` turns it off): bench/micro.io 1.81 -> 1.71 s, a
+    one-file rebuild 0.3 -> 4 s. It found a function called through a
+    pointer of another type, which traps in WebAssembly; `make check`
+    now fails on any such call.
+  - **Other platforms' code removed**: a portable `stdint.h`, a
+    portable `snprintf` that compiled to nothing, x86/ARM/emulated SIMD,
+    and the Windows, DOS, SunOS, Watcom, MSVC and ShiftJIS branches.
+  - **Not done yet:** merging the two block activation paths, and
+    splitting `IoState_iterative.c`. `call-pools` changes the same tail
+    call code, so this waits until it is merged.
+  - **Open, Steve's call:** callcc is compiled out by default
+    (`IO_CALLCC`), though CLAUDE.md and the FAQ describe first-class
+    continuations as one of the stackless evaluator's gains. It now
+    compiles in `make check-variants`, but nothing runs it.
+
 - **The collector is incremental again** (not yet released;
   2026-12-23). Steve, on why this matters: "I wanted Io to be usable
   for user interfaces, and that's a situation where any pause would be
