@@ -90,6 +90,7 @@ static void output_append(const char *data, size_t len) {
 		output_cap = (output_len + len + 1) * 2;
 		if (output_cap < 4096) output_cap = 4096;
 		output_buf = realloc(output_buf, output_cap);
+		if (!output_buf) io_outOfMemory_(output_cap);
 	}
 	memcpy(output_buf + output_len, data, len);
 	output_len += len;

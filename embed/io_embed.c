@@ -57,7 +57,7 @@ static void mark_reps(void) {
 }
 
 static exports_iolanguage_io_vm_own_object_t handle_for(IoObject *io) {
-	Rep *r = malloc(sizeof(Rep));
+	Rep *r = io_malloc(sizeof(Rep));
 	r->io = io;
 	r->prev = NULL;
 	r->next = reps;
@@ -73,7 +73,7 @@ void exports_iolanguage_io_vm_object_destructor(Rep *r) {
 	if (r->prev) r->prev->next = r->next;
 	else reps = r->next;
 	if (r->next) r->next->prev = r->prev;
-	free(r);
+	io_free(r);
 }
 
 // --- VM lifetime ---
@@ -105,7 +105,8 @@ static void string_out(embed_string_t *ret, const char *s, size_t len) {
 	ret->len = len;
 	ret->ptr = NULL;
 	if (len > 0) {
-		ret->ptr = malloc(len);
+		ret->ptr = malloc(len);   // the host frees it: not io_malloc
+		if (!ret->ptr) io_outOfMemory_(len);
 		memcpy(ret->ptr, s, len);
 	}
 }
@@ -176,7 +177,8 @@ static void bytes_out(embed_list_u8_t *ret, const uint8_t *data, size_t len) {
 	ret->len = len;
 	ret->ptr = NULL;
 	if (len > 0) {
-		ret->ptr = malloc(len);
+		ret->ptr = malloc(len);   // the host frees it: not io_malloc
+		if (!ret->ptr) io_outOfMemory_(len);
 		memcpy(ret->ptr, data, len);
 	}
 }
@@ -240,13 +242,13 @@ static void value_out(IoObject *v, Value *ret) {
 		size_t written = 0;
 		char *digits = NULL;
 		if (mp_radix_size(IoBigInt_mp(v), 10, &size) == MP_OKAY) {
-			digits = malloc((size_t)size + 1);
+			digits = io_malloc((size_t)size + 1);
 			if (mp_to_radix(IoBigInt_mp(v), digits, (size_t)size + 1, &written, 10) != MP_OKAY) written = 0;
 		}
 		if (written > 0 && digits[written - 1] == '\0') written--;   // counts the terminator
 		ret->tag = EXPORTS_IOLANGUAGE_IO_VM_VALUE_BIG_INT;
 		string_out(&ret->val.big_int, digits, written);
-		free(digits);
+		io_free(digits);
 	} else {
 		ret->tag = EXPORTS_IOLANGUAGE_IO_VM_VALUE_OBJ;
 		ret->val.obj = handle_for(v);
@@ -290,11 +292,11 @@ static IoObject *arg_in(Arg *a, const char **problem) {
 			*problem = "big-int: not a decimal integer";
 			return NULL;
 		}
-		char *digits = malloc(len + 1);
+		char *digits = io_malloc(len + 1);
 		memcpy(digits, s, len);
 		digits[len] = '\0';
 		IoObject *big = IoBigInt_newFromCString(state, digits);
-		free(digits);
+		io_free(digits);
 		return big;
 	}
 	case EXPORTS_IOLANGUAGE_IO_VM_ARG_NUMBERS: {

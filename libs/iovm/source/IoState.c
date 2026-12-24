@@ -672,6 +672,15 @@ void IoState_done(IoState *self) {
         self->collector); // io_free all objects known to the collector
     Collector_free(self->collector);
 
+    // Freeing the Numbers above put up to NUMBER_DATA_POOL_MAX of their
+    // data blocks on the free list for reuse
+    while (self->numberDataFreeList) {
+        IoObjectData *data = (IoObjectData *)self->numberDataFreeList;
+        self->numberDataFreeList = data->data.ptr;
+        io_free(data);
+    }
+    self->numberDataFreeListSize = 0;
+
     List_do_(tags, (ListDoCallback *)IoTag_free);
     List_free(tags);
 

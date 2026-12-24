@@ -96,7 +96,7 @@ IO_SOURCES  := $(wildcard libs/iovm/io/*.io)
 
 # --- Targets ---
 
-.PHONY: all test check check-sweep check-collector check-variants clean regenerate browser serve check-browser check-browser-node npm-package check-npm-package component check-component embed check-embed check-embed-python embed-bindings
+.PHONY: all test check check-sweep check-collector check-variants check-leaks clean regenerate browser serve check-browser check-browser-node npm-package check-npm-package component check-component embed check-embed check-embed-python embed-bindings
 
 all: $(BINDIR)/io_static
 
@@ -109,8 +109,16 @@ check: $(BINDIR)/io_static $(BINDIR)/test_iterative_eval
 	@wasmtime $(BINDIR)/io_static -e 'Exception raise("expected")' >/dev/null 2>&1; \
 		status=$$?; if [ $$status -ne 1 ]; then \
 		echo "FAIL: an uncaught exception exited with $$status, not 1"; exit 1; fi
+	@# Running out of memory stops the VM with a message, before a failed
+	@# allocation is used (in WebAssembly, writing through NULL corrupts
+	@# memory instead of crashing)
+	@wasmtime -W max-memory-size=67108864 $(BINDIR)/io_static -e 'l := list; loop(l append(Object clone))' \
+		>$(BUILD)/oom.txt 2>&1; status=$$?; \
+		if [ $$status -ne 134 ] || ! grep -q '^Io: out of memory' $(BUILD)/oom.txt; then \
+		echo "FAIL: out of memory exited with $$status:"; head -5 $(BUILD)/oom.txt; exit 1; fi
 	@$(MAKE) --no-print-directory check-collector
 	@$(MAKE) --no-print-directory check-variants
+	@$(MAKE) --no-print-directory check-leaks
 	@# A call through a pointer to a function of another type traps in
 	@# WebAssembly; with LTO the linker replaces such a call with a trap
 	@# stub named ..._bitcast_invalid
@@ -173,10 +181,24 @@ check-collector: $(BINDIR)/io_static
 # Builds that are switched off by default still have to compile:
 # non-incremental marking (to hunt a bug) and callcc. Syntax only.
 check-variants: $(VERSION_HEADER)
-	@for flag in COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP IO_CALLCC; do \
+	@for flag in COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP IO_CALLCC IO_CHECK_ALLOC; do \
 		for f in $(BASEKIT_SRCS) $(GC_SRCS) $(IOVM_SRCS); do \
 		$(CC) $(CFLAGS) -D$$flag -fsyntax-only -Wno-everything $$f || exit 1; \
 		done; echo "variant compiles: $$flag"; done
+
+# The VM built with IO_CHECK_ALLOC, which records every block it allocates
+# and lists those still allocated after the VM is freed; the Io suite run
+# on it must leave none (the suite makes several VMs, through Sandbox)
+LEAKS_BUILD := $(BUILD)/checkalloc
+check-leaks:
+	@$(MAKE) --no-print-directory BUILD=$(LEAKS_BUILD) LTO= CC="$(CC) -DIO_CHECK_ALLOC" $(LEAKS_BUILD)/bin/io_static >/dev/null
+	@wasmtime --dir=. --dir=/tmp $(LEAKS_BUILD)/bin/io_static libs/iovm/tests/correctness/run.io \
+		>$(LEAKS_BUILD)/out.txt 2>&1 || { tail -20 $(LEAKS_BUILD)/out.txt; exit 1; }
+	@if tail -1 $(LEAKS_BUILD)/out.txt | grep -q ' 0 bytes in 0 blocks'; then \
+		echo "leak check OK: nothing left allocated"; else \
+		echo "FAIL: blocks still allocated after the VM was freed:"; \
+		grep 'bytes$$' $(LEAKS_BUILD)/out.txt | awk '{print $$3}' | sort | uniq -c | sort -rn | head; \
+		tail -1 $(LEAKS_BUILD)/out.txt; exit 1; fi
 
 check-sweep: $(BINDIR)/io_static
 	@mkdir -p $(BUILD)/sweep/work

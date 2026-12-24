@@ -45,7 +45,7 @@ preserves tag identity across clones when the proto chain is shared.
 static IoObject *IoBigInt_rawClone(IoObject *proto) {
 	IoObject *self = IoObject_rawClonePrimitive(proto);
 	IoObject_tag_(self, IoObject_tag(proto));
-	IoBigIntData *data = calloc(1, sizeof(IoBigIntData));
+	IoBigIntData *data = io_calloc(1, sizeof(IoBigIntData));
 	// If this fails (out of memory) the value is a zero with no digits,
 	// which libtommath grows on first use.
 	(void)mp_init(&data->value);
@@ -62,7 +62,7 @@ static void IoBigInt_free(IoObject *self) {
 	IoBigIntData *data = DATA(self);
 	if (data) {
 		mp_clear(&data->value);
-		free(data);
+		io_free(data);
 	}
 }
 
@@ -329,18 +329,18 @@ IO_METHOD(IoObject, BigInt_asString) {
 	(void)locals;
 	int size = 0;
 	if (!IoBigInt_ok_(self, m, mp_radix_size(&DATA(self)->value, 10, &size))) return IONIL(self);
-	char *buf = malloc(size + 1);
+	char *buf = io_malloc(size + 1);
 	size_t written = 0;
 	if (!buf) {
 		IoState_error_(IOSTATE, m, "BigInt asString: out of memory");
 		return IONIL(self);
 	}
 	if (!IoBigInt_ok_(self, m, mp_to_radix(&DATA(self)->value, buf, size + 1, &written, 10))) {
-		free(buf);
+		io_free(buf);
 		return IONIL(self);
 	}
 	IoObject *str = IoState_symbolWithCString_(IOSTATE, buf);
-	free(buf);
+	io_free(buf);
 	return str;
 }
 
@@ -481,7 +481,7 @@ IoObject *IoBigInt_proto(void *state) {
 
 	IoObject *self = IoObject_new(state);
 	IoObject_tag_(self, IoBigInt_newTag(state));
-	IoBigIntData *data = calloc(1, sizeof(IoBigIntData));
+	IoBigIntData *data = io_calloc(1, sizeof(IoBigIntData));
 	// If this fails (out of memory) the value is a zero with no digits,
 	// which libtommath grows on first use.
 	(void)mp_init(&data->value);

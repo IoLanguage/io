@@ -419,6 +419,12 @@ TEST_INLINE void IoLexer_popPosBack(IoLexer *self) {
     intptr_t topIndex = (intptr_t)Stack_top(self->tokenStack);
 
     if (i > -1) {
+        // The tokens past the saved size are dropped: free them, since
+        // tokenStream is their only owner
+        intptr_t j;
+        for (j = i + 1; j < (intptr_t)List_size(self->tokenStream); j++) {
+            IoToken_free((IoToken *)List_at_(self->tokenStream, j));
+        }
         List_setSize_(self->tokenStream, i + 1);
 
         if (i != topIndex) // ok to io_free token

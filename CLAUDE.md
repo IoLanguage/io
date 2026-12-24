@@ -14,7 +14,8 @@ make test       # build build/bin/test_iterative_eval
 make check      # run both test suites with wasmtime
 make check-sweep # call every primitive with bad arguments (libs/iovm/tests/sweep)
 make check-collector # stores that skip the write barrier; the Io suite in collector check mode (part of make check)
-make check-variants  # the builds switched off by default still compile: non-incremental collector, callcc (part of make check)
+make check-variants  # the builds switched off by default still compile: non-incremental collector, callcc, allocation tracking (part of make check)
+make check-leaks     # the Io suite on a VM that tracks allocations: nothing may be left once it is freed (part of make check)
 make component  # build build/bin/io_component.wasm (WASI 0.2 component, wasm32-wasip2)
 make check-component # run the Io test suite against the component
 make embed      # build build/bin/io_embed.wasm (the VM as a component other languages call)
@@ -119,6 +120,9 @@ CFunctions whose arguments must NOT be pre-evaluated (e.g. `if`, `while`, `for`,
 
 ### Storing object references (the write barrier)
 The collector marks incrementally, a little at a time while the program runs. Storing a reference to an object into another object's data must tell it: `IOSET(holder, DATA(holder)->field, value)`, or `IOREF(holder, value)` for a store into a list, hash or array the holder owns. Slot stores (`IoObject_setSlot_to_`, `IoObject_slots_at_put_`) do it already. The exceptions are frames and the running coroutine, which the collector rescans, and objects filled in bulk right after they are made or taken from a pool, which are regrayed with `Collector_regrayIfMarking_` once filled. A store that needs no barrier for another reason says why in a `// no barrier:` comment. `tools/check_stores.py` finds stores that do neither; `Collector setChecking(true)` (or `IO_COLLECTOR_CHECK=1`) reports at run time any object the collector would have freed while still referred to.
+
+### Allocating memory
+Allocate C memory with `io_malloc`, `io_calloc` and `io_realloc`, and free it with `io_free`. They never return NULL: when memory runs out they print "Io: out of memory" and stop the VM (in WebAssembly a write through NULL would corrupt memory, not crash). `make check-leaks` builds the VM with `IO_CHECK_ALLOC`, runs the Io suite, and fails if anything is still allocated after the VM is freed. What a type's clone, mark and free functions may do is in `IoTag.h`.
 
 ### Debug compile flags
 - `DEBUG_EVAL_LOOP` — verbose iterative eval loop tracing

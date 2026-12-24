@@ -54,9 +54,7 @@ BASEKIT_API size_t io_allocatedBytes(void);
 BASEKIT_API void io_showUnfreed(void);
 #else
 #define io_memsize
-#define io_malloc malloc
-#define io_calloc calloc
-#define io_realloc io_freerealloc
+// Defined below: inline, so the check costs one branch where they're used
 #define io_free free
 #define io_show_mem
 
@@ -67,8 +65,39 @@ BASEKIT_API void io_showUnfreed(void);
 #define io_resetMaxAllocatedBytes()
 #endif
 
+// Every allocation goes through io_malloc, io_calloc and io_realloc. They
+// never return NULL: if memory runs out they report it and stop the VM.
+// In WebAssembly address 0 is ordinary memory, so a NULL that was used
+// would not crash but write over the VM's globals; and a C function that
+// fails half-way through building an object can't safely raise an Io
+// exception instead.
+BASEKIT_API _Noreturn void io_outOfMemory_(size_t size);
+
+#ifndef IO_CHECK_ALLOC
+static inline void *io_malloc(size_t size) {
+    void *p = malloc(size);
+    if (__builtin_expect(!p && size, 0))
+        io_outOfMemory_(size);
+    return p;
+}
+
+static inline void *io_calloc(size_t count, size_t size) {
+    void *p = calloc(count, size);
+    if (__builtin_expect(!p && count && size, 0))
+        io_outOfMemory_(count * size);
+    return p;
+}
+
+static inline void *io_realloc(void *ptr, size_t size) {
+    void *p = realloc(ptr, size);
+    if (__builtin_expect(!p && size, 0))
+        io_outOfMemory_(size);
+    return p;
+}
+#endif
+
+// A new block of size bytes holding a copy of p's (or zeros if p is NULL).
 BASEKIT_API void *cpalloc(const void *p, size_t size);
-BASEKIT_API void *io_freerealloc(void *p, size_t size);
 
 int io_isBigEndian(void);
 BASEKIT_API uint32_t io_uint32InBigEndian(uint32_t i);

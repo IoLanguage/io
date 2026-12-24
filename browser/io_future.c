@@ -41,7 +41,7 @@ static const char *protoId = "Future";
 static IoObject *IoFuture_rawClone(IoObject *proto) {
 	IoObject *self = IoObject_rawClonePrimitive(proto);
 	IoObject_tag_(self, IoObject_tag(proto));
-	IoFutureData *data = calloc(1, sizeof(IoFutureData));
+	IoFutureData *data = io_calloc(1, sizeof(IoFutureData));
 	IoObject_setDataPointer_(self, data);
 	return self;
 }
@@ -51,7 +51,7 @@ static void IoFuture_free(IoObject *self) {
 	if (!data) return;
 	// The Future owns its Promise's JS handle
 	IoJSBridge_releaseJsHandle(data->promiseHandle);
-	free(data);
+	io_free(data);
 }
 
 static void IoFuture_mark(IoObject *self) {
@@ -263,7 +263,7 @@ IoObject *IoFuture_proto(void *state) {
 
 	IoObject *self = IoObject_new(state);
 	IoObject_tag_(self, IoFuture_newTag(state));
-	IoFutureData *data = calloc(1, sizeof(IoFutureData));
+	IoFutureData *data = io_calloc(1, sizeof(IoFutureData));
 	IoObject_setDataPointer_(self, data);
 	IoState_registerProtoWithId_((IoState *)state, self, protoId);
 	IoObject_addMethodTable_(self, methodTable);
