@@ -22,6 +22,11 @@ int main(int argc, const char *argv[])
 
 	IoState_free(self);
 
+#ifdef IO_CHECK_ALLOC
+	// Every block still allocated once the VM is freed was leaked
+	io_showUnfreed();
+#endif
+
 	//printf("exitResult = %i\n", exitResult);
 	return exitResult;
 }

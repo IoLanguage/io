@@ -189,7 +189,7 @@ keeps them alive through this Map. Preferred over the Io-level atPut
 when a value is being threaded through internal machinery.
 */
 void IoMap_rawAtPut(IoMap *self, IoSymbol *k, IoObject *v) {
-    PHash_at_put_(DATA(self), IOREF(k), IOREF(v));
+    PHash_at_put_(DATA(self), IOREF(self, k), IOREF(self, v));
 }
 
 PHash *IoMap_rawHash(IoMap *self) { return DATA(self); }

@@ -45,72 +45,12 @@ THE AUTHOR'S WRITTEN PERMISSION, WITH THE FOLLOWING EXCEPTIONS:
 /* Defines */
 #define __SIMD_CPHD_h
 
-/* Figure out what compiler and CPU we have */
-
-#if defined(__SIMD_NO_SIMD__) || defined(__SIMD_EMU__)
-#else /* broken pre-processor */
-
-#ifdef __GNUC__ /* gcc / clang compiler */
-
-/* x86 compiler */
-#ifdef __i386__
-#define __GNUC__X86__
-#define __FOUND
+/* WebAssembly SIMD128 (clang -msimd128), the only target. The x86, ARM
+   and emulated dialects this header once chose between were removed. */
+#ifndef __wasm_simd128__
+#error "build with -msimd128"
 #endif
-
-#ifdef __amd64__
-#define __GNUC__X86__
-#define __FOUND
-#endif
-
-/* PowerPC Compiler */
-#ifdef __ALTIVEC__
-#define __GNUC__RS6__
-#define __FOUND
-#define __SIMD_NO_SIMD /* No PPC intrinsics file right now */
-#endif
-
-#ifdef __XSCALE__
-#define __GNUC__ARM_IWMMX__
-#define __FOUND
-#endif
-
-/* WebAssembly with the SIMD128 proposal (clang -msimd128) */
-#if defined(__wasm__) && defined(__wasm_simd128__)
-#define __GNUC__WASM_SIMD128__
-#define __FOUND
-#endif
-
-#endif /* __GNUC__ */
-
-#ifndef __FOUND
-#define __SIMD_EMU__
-//#warning simd_cp.h does not support or could not figure out your compiler
-// and/or CPU.
-#endif
-
-#endif /* SIMD_NO_SIMD and SIMD_EMU */
-
-/* Include the correct SIMD file */
-
-#if defined(__SIMD_NO_SIMD__) || defined(__SIMD_EMU__)
-#warning Including Emulated SIMD support...
-#define __UNK__EMU__
-#include <simd_cp_emu.h>
-#endif
-
-#if defined(__GNUC__X86__)
-/* gcc x86 compiler */
-#include <simd_cp_x86.h>
-#endif /* __GNUC__X86__ */
-
-#ifdef __GNUC__ARM_IWMMX /* gcc ARM compiler with XSCALE SIMD */
-#include <simd_cp_arm-iwmmx.h>
-#endif
-
-#ifdef __GNUC__WASM_SIMD128__ /* clang WebAssembly with SIMD128 */
 #include <simd_cp_wasm.h>
-#endif
 
 /* Generic Helper commands */
 /* Generic Helper commands */

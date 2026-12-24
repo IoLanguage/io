@@ -1,9 +1,7 @@
 // metadoc Duration copyright Steve Dekorte 2002
 // metadoc Duration license BSD revised
 
-#define DURATION_C
 #include "Duration.h"
-#undef DURATION_C
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>

@@ -18,13 +18,8 @@
 extern "C" {
 #endif
 
-#ifdef LOW_MEMORY_SYSTEM
 #define LIST_START_SIZE 1
 #define LIST_RESIZE_FACTOR 2
-#else
-#define LIST_START_SIZE 1
-#define LIST_RESIZE_FACTOR 2
-#endif
 
 #define LIST_AT_(self, n) self->items[n]
 

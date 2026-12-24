@@ -1561,3 +1561,20 @@ test("an Io block handed to JS can be called with apply and bind", async () => {
 	// call is still the Io message: every argument goes to the block
 	assert.equal(hear.call(1, 2), 3);
 });
+
+test("a VM that traps is stopped: what was waiting is told, later uses fail with the reason", async () => {
+	const vm = await Io.load();
+	await vm.eval("answer := method(42)");
+	const waiting = vm.eval("wait(0.2); 1");
+	await later();
+	// What the C side prints before it stops when memory runs out
+	vm.stdout += "Io: out of memory (24 bytes requested)\n";
+	const error = vm.stopped(new WebAssembly.RuntimeError("unreachable"));
+	assert.equal(error.message, "the Io VM stopped: out of memory (24 bytes requested)");
+	assert.ok(error.cause instanceof WebAssembly.RuntimeError);
+	assert.equal(vm.stopped(new WebAssembly.RuntimeError("again")), error);
+	assert.deepEqual(await waiting, { status: -1, output: error.message });
+	assert.deepEqual(await vm.eval("1 + 1"), { status: -1, output: error.message });
+	assert.throws(() => vm.lobby, (e) => e === error);
+	await assert.rejects(vm.asyncCall(io.lobby, "answer"), (e) => e === error);
+});

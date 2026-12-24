@@ -7,25 +7,7 @@
 #include <math.h>
 #include <float.h>
 
-#define IO_USE_SIMD 1
-
-#ifdef IO_USE_SIMD
-
-/*
-#ifdef _MSC_VER
-        #pragma message("Note: IO_USE_SIMD on, attempting to use SIMD
-acceleration") #else #warning Note: IO_USE_SIMD on, attempting to use SIMD
-acceleration #endif
-*/
-
-#include "simd_cp.h"
-#else
-
-#warning Uncomment the IO_USE_SIMD define to turn on SIMD acceleration
-
-#define __UNK__EMU__
-#include "simd_cp_emu.h"
-#endif
+#include "simd_cp.h" // WebAssembly SIMD (-msimd128)
 
 #define VEC_SIZE 4
 

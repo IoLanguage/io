@@ -1,11 +1,7 @@
 // metadoc Tag copyright Steve Dekorte 2002
 // metadoc Tag license BSD revised
 
-#ifdef IOTAG_C
-#define IO_IN_C_FILE
-#endif
 #include "Common_inline.h"
-#ifdef IO_DECLARE_INLINES
 
 // state
 
@@ -128,5 +124,3 @@ IOINLINE IoTagPerformFunc *IoTag_performFunc(IoTag *self) {
     return self->performFunc;
 }
 
-#undef IO_IN_C_FILE
-#endif

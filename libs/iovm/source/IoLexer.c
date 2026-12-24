@@ -15,7 +15,7 @@ position-saving pushPos / popPos / popPosBack convention to implement
 try-then-backtrack parsing without a separate parse state. Emitted
 tokens are appended both to the flat tokenStream List (parallel
 consumption order by the parser) and chained via nextToken links
-inside IoToken itself. Nested `/*...*\/` comments, triple-quoted
+inside IoToken itself. Nested `/ *...* /` comments, triple-quoted
 strings, hex and decimal literals with exponents, backslash line
 continuations, and synthesised group-name tokens for `[...]` and
 `{...}` are all handled here. The parser in IoMessage_parser.c pops
@@ -52,6 +52,7 @@ IoLexer *IoLexer_new(void) {
     self->posStack = Stack_new();
     self->tokenStack = Stack_new();
     self->tokenStream = List_new();
+    self->droppedTokens = List_new();
     self->charLineIndex = List_new();
     return self;
 }
@@ -68,6 +69,7 @@ void IoLexer_free(IoLexer *self) {
     Stack_free(self->posStack);
     Stack_free(self->tokenStack);
     List_free(self->tokenStream);
+    List_free(self->droppedTokens);
     List_free(self->charLineIndex);
     if (self->errorDescription)
         io_free(self->errorDescription);
@@ -319,7 +321,7 @@ TEST_INLINE size_t IoLexer_currentLineNumber(IoLexer *self) {
 }
 
 /*cdoc Lexer IoLexer_clear(self)
-Frees every emitted IoToken, empties the backtrack stacks, rewinds
+Frees every emitted IoToken (and those popPosBack dropped), empties the backtrack stacks, rewinds
 `current` to the start of the source, and clears the error state.
 Called at the top of IoLexer_lex so the lexer can be reused across
 compilations of different source strings.
@@ -327,6 +329,8 @@ compilations of different source strings.
 void IoLexer_clear(IoLexer *self) {
     LIST_FOREACH(self->tokenStream, i, t, IoToken_free((IoToken *)t));
     List_removeAll(self->tokenStream);
+    LIST_FOREACH(self->droppedTokens, i, t, IoToken_free((IoToken *)t));
+    List_removeAll(self->droppedTokens);
 
     Stack_clear(self->posStack);
     Stack_clear(self->tokenStack);
@@ -416,17 +420,24 @@ the lexer as if the attempt had never happened.
 */
 TEST_INLINE void IoLexer_popPosBack(IoLexer *self) {
     intptr_t i = (intptr_t)Stack_pop(self->tokenStack);
-    intptr_t topIndex = (intptr_t)Stack_top(self->tokenStack);
 
     if (i > -1) {
+        // The tokens past the saved size are dropped, but not freed yet:
+        // the errorToken may be one of them, and is read after lexing.
+        // IoLexer_clear frees them.
+        intptr_t j;
+        for (j = i + 1; j < (intptr_t)List_size(self->tokenStream); j++) {
+            List_append_(self->droppedTokens, List_at_(self->tokenStream, j));
+        }
         List_setSize_(self->tokenStream, i + 1);
 
-        if (i != topIndex) // ok to io_free token
+        // Unlink the new last token from the dropped ones without freeing
+        // its successor (IoToken_nextToken_ would): droppedTokens owns them
         {
             IoToken *parent = IoLexer_currentToken(self);
 
             if (parent) {
-                IoToken_nextToken_(parent, NULL);
+                parent->nextToken = NULL;
             }
         }
     }
@@ -889,7 +900,7 @@ int IoLexer_readComment(IoLexer *self) {
 }
 
 /*cdoc Lexer IoLexer_readSlashStarComment(self)
-Consumes a `/* ... *\/` block comment, including nested openers — the
+Consumes a `/ * ... * /` block comment, including nested openers — the
 nesting counter lets code embed a block comment inside another. On
 unterminated input, attaches "unterminated comment" to the current or
 synthesised error token.

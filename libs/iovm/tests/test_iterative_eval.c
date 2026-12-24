@@ -792,6 +792,37 @@ int test_coro_finish_returns_to_c(IoState *state) {
 	return 1;
 }
 
+// A symbol's clone is the symbol itself. Cloning one the collector has
+// already marked (black) must leave it marked: moved back to the white
+// objects, it would be freed at the end of the cycle while still referred
+// to by whatever marked it.
+int test_clone_keeps_a_marked_symbol(IoState *state) {
+	printf("Test 31: cloning a marked symbol leaves it marked... ");
+
+	Collector *collector = state->collector;
+	IoObject *symbol = IoState_symbolWithCString_(state, "a symbol test 31 clones");
+	Collector_makeBlack_(collector, (CollectorMarker *)symbol);
+
+	IoObject *clone = IOCLONE(symbol);
+	int black = Collector_markerIsBlack_(collector, (CollectorMarker *)symbol);
+
+	// Between cycles nothing is black: give it back its colour
+	Collector_makeWhite_(collector, (CollectorMarker *)symbol);
+
+	if (clone != symbol) {
+		printf("FAILED (the clone is a different object)\n");
+		return 0;
+	}
+	if (!black) {
+		printf("FAILED (the symbol is %s, not black)\n",
+			   Collector_colorNameFor_(collector, symbol));
+		return 0;
+	}
+
+	printf("PASSED\n");
+	return 1;
+}
+
 int main(int argc, char **argv) {
     printf("=== Iterative Evaluator Tests ===\n\n");
 
@@ -840,6 +871,7 @@ int main(int argc, char **argv) {
     total++; passed += test_tco_if_stop_status(state);
     total++; passed += test_question_mark_continue(state);
     total++; passed += test_coro_finish_returns_to_c(state);
+    total++; passed += test_clone_keeps_a_marked_symbol(state);
 #ifdef IO_CALLCC
     total++; passed += test_continuation_asMap(state);
 #endif

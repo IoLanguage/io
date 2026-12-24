@@ -274,9 +274,9 @@ void IoMessage_parseName(IoMessage *self, IoLexer *lexer) {
         num->charNumber - (int)num->length == token->charNumber) {
         IoLexer_pop(lexer);
         // ifPossibleCacheToken_ reads the literal's text from the name
-        DATA(self)->name = IOREF(IOSYMBOL(IoToken_name(num)));
+        IOSET(self, DATA(self)->name, IOSYMBOL(IoToken_name(num)));
         IoMessage_ifPossibleCacheToken_(self, num);
-        DATA(self)->name = IOREF(IoSeq_newSymbolWithFormat_(
+        DATA(self)->name = IOREF(self, IoSeq_newSymbolWithFormat_(
             IOSTATE, "-%s", IoToken_name(num)));
         IoMessage_rawSetCachedResult_(
             self, IONUMBER(-IoNumber_asDouble(IoMessage_rawCachedResult(self))));
@@ -285,7 +285,7 @@ void IoMessage_parseName(IoMessage *self, IoLexer *lexer) {
         return;
     }
 
-    DATA(self)->name = IOREF(IOSYMBOL(IoToken_name(token)));
+    IOSET(self, DATA(self)->name, IOSYMBOL(IoToken_name(token)));
 
     IoMessage_ifPossibleCacheToken_(self, token);
     IoMessage_rawSetLineNumber_(self, IoToken_lineNumber(token));

@@ -1,17 +1,8 @@
-#define COLLECTOR_C
 #include "Collector.h"
-#undef COLLECTOR_C
 
 #include <assert.h>
 #include <time.h>
 
-#ifdef COLLECTOR_TIMER_ON
-#define BEGIN_TIMER self->clocksUsed -= clock();
-#define END_TIMER self->clocksUsed += clock();
-#else
-#define BEGIN_TIMER
-#define END_TIMER
-#endif
 
 Collector *Collector_new(void) {
     Collector *self = (Collector *)io_calloc(1, sizeof(Collector));
@@ -37,22 +28,15 @@ Collector *Collector_new(void) {
     Collector_setSafeModeOn_(self, 1);
     self->allocated = 0;
 
-    self->allocatedSweepLevel = 3000;
     self->allocatedStep = 1.1f;
     self->marksPerAlloc = 2;
 
-#ifdef COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP
     self->allocsPerSweep = 10000;
-#endif
+    self->liveAfterSweep = 0;
 
-    self->clocksUsed = 0;
+    self->timeCollections = 0;
+    self->collectSeconds = 0;
 
-#ifdef COLLECTOR_USE_REFCOUNT
-    self->rcFreeList = NULL;
-    self->rcFreeCount = 0;
-    self->rcFreeCapacity = 0;
-    self->inSweep = 0;
-#endif
 
     Collector_check(self);
 
@@ -114,11 +98,6 @@ void Collector_free(Collector *self) {
     CollectorMarker_free(self->grays);
     CollectorMarker_free(self->blacks);
     CollectorMarker_free(self->freed);
-#ifdef COLLECTOR_USE_REFCOUNT
-    if (self->rcFreeList) {
-        io_free(self->rcFreeList);
-    }
-#endif
     io_free(self);
 }
 
@@ -182,6 +161,207 @@ void Collector_removeAllRetainedValues(Collector *self) {
 
 int Collector_isPaused(Collector *self) { return (self->pauseCount != 0); }
 
+/*cdoc Collector Collector_shouldCollect_(self, least)
+Whether enough has been allocated since the last collection to start
+another: more than least, and more than there were objects alive after
+the last one. A collection marks every live object, so its cost grows
+with the live set; tying the interval to the live set keeps the cost of
+collecting per allocation about the same however much is alive, and
+lets the heap reach about twice the live set between collections. With
+a fixed interval of 10,000, a program with 300,000 objects alive marked
+all of them every 10,000 allocations and spent three quarters of its
+time doing it.
+*/
+static int Collector_shouldCollect_(Collector *self, size_t least) {
+    size_t n = (size_t)self->newMarkerCount;
+    return n > least && n > self->liveAfterSweep;
+}
+
+static double Collector_monotonicSeconds(void);
+void Collector_markGraysMax_(Collector *self, size_t max);
+void Collector_markGrays(Collector *self);
+
+static int Collector_isTiming_(Collector *self) {
+    return self->timeCollections || self->timePauses;
+}
+
+static void Collector_timed_(Collector *self, double startedAt) {
+    double took = Collector_monotonicSeconds() - startedAt;
+    if (took <= 0) return;
+    self->collectSeconds += took;
+    if (self->timePauses && took > self->longestPause) {
+        self->longestPause = took;
+    }
+}
+
+/*cdoc Collector Collector_collectAutomatically_(self)
+A whole collection the collector starts itself: one sweepPhase, which
+grays the roots again, marks everything left to mark and frees the
+rest. Collector_collect, which a program calls, makes two.
+*/
+static void Collector_collectAutomatically_(Collector *self) {
+    double startedAt =
+        Collector_isTiming_(self) ? Collector_monotonicSeconds() : 0;
+
+    self->newMarkerCount = 0;
+    Collector_sweepPhase(self);
+    if (Collector_isTiming_(self)) Collector_timed_(self, startedAt);
+}
+
+#ifdef COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP
+
+static void Collector_stepAfterPause_(Collector *self) {
+    if (Collector_shouldCollect_(self, (size_t)self->allocsPerSweep)) {
+        if (self->debugOn) {
+            printf("\n  newMarkerCount %i\n", (int)self->newMarkerCount);
+        }
+        Collector_collectAutomatically_(self);
+    }
+}
+
+#else
+
+// The least number of marks one step does. Marks are owed at
+// marksPerAlloc for each allocation; paying them in steps of this size
+// keeps the cost of starting a step small beside the marking.
+#define COLLECTOR_MARK_STEP 256
+
+// Ending a cycle: how many marks one try may make after graying the
+// running frames again, and how many tries before the cycle is ended
+// whatever is left to mark.
+#define COLLECTOR_FINISH_MARKS 4096
+#define COLLECTOR_FINISH_ATTEMPTS 16
+
+/*cdoc Collector Collector_stepAfterPause_(self)
+Incremental marking, run when the pause count drops to zero. Between
+cycles it starts one once Collector_shouldCollect_ says so, by graying
+the roots. During a cycle it marks as many objects as allocation has
+paid for since the last step.
+
+When nothing gray is left it tries to end the cycle. Objects made
+during a cycle are white, and the ones the program keeps are reached
+through its frames, which change without the write barrier; so it
+grays the running frames again and marks what they reach, up to
+COLLECTOR_FINISH_MARKS. If that finishes, sweepPhase frees the rest.
+If not, marking carries on in later steps and the next try comes when
+gray runs out again: a program building a large structure has it
+marked a step at a time, not all in the pause that ends the cycle.
+After COLLECTOR_FINISH_ATTEMPTS tries the cycle ends anyway.
+*/
+static void Collector_stepAfterPause_(Collector *self) {
+    double startedAt;
+
+    if (self->sweeping) return;
+
+    if (!self->marking) {
+        // Start when half as many objects have been made as were alive
+        // after the last cycle: marking them takes about as many
+        // allocations again at marksPerAlloc 2, so the heap peaks near
+        // twice the live set, as with marking all at once.
+        size_t n = (size_t)self->newMarkerCount;
+        if (n <= (size_t)self->allocsPerSweep || n <= self->liveAfterSweep / 2) {
+            return;
+        }
+        startedAt = Collector_isTiming_(self) ? Collector_monotonicSeconds() : 0;
+        self->marking = 1;
+        self->newMarkerCount = 0;
+        self->queuedMarks = 0;
+        if (self->rescanFunc) self->rescanFunc(self->rescanContext);
+        if (self->markBeforeSweepValue) {
+            Collector_makeGray_(self, self->markBeforeSweepValue);
+        }
+        if (Collector_isTiming_(self)) Collector_timed_(self, startedAt);
+        return;
+    }
+
+    if (self->queuedMarks < COLLECTOR_MARK_STEP) return;
+
+    startedAt = Collector_isTiming_(self) ? Collector_monotonicSeconds() : 0;
+    Collector_markGraysMax_(self, (size_t)self->queuedMarks);
+    if (CollectorMarker_colorSetIsEmpty(self->grays)) {
+        if (self->rescanFunc) self->rescanFunc(self->rescanContext);
+        Collector_markGraysMax_(self, COLLECTOR_FINISH_MARKS);
+        self->finishAttempts++;
+        if (CollectorMarker_colorSetIsEmpty(self->grays) ||
+            self->finishAttempts >= COLLECTOR_FINISH_ATTEMPTS) {
+            self->newMarkerCount = 0;
+            Collector_sweepPhase(self);
+        }
+    }
+    if (Collector_isTiming_(self)) Collector_timed_(self, startedAt);
+}
+
+#endif
+
+/*cdoc Collector Collector_allocating_(self)
+Called on each allocation made while the pause count is zero. Some
+allocations (Numbers made by IoState_numberWithDouble_) never push and
+pop a pause, so a program making only those would never reach
+Collector_stepAfterPause_. When fifty times allocsPerSweep have been
+made since the last collection, and more than were alive after it, this
+does a whole collection. It never does a marking step: an allocation is
+a riskier place than a pause ending to look at other objects.
+*/
+static void Collector_allocating_(Collector *self) {
+    if (Collector_shouldCollect_(self, (size_t)self->allocsPerSweep * 50)) {
+        Collector_collectAutomatically_(self);
+    }
+}
+
+/*cdoc Collector Collector_checkForMissedReferences_(self)
+Check mode. Called when marking is done and before the whites are
+freed, so every object still reachable should be black. Traverses each
+black object again: a white object it reaches was stored without the
+write barrier and would otherwise be freed while still in use. Each one
+is reported through missedFunc, counted in missedCount, and kept.
+*/
+static void Collector_checkForMissedReferences_(Collector *self) {
+    CollectorMarkFunc *markFunc = self->markFunc;
+
+    COLLECTMARKER_FOREACH(self->blacks, v,
+        (*markFunc)(v);
+        if (!CollectorMarker_isEmpty(self->grays)) {
+            CollectorMarker *g = self->grays->next;
+            while (g->color == COLLECTOR_GRAY) {
+                self->missedCount++;
+                if (self->missedFunc) self->missedFunc(v, g);
+                g = g->next;
+            }
+            while (!CollectorMarker_isEmpty(self->grays)) {
+                Collector_markGrays(self);
+            }
+        }
+    );
+}
+
+void Collector_setRescanFunc_(Collector *self, CollectorDoFunc *func,
+                              void *context) {
+    self->rescanFunc = func;
+    self->rescanContext = context;
+}
+
+void Collector_setMissedFunc_(Collector *self, CollectorMissedFunc *func) {
+    self->missedFunc = func;
+}
+
+int Collector_isMarking(Collector *self) { return self->marking; }
+
+void Collector_setChecking_(Collector *self, int b) {
+    self->checking = b ? 1 : 0;
+}
+
+int Collector_isChecking(Collector *self) { return self->checking; }
+
+size_t Collector_missedCount(Collector *self) { return self->missedCount; }
+
+void Collector_setTimesPauses_(Collector *self, int b) {
+    self->timePauses = b ? 1 : 0;
+}
+
+double Collector_longestPause(Collector *self) { return self->longestPause; }
+
+void Collector_resetLongestPause(Collector *self) { self->longestPause = 0; }
+
 void Collector_pushPause(Collector *self) { self->pauseCount++; }
 
 void Collector_popPause(Collector *self) {
@@ -189,25 +369,10 @@ void Collector_popPause(Collector *self) {
 
     self->pauseCount--;
 
-    // printf("collect newMarkerCount %i\n", self->newMarkerCount);
-#ifdef COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP
-    if (self->pauseCount == 0 && self->newMarkerCount > self->allocsPerSweep) {
-        // printf("collect newMarkerCount %i\n", self->newMarkerCount);
-        if (self->debugOn) {
-            printf("\n  newMarkerCount %i\n", (int)self->newMarkerCount);
-        }
-
-        self->newMarkerCount = 0;
-        Collector_collect(self);
+    if (self->pauseCount == 0) {
+        Collector_stepAfterPause_(self);
     }
-#else
-    if (self->pauseCount == 0 && self->queuedMarks > 1.0) {
-        Collector_markPhase(self);
-    }
-#endif
 }
-
-#ifdef COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP
 
 void Collector_setAllocsPerSweep_(Collector *self, int n) {
     self->allocsPerSweep = n;
@@ -215,26 +380,19 @@ void Collector_setAllocsPerSweep_(Collector *self, int n) {
 
 float Collector_allocsPerSweep(Collector *self) { return self->allocsPerSweep; }
 
-#endif
-
 // adding ------------------------------------------------
 
 CollectorMarker *Collector_newMarker(Collector *self) {
     CollectorMarker *m;
-    BEGIN_TIMER
 
     // Paths that bypass pushPause/popPause (e.g. IoState_numberWithDouble_)
     // never trigger GC via popPause, so dead objects can accumulate without
     // bound.  Collect here before allocating the new marker to bound memory
     // growth.  The 50x multiplier amortizes the O(live_set) sweep cost:
-    // ~1 sweep per 500K allocations, <40ms overhead per cycle.
-#ifdef COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP
-    if (self->pauseCount == 0 &&
-        self->newMarkerCount > self->allocsPerSweep * 50) {
-        self->newMarkerCount = 0;
-        Collector_collect(self);
+    // ~1 sweep per 500K allocations, or per live set if that is larger.
+    if (self->pauseCount == 0) {
+        Collector_allocating_(self);
     }
-#endif
 
     m = self->freed->next;
 
@@ -243,15 +401,11 @@ CollectorMarker *Collector_newMarker(Collector *self) {
         // printf("new marker\n");
     } else {
         // printf("using recycled marker\n");
-#ifdef COLLECTOR_USE_REFCOUNT
-        m->refCount = 0;
-#endif
     }
 
     self->allocated++;
 
     Collector_addValue_(self, m);
-    END_TIMER
     return m;
 }
 
@@ -259,9 +413,7 @@ void Collector_addValue_(Collector *self, void *v) {
     CollectorMarker_removeIfNeededAndInsertAfter_(v, self->whites);
 
     self->queuedMarks += self->marksPerAlloc;
-#ifdef COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP
     self->newMarkerCount++;
-#endif
 }
 
 // collection ------------------------------------------------
@@ -320,62 +472,25 @@ void Collector_initPhase(Collector *self) {
     LIST_FOREACH(self->retainedValues, i, v, Collector_makeGray_(self, v));
 }
 
-void Collector_markForTimePeriod_(Collector *self, double seconds) {
-    clock_t until = clock() + seconds * CLOCKS_PER_SEC;
-
-    for (;;) {
-        if (until < clock())
-            return;
-
-        if (CollectorMarker_colorSetIsEmpty(self->grays)) {
-            Collector_sweep(self);
-            return;
-        }
-
-        Collector_markGrays(self);
-    }
-}
-
-void Collector_markPhase(Collector *self) {
-    if (self->allocated > self->allocatedSweepLevel) {
-        Collector_sweep(self);
-    } else {
-        Collector_markGraysMax_(self, self->queuedMarks);
-    }
-
-    if (CollectorMarker_isEmpty(self->grays)) {
-        Collector_freeWhites(self);
-        // Collector_sweepPhase(self);
-    }
-}
-
-size_t Collector_sweep(Collector *self) {
-    size_t freedCount = Collector_sweepPhase(self);
-
-    /*
-    if (self->debugOn)
-    {
-            size_t freedCount2 = Collector_sweepPhase(self);
-            return freedCount + freedCount2;
-    }
-    */
-
-    return freedCount;
-}
-
 size_t Collector_sweepPhase(Collector *self) {
     size_t freedCount = 0;
 
     self->newMarkerCount = 0;
+    self->sweeping = 1;
 
     if (self->debugOn) {
         printf("Collector_sweepPhase()\n");
         // printf("  newMarkerCount %i\n", (int)self->newMarkerCount);
         printf("  allocsPerSweep %i\n", (int)self->allocsPerSweep);
         printf("  allocated %i\n", (int)self->allocated);
-        printf("  allocatedSweepLevel %i\n", (int)self->allocatedSweepLevel);
     }
 
+    // Gray again what the program changed without the write barrier
+    // since the cycle started. Between cycles nothing is black, and this
+    // only grays the roots.
+    if (self->rescanFunc) {
+        self->rescanFunc(self->rescanContext);
+    }
     if (self->markBeforeSweepValue) {
         Collector_makeGray_(self, self->markBeforeSweepValue);
     }
@@ -388,13 +503,11 @@ size_t Collector_sweepPhase(Collector *self) {
         Collector_sendWillFreeCallbacks(self);
     }
 
-#ifdef COLLECTOR_USE_REFCOUNT
-    self->inSweep = 1;
-#endif
+    if (self->checking) {
+        Collector_checkForMissedReferences_(self);
+    }
+
     freedCount = Collector_freeWhites(self);
-#ifdef COLLECTOR_USE_REFCOUNT
-    self->inSweep = 0;
-#endif
     self->sweepCount++;
     // printf("whites freed %i\n", (int)freedCount);
 
@@ -406,16 +519,33 @@ size_t Collector_sweepPhase(Collector *self) {
 
     Collector_initPhase(self);
 
-    self->allocatedSweepLevel = self->allocated * self->allocatedStep;
-    // printf("allocatedSweepLevel = %i\n", self->allocatedSweepLevel);
+    self->liveAfterSweep = self->allocated;
+    self->marking = 0;
+    self->finishAttempts = 0;
+    self->queuedMarks = 0;
+    self->sweeping = 0;
 
     return freedCount;
 }
 
+static double Collector_monotonicSeconds(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+void Collector_setTimesCollections_(Collector *self, int b) {
+    self->timeCollections = b ? 1 : 0;
+}
+
+double Collector_collectSeconds(Collector *self) {
+    return self->collectSeconds;
+}
+
 size_t Collector_collect(Collector *self) {
     size_t result;
+    double startedAt = self->timeCollections ? Collector_monotonicSeconds() : 0;
 
-    BEGIN_TIMER
     if (self->pauseCount) {
         printf("Collector warning: attempt to force collection while pause "
                "count = %i\n",
@@ -425,7 +555,10 @@ size_t Collector_collect(Collector *self) {
         // collect twice to ensure that any now unreachable blacks get collected
         result = Collector_sweepPhase(self) + Collector_sweepPhase(self);
     }
-    END_TIMER
+    if (self->timeCollections) {
+        double took = Collector_monotonicSeconds() - startedAt;
+        if (took > 0) self->collectSeconds += took;
+    }
     return result;
 }
 
@@ -442,12 +575,6 @@ size_t Collector_freeAllValues(Collector *self) {
 // helpers
 // ----------------------------------------------------------------------------
 
-void Collector_show(Collector *self) {
-    printf("black: %i\n", (int)CollectorMarker_count(self->blacks));
-    printf("gray:  %i\n", (int)CollectorMarker_count(self->grays));
-    printf("white: %i\n", (int)CollectorMarker_count(self->whites));
-}
-
 char *Collector_colorNameFor_(Collector *self, void *v) {
     if (self->whites->color == MARKER(v)->color)
         return "white";
@@ -458,31 +585,5 @@ char *Collector_colorNameFor_(Collector *self, void *v) {
     return "off-white";
 }
 
-double Collector_timeUsed(Collector *self) {
-    return (double)self->clocksUsed / (double)CLOCKS_PER_SEC;
-}
+double Collector_timeUsed(Collector *self) { return self->collectSeconds; }
 
-#ifdef COLLECTOR_USE_REFCOUNT
-
-void Collector_rcEnqueue_(Collector *self, CollectorMarker *m) {
-    if (self->rcFreeCount >= self->rcFreeCapacity) {
-        self->rcFreeCapacity = self->rcFreeCapacity ? self->rcFreeCapacity * 2 : 64;
-        self->rcFreeList = (CollectorMarker **)io_realloc(self->rcFreeList,
-            self->rcFreeCapacity * sizeof(CollectorMarker *));
-    }
-    self->rcFreeList[self->rcFreeCount++] = m;
-}
-
-void Collector_rcDrainFreeList_(Collector *self) {
-    while (self->rcFreeCount > 0) {
-        CollectorMarker *m = self->rcFreeList[--self->rcFreeCount];
-        if (m->refCount != 0) continue;
-        if (m->color == self->freed->color) continue;
-        if (m->color != self->whites->color) continue;
-        if (self->freeFunc) self->freeFunc(m);
-        Collector_makeFree_(self, m);
-        self->allocated--;
-    }
-}
-
-#endif

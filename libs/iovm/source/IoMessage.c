@@ -43,9 +43,7 @@ build and rewrite trees without running the perform machinery.
 */
 
 #include "IoObject.h"
-#define IOMESSAGE_C
 #include "IoMessage.h"
-#undef IOMESSAGE_C
 #include "IoSeq.h"
 #include "IoMap.h"
 #include "IoNumber.h"
@@ -181,6 +179,7 @@ IoMessage *IoMessage_proto(void *state) {
 
     IoObject_tag_(self, IoMessage_newTag(state));
     d->args = List_new();
+    // no barrier: made inside the pause of IoMessage_new, before any marking step
     d->name = IOSYMBOL("[unnamed]");
     d->label = IOSYMBOL("[unlabeled]");
     // d->charNumber = -1;
@@ -240,7 +239,7 @@ void IoMessage_copy_(IoMessage *self, IoMessage *other) {
         List_removeAll(l1);
 
         for (i = 0; i < max; i++) {
-            List_append_(l1, IOREF(List_rawAt_(l2, i)));
+            List_append_(l1, IOREF(self, List_rawAt_(l2, i)));
         }
     }
 
@@ -275,8 +274,9 @@ IoMessage *IoMessage_deepCopyOf_(IoMessage *self) {
     /*printf("deep copying: %s\n",
      * UArray_asCString(IoMessage_description(self)));*/
     for (i = 0; i < IoMessage_argCount(self); i++) {
-        List_append_(DATA(child)->args, IOREF(IoMessage_deepCopyOf_(
-                                            LIST_AT_(DATA(self)->args, i))));
+        List_append_(DATA(child)->args,
+                     IoObject_addingRef_(child, IoMessage_deepCopyOf_(
+                                     LIST_AT_(DATA(self)->args, i))));
     }
 
     IoMessage_rawSetName_(child, DATA(self)->name);
@@ -390,14 +390,14 @@ alive across collections. Reading back via DATA()->cachedResult is
 the fast-path the evaluator checks before running the normal perform.
 */
 void IoMessage_rawSetCachedResult_(IoMessage *self, IoObject *v) {
-    DATA(self)->cachedResult = v ? IOREF(v) : NULL;
+    DATA(self)->cachedResult = v ? IOREF(self, v) : NULL;
 }
 
 /*cdoc Message IoMessage_rawSetName_(self, v)
 Installs the message's name symbol with IOREF retention.
 */
 void IoMessage_rawSetName_(IoMessage *self, IoObject *v) {
-    DATA(self)->name = v ? IOREF(v) : NULL;
+    DATA(self)->name = v ? IOREF(self, v) : NULL;
     // The lookup cache is for the old name
     DATA(self)->inlineCacheProto = NULL;
     DATA(self)->localsMissVersion = 0;
@@ -408,7 +408,7 @@ Installs the source label symbol with IOREF retention. Paired with
 IoMessage_label_ which also recurses into children.
 */
 void IoMessage_rawSetLabel_(IoMessage *self, IoObject *v) {
-    DATA(self)->label = v ? IOREF(v) : NULL;
+    DATA(self)->label = v ? IOREF(self, v) : NULL;
 }
 
 /*cdoc Message IoMessage_label_(self, ioSymbol)
@@ -446,9 +446,12 @@ List *IoMessage_rawArgList(IoMessage *self) { return DATA(self)->args; }
 
 /*cdoc Message IoMessage_isNotCached(self)
 Predicate: true if `self` has no cached result — i.e. evaluating it
-will hit the normal slot-lookup path.
+will hit the normal slot-lookup path. A ListDetectCallback, so its type
+is exactly that one: in WebAssembly a call through a pointer to a
+function of another type traps.
 */
-unsigned char IoMessage_isNotCached(IoMessage *self) {
+static int IoMessage_isNotCached(void *message) {
+    IoMessage *self = (IoMessage *)message;
     return !(DATA(self)->cachedResult);
 }
 
@@ -461,7 +464,7 @@ constant.
 unsigned char IoMessage_needsEvaluation(IoMessage *self) {
     List *args = DATA(self)->args;
     int a =
-        List_detect_(args, (ListDetectCallback *)IoMessage_isNotCached) != NULL;
+        List_detect_(args, IoMessage_isNotCached) != NULL;
 
     if (a) {
         return 1;
@@ -513,7 +516,7 @@ void IoMessage_setCachedArg_toInt_(IoMessage *self, int n, int anInt) {
     IoMessage *arg = NULL;
 
     while (!(arg = List_at_(DATA(self)->args, n))) {
-        List_append_(DATA(self)->args, IOREF(IoMessage_new(IOSTATE)));
+        List_append_(DATA(self)->args, IOREF(self, IoMessage_new(IOSTATE)));
     }
 
     IoMessage_rawSetCachedResult_(arg, IONUMBER(anInt));
@@ -1071,11 +1074,11 @@ so parent-lookup stays consistent. Called from the parser and
 opShuffler to splice chain nodes without running perform.
 */
 void IoMessage_rawSetNext_(IoMessage *self, IoMessage *m) {
-    DATA(self)->next = m ? IOREF(m) : NULL;
+    DATA(self)->next = m ? IOREF(self, m) : NULL;
 
 #ifdef IOMESSAGE_HASPREV
     if (m) {
-        DATA(m)->previous = self;
+        DATA(m)->previous = self; // no barrier: previous is not marked
     }
 #endif
 }
@@ -1221,10 +1224,10 @@ the reverse-chain feature is disabled at compile time.
 */
 void IoMessage_rawSetPrevious(IoMessage *self, IoMessage *m) {
 #ifdef IOMESSAGE_HASPREV
-    DATA(self)->previous = m ? IOREF(m) : NULL;
+    DATA(self)->previous = m ? IOREF(self, m) : NULL;
 
     if (m) {
-        DATA(m)->next = self;
+        IOSET(m, DATA(m)->next, self);
     }
 #endif
 }
@@ -1278,7 +1281,7 @@ IO_METHOD(IoMessage, setArguments) {
 
     LIST_FOREACH(
         newArgs, i, argMessage,
-        List_append_(DATA(self)->args, IOREF((IoMessage *)argMessage)););
+        List_append_(DATA(self)->args, IOREF(self, (IoMessage *)argMessage)););
 
     return self;
 }
@@ -1439,7 +1442,7 @@ every tree builder (parser, opShuffler, C extensions) ultimately
 calls through.
 */
 void IoMessage_addArg_(IoMessage *self, IoMessage *m) {
-    List_append_(DATA(self)->args, IOREF(m));
+    List_append_(DATA(self)->args, IOREF(self, m));
 }
 
 // -------------------------------

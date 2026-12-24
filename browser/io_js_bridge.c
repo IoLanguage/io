@@ -178,6 +178,13 @@ static int ioHandles_grow(void) {
 }
 
 static int ioHandles_register(IoObject *obj) {
+	// The table is marked as part of the main coroutine, which a cycle of
+	// incremental marking may have traversed already: tell the collector
+	// that coroutine now refers to obj.
+	{
+		IoState *state = (IoState *)IoObject_tag(obj)->state;
+		IoObject_addingRef_(state->mainCoroutine, obj);
+	}
 	// Linear scan for free slot (starting from hint)
 	for (int i = 0; i < ioHandles_capacity; i++) {
 		int idx = (ioHandles_next + i) % ioHandles_capacity;

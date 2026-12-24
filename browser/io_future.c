@@ -41,7 +41,7 @@ static const char *protoId = "Future";
 static IoObject *IoFuture_rawClone(IoObject *proto) {
 	IoObject *self = IoObject_rawClonePrimitive(proto);
 	IoObject_tag_(self, IoObject_tag(proto));
-	IoFutureData *data = calloc(1, sizeof(IoFutureData));
+	IoFutureData *data = io_calloc(1, sizeof(IoFutureData));
 	IoObject_setDataPointer_(self, data);
 	return self;
 }
@@ -51,7 +51,7 @@ static void IoFuture_free(IoObject *self) {
 	if (!data) return;
 	// The Future owns its Promise's JS handle
 	IoJSBridge_releaseJsHandle(data->promiseHandle);
-	free(data);
+	io_free(data);
 }
 
 static void IoFuture_mark(IoObject *self) {
@@ -154,7 +154,7 @@ IO_METHOD(IoObject, Future_label) {
 IO_METHOD(IoObject, Future_setLabel) {
 	IoObject *label = IoMessage_locals_valueArgAt_(m, locals, 0);
 	if (IOSTATE->errorRaised) return IONIL(self);
-	DATA(self)->label = label;
+	IOSET(self, DATA(self)->label, label);
 	return self;
 }
 
@@ -220,7 +220,7 @@ void IoFuture_resolve(IoObject *self, IoObject *value) {
 	IoFutureData *data = DATA(self);
 	if (data->state != FUTURE_PENDING) return;
 	data->state = FUTURE_RESOLVED;
-	data->value = value;
+	IOSET(self, data->value, value);
 	IoFuture_wakeWaiters(self);
 }
 
@@ -228,7 +228,7 @@ void IoFuture_reject(IoObject *self, IoObject *error) {
 	IoFutureData *data = DATA(self);
 	if (data->state != FUTURE_PENDING) return;
 	data->state = FUTURE_REJECTED;
-	data->value = error;
+	IOSET(self, data->value, error);
 	IoFuture_wakeWaiters(self);
 }
 
@@ -263,7 +263,7 @@ IoObject *IoFuture_proto(void *state) {
 
 	IoObject *self = IoObject_new(state);
 	IoObject_tag_(self, IoFuture_newTag(state));
-	IoFutureData *data = calloc(1, sizeof(IoFutureData));
+	IoFutureData *data = io_calloc(1, sizeof(IoFutureData));
 	IoObject_setDataPointer_(self, data);
 	IoState_registerProtoWithId_((IoState *)state, self, protoId);
 	IoObject_addMethodTable_(self, methodTable);

@@ -13,7 +13,8 @@
 #include "Common.h"
 #include <stddef.h>
 #include "IoVMApi.h"
-#include "PortableStdint.h"
+#include <stdint.h>
+#include <inttypes.h>
 
 /*
 #define BASEKIT_API

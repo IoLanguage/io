@@ -108,6 +108,12 @@ typedef struct IoEvalFrameData {
     int isNestedEvalRoot;        // True if this is a nested eval boundary
     uintptr_t retainPoolMark;    // Retain pool mark for block activation (0 if none)
 
+    // Profiler: seconds charged to this block activation and to the ones
+    // it called, and what that was when the block now running in the frame
+    // began (a tail call puts another block in the same frame).
+    double profAccum;
+    double profBlockStart;
+
     // Retain stack height when this frame's loop (while, loop, for, foreach)
     // started, plus one (0 if none), and the stack it was taken on. Each
     // iteration trims the stack back to it, so values a loop body creates

@@ -32,9 +32,6 @@ IO_METHOD(IoObject, platformVersion);
 IO_METHOD(IoObject, sleep);
 IO_METHOD(IoObject, activeCpus);
 
-IO_METHOD(IoObject, maxRecycledObjects);
-IO_METHOD(IoObject, setMaxRecycledObjects);
-IO_METHOD(IoObject, recycledObjectCount);
 
 IO_METHOD(IoObject, symbols);
 IO_METHOD(IoObject, setLobby);

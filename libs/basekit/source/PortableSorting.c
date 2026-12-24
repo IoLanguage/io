@@ -21,9 +21,9 @@ void portable_qsort_r(void *base, size_t size, size_t width, void *context,
         s.width = width;
         s.context = context;
         s.compare = compare;
-        s.swapSpace = malloc(width);
+        s.swapSpace = io_malloc(width);
         Sorter_quickSort(&s, 0, size - 1);
-        free(s.swapSpace);
+        io_free(s.swapSpace);
     }
 }
 

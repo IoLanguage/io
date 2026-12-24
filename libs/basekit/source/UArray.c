@@ -404,7 +404,7 @@ void UArray_setData_type_size_copy_(UArray *self, void *data, CTYPE type,
         self->data[sizeInBytes] = 0x0;
     } else {
         if (self->data)
-            free(self->data);
+            io_free(self->data);
         self->data = data;
     }
 }
@@ -672,7 +672,7 @@ void UArray_leave_thenRemove_(UArray *self, size_t itemsToLeave,
             size_t chunkCount = UArray_size(self) / period;
             size_t newItemCount =
                 chunkCount * itemsToLeave + tailChunkSizeInBytes / itemSize;
-            uint8_t *newData = malloc(newItemCount * itemSize);
+            uint8_t *newData = io_malloc(newItemCount * itemSize);
 
             {
                 size_t chunkPos;

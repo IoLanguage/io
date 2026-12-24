@@ -1,6 +1,4 @@
-#define COLLECTORMARKER_C
 #include "CollectorMarker.h"
-#undef COLLECTORMARKER_C
 
 #include <assert.h>
 

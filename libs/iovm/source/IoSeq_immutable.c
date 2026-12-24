@@ -1594,16 +1594,16 @@ static char to_hex(char code) {
 }
 
 /*cdoc Sequence url_encode(str, isPercentEncoded)
-Returns a freshly malloc'd URL-encoded copy of str. Unreserved
+Returns a freshly io_malloc'd URL-encoded copy of str. Unreserved
 characters (alphanumerics plus - _ . ~) pass through; space becomes
 '+' only for the non-percent-encoded form-encoding mode; everything
 else is emitted as %NN. Caller owns the buffer and must free it.
 */
 /* Returns a url-encoded version of str */
-/* IMPORTANT: be sure to free() the returned string after use */
+/* IMPORTANT: be sure to io_free() the returned string after use */
 static char *url_encode(const char *str, int isPercentEncoded) {
     const char *pstr = str;
-    char *buf = (char *)malloc(strlen(str) * 3 + 1);
+    char *buf = (char *)io_malloc(strlen(str) * 3 + 1);
     char *pbuf = buf;
 
     while (*pstr) {
@@ -1625,16 +1625,16 @@ static char *url_encode(const char *str, int isPercentEncoded) {
 }
 
 /*cdoc Sequence url_decode(str, isPercentEncoded)
-Returns a freshly malloc'd URL-decoded copy of str. Reverses
+Returns a freshly io_malloc'd URL-decoded copy of str. Reverses
 url_encode: '+' becomes space only in form-encoding mode, %NN
 sequences become the single byte, everything else passes through.
 Caller owns the buffer and must free it.
 */
 /* Returns a url-decoded version of str */
-/* IMPORTANT: be sure to free() the returned string after use */
+/* IMPORTANT: be sure to io_free() the returned string after use */
 static char *url_decode(const char *str, int isPercentEncoded) {
     const char *pstr = str;
-    char *buf = (char *)malloc(strlen(str) + 1);
+    char *buf = (char *)io_malloc(strlen(str) + 1);
     char *pbuf = buf;
 
     while (*pstr) {
@@ -1661,7 +1661,7 @@ IO_METHOD(IoSeq, percentEncoded) {
     */
     char *s = url_encode((const char *)UArray_bytes(DATA(self)), 1);
     IoObject *result = IOSYMBOL(s);
-    free(s);
+    io_free(s);
     return result;
 }
 
@@ -1671,7 +1671,7 @@ IO_METHOD(IoSeq, percentDecoded) {
     */
     char *s = url_decode((const char *)UArray_bytes(DATA(self)), 1);
     IoObject *result = IOSYMBOL(s);
-    free(s);
+    io_free(s);
     return result;
 }
 
@@ -1683,7 +1683,7 @@ IO_METHOD(IoSeq, urlEncoded) {
     */
     char *s = url_encode((const char *)UArray_bytes(DATA(self)), 0);
     IoObject *result = IOSYMBOL(s);
-    free(s);
+    io_free(s);
     return result;
 }
 
@@ -1693,7 +1693,7 @@ IO_METHOD(IoSeq, urlDecoded) {
     */
     char *s = url_decode((const char *)UArray_bytes(DATA(self)), 0);
     IoObject *result = IOSYMBOL(s);
-    free(s);
+    io_free(s);
     return result;
 }
 

@@ -49,6 +49,7 @@ function would otherwise dereference garbage.
 */
 void IoCall_initSlots(IoCall *self) {
     IoObject *ioNil = IOSTATE->ioNil;
+    // no barrier: nil is a root
     DATA(self)->sender = ioNil;
     DATA(self)->message = ioNil;
     DATA(self)->slotContext = ioNil;
@@ -56,6 +57,12 @@ void IoCall_initSlots(IoCall *self) {
     DATA(self)->activated = ioNil;
     DATA(self)->coroutine = ioNil;
     DATA(self)->stopStatus = MESSAGE_STOP_STATUS_NORMAL;
+    DATA(self)->senderMadeTailCall = 0;
+    // The eval loop reuses a method's Call when the method returns, unless
+    // a reference to it was stored somewhere: IoObject_addingRef_ records
+    // that for objects with this flag.
+    IoObject_isCall_(self, 1);
+    IoObject_localsEscaped_(self, 0);
 }
 
 /*cdoc Call IoCall_proto(state)
@@ -130,6 +137,7 @@ IoCall *IoCall_with(void *state, IoObject *sender, IoObject *target,
                     IoObject *activated, IoObject *coroutine) {
     IoCall *self = IoCall_new(state);
 
+    // no barrier: self is regrayed once filled, below
     DATA(self)->sender = sender;
     DATA(self)->target = target;
     DATA(self)->message = message;
@@ -137,6 +145,9 @@ IoCall *IoCall_with(void *state, IoObject *sender, IoObject *target,
     DATA(self)->activated = activated;
     DATA(self)->coroutine = coroutine;
     DATA(self)->stopStatus = MESSAGE_STOP_STATUS_NORMAL;
+    // Set without the write barrier, and making self may have run a
+    // step of incremental marking that traversed it
+    Collector_regrayIfMarking_(IOCOLLECTOR, self);
     return self;
 }
 

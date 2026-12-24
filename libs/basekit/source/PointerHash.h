@@ -12,7 +12,8 @@
 
 #include "Common.h"
 #include <stddef.h>
-#include "PortableStdint.h"
+#include <stdint.h>
+#include <inttypes.h>
 
 #ifdef __cplusplus
 extern "C" {

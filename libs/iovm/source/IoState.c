@@ -21,7 +21,6 @@ must leave un-pre-evaluated (if/while/for/callcc/method/block/do/foreach/
 
 #define IOSTATE_C 1
 #include "IoState.h"
-#undef IOSTATE_C
 
 #include "IoObject.h"
 #include "IoCall.h"
@@ -149,15 +148,21 @@ void IoState_new_atAddress(void *address) {
     IoState_pushCollectorPause(self);
 
     Collector_setMarkFunc_(self->collector, (CollectorMarkFunc *)IoObject_mark);
-    Collector_setWillFreeFunc_(self->collector,
-                               (CollectorWillFreeFunc *)IoObject_willFree);
     Collector_setFreeFunc_(self->collector, (CollectorFreeFunc *)IoObject_free);
+    Collector_setRescanFunc_(self->collector, IoState_collectorRescan_, self);
+    Collector_setMissedFunc_(self->collector, IoState_collectorMissed_);
+    // Check mode from the start, so that it covers loading the standard
+    // library too: IO_COLLECTOR_CHECK=1 (see Collector setChecking).
+    {
+        const char *check = getenv("IO_COLLECTOR_CHECK");
+        if (check && *check && *check != '0') {
+            Collector_setChecking_(self->collector, 1);
+        }
+    }
 
     self->mainArgs = MainArgs_new();
     self->primitives = PointerHash_new();
 
-    self->recycledObjects = List_new();
-    self->maxRecycledObjects = IOSTATE_DEFAULT_MAX_RECYCLED_OBJECTS;
 
     // Sandbox
 
@@ -310,7 +315,7 @@ void IoState_new_atAddress(void *address) {
         IoObject_setSlot_to_(core, SIOSYMBOL("Locals"), self->localsProto);
 
         self->stopStatus = MESSAGE_STOP_STATUS_NORMAL;
-        self->returnValue = self->ioNil;
+        self->returnValue = self->ioNil; // no barrier: state is not an object
 
         // Initialize iterative evaluation frame stack
         self->currentFrame = NULL;
@@ -649,8 +654,8 @@ List *IoState_tagList(IoState *self) // caller must io_free returned List
 /*cdoc State IoState_done(self)
 Tears down a VM: snapshot the tag list first (IoObject_free does not
 release tags), force the collector to free everything, then free the
-tags, primitives hash, symbol table, recycled-object and cached-number
-lists, random generator, and argv. Must be called from the main
+tags, primitives hash, symbol table, the Number data free list, the cached-number
+list, random generator, and argv. Must be called from the main
 coroutine with no live Io code running.
 */
 void IoState_done(IoState *self) {
@@ -659,11 +664,18 @@ void IoState_done(IoState *self) {
     List *tags = IoState_tagList(
         self); // need to get the tags before we io_free the protos
 
-    self->maxRecycledObjects = 0;
-
     Collector_freeAllValues(
         self->collector); // io_free all objects known to the collector
     Collector_free(self->collector);
+
+    // Freeing the Numbers above put up to NUMBER_DATA_POOL_MAX of their
+    // data blocks on the free list for reuse
+    while (self->numberDataFreeList) {
+        IoObjectData *data = (IoObjectData *)self->numberDataFreeList;
+        self->numberDataFreeList = data->data.ptr;
+        io_free(data);
+    }
+    self->numberDataFreeListSize = 0;
 
     List_do_(tags, (ListDoCallback *)IoTag_free);
     List_free(tags);
@@ -671,10 +683,6 @@ void IoState_done(IoState *self) {
     PointerHash_free(self->primitives);
     CHash_free(self->symbols);
 
-    LIST_DO_(self->recycledObjects,
-             IoObject_dealloc); // this does not work now that objects and marks
-                                // are separate
-    List_free(self->recycledObjects);
     List_free(self->cachedNumbers);
 
     RandomGen_free(self->randomGen);

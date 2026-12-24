@@ -51,9 +51,9 @@
                 {"name": "setGmtOffset", "description": "Set the number of minutes west of GMT for this Date's zone"},
                 {"name": "setHour", "signature": "(aNumber)", "description": "Sets the hour of the receiver. Returns self."},
                 {"name": "setMinute", "signature": "(aNumber)", "description": "Sets the minute of the receiver. Returns self."},
-                {"name": "setMonth", "signature": "(aNumber)", "description": "Sets the month(1-12) of the receiver. Returns self."},
+                {"name": "setMonth", "signature": "(aNumber)", "description": "Sets the month(1-12) of the receiver. Returns self.\n    If the receiver's day doesn't exist in that month, the day becomes the\n    month's last day (January 31 becomes February 28 or 29)."},
                 {"name": "setSecond", "signature": "(aNumber)", "description": "Sets the second of the receiver. Returns self."},
-                {"name": "setYear", "signature": "(aNumber)", "description": "Sets the year of the receiver."},
+                {"name": "setYear", "signature": "(aNumber)", "description": "Sets the year of the receiver. February 29 becomes February 28 if\n    that year is not a leap year."},
                 {"name": "today", "description": "Set the receiver to the current date, no time information\n\tis included. See `now' for the current date and time."},
                 {"name": "year", "description": "Returns a number containing the year of the receiver."},
                 {"name": "zone", "description": "Returns a string containing the system's time zone code."}

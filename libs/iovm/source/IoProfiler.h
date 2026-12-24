@@ -12,6 +12,7 @@ extern "C" {
 #endif
 
 IoObject *IoProfiler_proto(void *state);
+double IoProfiler_now(void);
 
 #ifdef __cplusplus
 }

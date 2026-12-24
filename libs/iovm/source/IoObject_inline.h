@@ -2,11 +2,7 @@
 // metadoc Object copyright Steve Dekorte 2002
 // metadoc Object license BSD revised
 
-#ifdef IOOBJECT_C
-#define IO_IN_C_FILE
-#endif
 #include "Common_inline.h"
-#ifdef IO_DECLARE_INLINES
 
 #include "IoVMApi.h"
 #include "IoState.h"
@@ -215,19 +211,13 @@ IOINLINE void IoObject_freeIfUnreferenced(IoObject *self) {
 }
 
 IOINLINE IoObject *IoObject_addingRef_(IoObject *self, IoObject *ref) {
-#ifdef IO_BLOCK_LOCALS_RECYCLING
-    // printf("IoObject_addingRef_\n");
-    if (IoObject_isLocals(self)) {
-        // printf("IoObject_isReferenced_\n");
-        IoObject_isReferenced_(ref, 1);
-    }
-#endif
 
-    // A block's locals object is recycled when its frame returns (see the
-    // RETURN handler in IoState_iterative.c). Once a reference to one is
-    // stored anywhere (a slot, a list, a block's scope, a coroutine's
-    // runLocals) it can outlive that frame, so mark it as not recyclable.
-    if (ref && IoObject_isLocals(ref)) {
+    // A block's locals object and its Call are recycled when its frame
+    // returns (see the RETURN handler in IoState_iterative.c). Once a
+    // reference to one is stored anywhere (a slot, a list, a block's scope,
+    // a coroutine's runLocals) it can outlive that frame, so mark it as not
+    // recyclable.
+    if (ref && (IoObject_isLocals(ref) || IoObject_isCall(ref))) {
         IoObject_localsEscaped_(ref, 1);
     }
 
@@ -256,10 +246,13 @@ IOINLINE void IoObject_lookupChanged(IoObject *self) {
 
 // Writes straight into self's slot table (which is `slots`), for code that
 // has the table in hand. Everything that sets a slot ends up here or in
-// IoObject_inlineSetSlot_to_, which calls it.
+// IoObject_inlineSetSlot_to_, which calls it, so the write barrier is
+// here: self may already have been traversed by incremental marking.
 IOINLINE void IoObject_slots_at_put_(IoObject *self, PHash *slots, void *k,
                                      void *v) {
     unsigned int count = PHash_count(slots);
+    Collector_barrier_(IOCOLLECTOR, self, k);
+    Collector_barrier_(IOCOLLECTOR, self, v);
     PHash_at_put_(slots, k, v);
     if (IoObject_isProto(self) && PHash_count(slots) != count) {
         IoObject_lookupChanged(self); // a new slot on a proto
@@ -270,21 +263,10 @@ IOINLINE void IoObject_inlineSetSlot_to_(IoObject *self, IoSymbol *slotName,
                                          IoObject *value) {
     IoObject_createSlotsIfNeeded(self);
 
-#ifdef COLLECTOR_USE_REFCOUNT
-    IoObject *oldValue = (IoObject *)PHash_at_(IoObject_slots(self), slotName);
-#endif
 
-    IoObject_slots_at_put_(self, IoObject_slots(self), IOREF(slotName),
-                           IOREF(value));
+    IoObject_slots_at_put_(self, IoObject_slots(self), IOREF(self, slotName),
+                           IOREF(self, value));
 
-#ifdef COLLECTOR_USE_REFCOUNT
-    if (oldValue && oldValue != value) {
-        Collector_value_removingRefTo_(IOCOLLECTOR, oldValue);
-        // Don't drain here — the caller may still be using 'self' and
-        // draining could free objects unsafely. The for-loop fast paths
-        // drain explicitly where it's safe.
-    }
-#endif
 
     IoObject_isDirty_(self, 1);
 }
@@ -480,5 +462,3 @@ IOINLINE IO_METHOD(IoObject, perform) {
     return IoObject_forward(self, locals, m);
 }
 
-#undef IO_IN_C_FILE
-#endif

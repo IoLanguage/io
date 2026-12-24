@@ -16,9 +16,7 @@ IoObject_isSymbol; rawClone short-circuits on them (returning the
 original) so every "clone" of a Symbol is the same interned object.
 */
 
-#define IOSEQ_C
 #include "IoSeq.h"
-#undef IOSEQ_C
 #include "IoSeq_mutable.h"
 #include "IoSeq_immutable.h"
 #include "IoState.h"

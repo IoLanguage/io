@@ -60,12 +60,12 @@ void Allocator_resetMaxAllocatedBytes(Allocator *self)
 
 void Allocator_show(Allocator *self)
 {
-        printf("allocs              %i\n", self->allocs);
-        printf("reallocs            %i\n", self->reallocs);
-        printf("frees               %i\n", self->frees);
-        printf("allocsMinusfrees    %i\n", self->allocs - self->frees);
-        printf("allocatedBytes      %i\n", self->allocatedBytes);
-        printf("maxAllocatedBytes   %i\n", self->maxAllocatedBytes);
+        printf("allocs              %ld\n", self->allocs);
+        printf("reallocs            %ld\n", self->reallocs);
+        printf("frees               %ld\n", self->frees);
+        printf("allocsMinusfrees    %ld\n", self->allocs - self->frees);
+        printf("allocatedBytes      %ld\n", self->allocatedBytes);
+        printf("maxAllocatedBytes   %ld\n", self->maxAllocatedBytes);
         //printf("allocs  %i  bytes   %i\n", self->allocs,
 self->allocatedBytes);
 }
@@ -90,9 +90,12 @@ struct MemoryBlock {
     int line;
     MemoryBlock *next;
     MemoryBlock *prev;
-    char padding[40 - (sizeof(size_t) + sizeof(size_t) + sizeof(char *) +
+    char padding[48 - (sizeof(size_t) + sizeof(size_t) + sizeof(char *) +
                        sizeof(int) + sizeof(void *) + sizeof(void *))];
 };
+
+// The block's data follows the header, and must be as aligned as malloc's
+_Static_assert(sizeof(MemoryBlock) % 16 == 0, "MemoryBlock header alignment");
 
 MemoryBlock *PtrToMemoryBlock(void *ptr) {
     return (MemoryBlock *)(((char *)ptr) - sizeof(MemoryBlock));
@@ -129,6 +132,8 @@ void MemoryBlock_insertAfter_(MemoryBlock *self, MemoryBlock *other) {
 MemoryBlock *MemoryBlock_newWithSize_file_line_(size_t size, char *file,
                                                 int line) {
     MemoryBlock *self = calloc(1, sizeof(MemoryBlock) + size);
+    if (!self)
+        io_outOfMemory_(size);
     self->size = size;
     self->allocNum = allocs;
     self->file = file;
@@ -149,6 +154,8 @@ MemoryBlock *MemoryBlock_reallocToSize_(MemoryBlock *self, size_t size) {
     allocatedBytes += size;
     reallocs++;
     self = realloc(self, sizeof(MemoryBlock) + size);
+    if (!self)
+        io_outOfMemory_(size);
     self->size = size;
     MemoryBlock_insertAfter_(self, prev);
     return self;
@@ -170,7 +177,7 @@ void MemoryBlock_show(MemoryBlock *self) {
     // printf("\tsize %i\n", self->size);
     // printf("\tfile %s\n", file);
     // printf("\tline %i\n", self->line);
-    printf("\t%i %p %s:%i\t\t%i bytes\n", self->allocNum,
+    printf("\t%zu %p %s:%i\t\t%zu bytes\n", self->allocNum,
            MemoryBlockToPtr(self), file, self->line, self->size);
 }
 
@@ -195,18 +202,21 @@ void *io_real_realloc(void *ptr, size_t size, char *file, int line) {
     return io_real_malloc(size, file, line);
 }
 
-void io_free(void *ptr) { MemoryBlock_free(PtrToMemoryBlock(ptr)); }
+void io_free(void *ptr) {
+    if (ptr)
+        MemoryBlock_free(PtrToMemoryBlock(ptr));
+}
 
 // --------------------------------------------------------------------------
 
 void io_show_mem(char *s) {
     printf("\n--- %s ---\n", s ? s : "");
-    printf("allocs              %i\n", allocs);
-    printf("reallocs            %i\n", reallocs);
-    printf("frees               %i\n", frees);
-    printf("allocsMinusfrees    %i\n", allocs - frees);
-    printf("allocatedBytes      %i\n", allocatedBytes);
-    printf("maxAllocatedBytes   %i\n", maxAllocatedBytes);
+    printf("allocs              %ld\n", allocs);
+    printf("reallocs            %ld\n", reallocs);
+    printf("frees               %ld\n", frees);
+    printf("allocsMinusfrees    %ld\n", allocs - frees);
+    printf("allocatedBytes      %ld\n", allocatedBytes);
+    printf("maxAllocatedBytes   %ld\n", maxAllocatedBytes);
     // printf("allocs  %i  bytes   %i\n", allocs, allocatedBytes);
     // printf("\n");
 }
@@ -238,26 +248,19 @@ void io_showUnfreed(void) {
 
 #endif
 
+_Noreturn void io_outOfMemory_(size_t size) {
+    fprintf(stderr, "Io: out of memory (%zu bytes requested)\n", size);
+    abort();
+}
+
+
 void *cpalloc(const void *p, size_t size) {
     void *n = io_malloc(size);
     if (p)
         memcpy(n, p, size);
+    else
+        memset(n, 0, size);
     return n;
-}
-
-void *io_freerealloc(void *p, size_t size) {
-    return realloc(p, size);
-    /*
-    void *n = io_malloc(size);
-
-    if (p != NULL)
-    {
-            memcpy(n, p, size);
-            free(p);
-    }
-
-    return n;
-    */
 }
 
 int io_isBigEndian(void) {

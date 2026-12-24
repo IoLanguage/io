@@ -6,11 +6,7 @@
  all stack items above it are popped as well
  */
 
-#ifdef STACK_C
-#define IO_IN_C_FILE
-#endif
 #include "Common_inline.h"
-#ifdef IO_DECLARE_INLINES
 
 IOINLINE void Stack_do_(const Stack *self, StackDoCallback *callback) {
     void **itemP = self->top;
@@ -80,10 +76,6 @@ IOINLINE void *Stack_pop(Stack *self) {
     void *top = *(self->top);
 
     if (self->items != self->top) {
-#ifdef STACK_POP_CALLBACK
-        if (self->popCallback)
-            self->popCallback(*(self->top));
-#endif
         self->top--;
     }
 
@@ -91,10 +83,6 @@ IOINLINE void *Stack_pop(Stack *self) {
 }
 
 IOINLINE void Stack_popMark(Stack *self) {
-#ifdef STACK_POP_CALLBACK
-    if (self->popCallback)
-        Stack_doUntilMark_(self, self->popCallback);
-#endif
 
     self->top = self->items + self->lastMark - 1;
 
@@ -128,5 +116,3 @@ IOINLINE void *Stack_at_(const Stack *self, int i) {
     return self->items[i + 1];
 }
 
-#undef IO_IN_C_FILE
-#endif

@@ -8,7 +8,6 @@
 #include "Common.h"
 #include "List.h"
 
-// #define COLLECTOR_USE_REFCOUNT 1
 
 #ifdef __cplusplus
 extern "C" {
@@ -20,11 +19,7 @@ typedef void(CollectorDoFunc)(void *);
 
 typedef struct CollectorMarker CollectorMarker;
 
-#ifdef COLLECTOR_USE_REFCOUNT
-#define COLLECTOR_REFCOUNT_FIELD unsigned int refCount;
-#else
 #define COLLECTOR_REFCOUNT_FIELD
-#endif
 
 #define CollectorMarkerSansPointer                                             \
     CollectorMarker *prev;                                                     \

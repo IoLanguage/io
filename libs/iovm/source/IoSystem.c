@@ -47,9 +47,6 @@ IoObject *IoSystem_proto(void *state) {
         {"platformVersion", IoObject_platformVersion},
         {"sleep", IoObject_sleep},
         {"activeCpus", IoObject_activeCpus},
-        {"recycledObjectCount", IoObject_recycledObjectCount},
-        {"maxRecycledObjects", IoObject_maxRecycledObjects},
-        {"setMaxRecycledObjects", IoObject_setMaxRecycledObjects},
         {"symbols", IoObject_symbols},
         {"setLobby", IoObject_setLobby},
         {"thisProcessPid", IoObject_thisProcessPid},
@@ -223,7 +220,7 @@ IO_METHOD(IoObject, activeCpus) {
     return IONUMBER(1);
 }
 
-#include "PortableUsleep.h"
+#include <unistd.h>
 
 /*cdoc System IoObject_sleep(self, locals, m)
 Blocks the current thread for the requested number of seconds by
@@ -243,39 +240,15 @@ IO_METHOD(IoObject, sleep) {
     double seconds = IoMessage_locals_doubleArgAt_(m, locals, 0);
     if (IOSTATE->errorRaised) return IONIL(self);
     unsigned int microseconds = (seconds * 1000000);
+    // Profiler: time asleep is no method's time
+    if (IOSTATE->profilerOn) IoState_profilerCharge_(IOSTATE, IOSTATE->currentFrame);
     while (microseconds > 999999) {
         usleep(999999);
         microseconds -= 999999;
     }
     usleep(microseconds);
+    if (IOSTATE->profilerOn) IoState_profilerSkip_(IOSTATE);
     return self;
-}
-
-IO_METHOD(IoObject, maxRecycledObjects) {
-    /*doc System maxRecycledObjects
-    Returns the max number of recycled objects used.
-    */
-
-    return IONUMBER(IOSTATE->maxRecycledObjects);
-}
-
-IO_METHOD(IoObject, setMaxRecycledObjects) {
-    /*doc System setMaxRecycledObjects(aNumber)
-    Sets the max number of recycled objects used.
-    */
-
-    size_t max = IoMessage_locals_sizetArgAt_(m, locals, 0);
-    if (IOSTATE->errorRaised) return IONIL(self);
-    IOSTATE->maxRecycledObjects = max;
-    return self;
-}
-
-IO_METHOD(IoObject, recycledObjectCount) {
-    /*doc System recycledObjectCount
-    Returns the current number of objects being held for recycling.
-    */
-
-    return IONUMBER(List_size(IOSTATE->recycledObjects));
 }
 
 #include "IoList.h"

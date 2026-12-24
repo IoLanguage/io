@@ -2,9 +2,7 @@
 // metadoc Date copyright Steve Dekorte 2002
 // metadoc Date license BSD revised
 
-#define DATE_C
 #include "Date.h"
-#undef DATE_C
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -227,7 +225,7 @@ void Date_setSecond_(Date *self, double v) {
 }
 
 UArray *Date_asSerialization(Date *self) {
-    int32_t *data = malloc(4 * sizeof(int32_t));
+    int32_t *data = io_malloc(4 * sizeof(int32_t));
 
     data[0] = (int32_t)self->tv.tv_sec;
     data[1] = self->tv.tv_usec;

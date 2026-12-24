@@ -24,6 +24,7 @@ optional profiler wraps IoBlock_activate with clock() bookkeeping.
 */
 
 #include "IoBlock.h"
+#include "IoProfiler.h"
 #include "IoMessage.h"
 #include "IoMessage_parser.h"
 #include "IoCFunction.h"
@@ -62,19 +63,19 @@ graft parsed code onto a freshly allocated Block; kept live because
 store/persistence work may re-enable it.
 */
 void IoBlock_copy_(IoBlock *self, IoBlock *other) {
-    DATA(self)->message = IOREF(DATA(other)->message);
+    IOSET(self, DATA(self)->message, DATA(other)->message);
 
     {
         List *l1 = DATA(self)->argNames;
         List_removeAll(l1);
-        LIST_FOREACH(DATA(other)->argNames, i, v, List_append_(l1, IOREF(v)););
+        LIST_FOREACH(DATA(other)->argNames, i, v, List_append_(l1, IOREF(self, v)););
     }
 
     if (DATA(other)->scope) {
-        IOREF(DATA(other)->scope);
+        IOREF(self, DATA(other)->scope);
     }
 
-    DATA(self)->scope = DATA(other)->scope;
+    IOSET(self, DATA(self)->scope, DATA(other)->scope);
 }
 
 /*
@@ -156,6 +157,10 @@ IoBlock *IoBlock_proto(void *vState) {
         {"noSlice", IoBlock_noSlice},
         {"setProfilerOn", IoBlock_setProfilerOn},
         {"profilerTime", IoBlock_profilerTime},
+        {"profilerTotalTime", IoBlock_profilerTotalTime},
+        {"profilerCalls", IoBlock_profilerCalls},
+        {"profilerSteps", IoBlock_profilerSteps},
+        {"profilerName", IoBlock_profilerName},
         {NULL, NULL},
     };
 
@@ -163,7 +168,7 @@ IoBlock *IoBlock_proto(void *vState) {
 
     IoObject_setDataPointer_(self, io_calloc(1, sizeof(IoBlockData)));
     IoObject_tag_(self, IoBlock_newTag(state));
-    DATA(self)->message = IOSTATE->nilMessage;
+    IOSET(self, DATA(self)->message, IOSTATE->nilMessage);
     DATA(self)->argNames = List_new();
     DATA(self)->scope = NULL;
     IoState_registerProtoWithId_((IoState *)state, self, protoId);
@@ -184,9 +189,9 @@ IoBlock *IoBlock_rawClone(IoBlock *proto) {
     IoObject *self = IoObject_rawClonePrimitive(proto);
     IoObject_setDataPointer_(self, io_calloc(1, sizeof(IoBlockData)));
     IoObject_tag_(self, IoObject_tag(proto));
-    DATA(self)->message = IoMessage_deepCopyOf_(protoData->message);
+    IOSET(self, DATA(self)->message, IoMessage_deepCopyOf_(protoData->message));
     DATA(self)->argNames = List_clone(protoData->argNames);
-    DATA(self)->scope = protoData->scope;
+    IOSET(self, DATA(self)->scope, protoData->scope);
     IoObject_isActivatable_(self, IoObject_isActivatable(proto));
     DATA(self)->passStops = DATA(proto)->passStops;
     DATA(self)->noSlice = DATA(proto)->noSlice;
@@ -217,6 +222,7 @@ void IoBlock_mark(IoBlock *self) {
     IoBlockData *bd = DATA(self);
     IoObject_shouldMark(bd->message);
     IoObject_shouldMarkIfNonNull(bd->scope);
+    IoObject_shouldMarkIfNonNull(bd->profName);
     LIST_DO_(bd->argNames, IoObject_shouldMark);
 }
 
@@ -225,6 +231,14 @@ Registered as the tag's freeFunc. Frees the argNames basekit List and
 the IoBlockData payload. The message tree is GC-managed.
 */
 void IoBlock_free(IoBlock *self) {
+    // The profiler keeps its numbers on the Block. A block made for one
+    // use (each future's proxy has one) is often collected before anyone
+    // asks, and what it was charged still belongs in the sum.
+    if (DATA(self)->profSelfTime != 0 || DATA(self)->profSteps != 0) {
+        IoState *state = IOSTATE;
+        state->profilerFreedTime += DATA(self)->profSelfTime;
+        state->profilerFreedSteps += DATA(self)->profSteps;
+    }
     List_free(DATA(self)->argNames);
     io_free(IoObject_dataPointer(self));
 }
@@ -234,39 +248,33 @@ Setter used by IoBlock_method and setMessage; IOREFs through the
 Block so the new message tree stays live.
 */
 void IoBlock_message_(IoBlock *self, IoMessage *m) {
-    DATA(self)->message = IOREF(m);
+    IOSET(self, DATA(self)->message, m);
 }
 
 // calling --------------------------------------------------------
 
-/*cdoc Block IoBlock_activateWithProfiler(self, target, locals, m, slotContext)
-Profiler-enabled wrapper around IoBlock_activate. setProfilerOn(true)
-swaps this in as the tag's activateFunc so every activation of this
-block accumulates elapsed clock() time into profilerTime.
-*/
-IoObject *IoBlock_activateWithProfiler(IoBlock *self, IoObject *target,
-                                       IoObject *locals, IoMessage *m,
-                                       IoObject *slotContext) {
-    clock_t profilerMark = clock();
-    IoObject *result = IoBlock_activate(self, target, locals, m, slotContext);
-    DATA(self)->profilerTime += clock() - profilerMark;
-    return result;
-}
-
 IO_METHOD(IoBlock, setProfilerOn) {
     /*doc Block setProfilerOn(aBool)
-    If aBool is true, the global block profiler is enabled, if false it is
-    disabled. Returns self.
+    Turns the profiler on or off for the whole VM, without resetting
+    what it has gathered. Profiler start and stop are the usual way.
+    Returns self.
     */
 
     IoObject *aBool = IoMessage_locals_valueArgAt_(m, locals, 0);
-    IoTag *tag = IoObject_tag(self);
 
+    if (IOSTATE->errorRaised) return self;
     if (ISTRUE(aBool)) {
-        IoTag_activateFunc_(tag,
-                            (IoTagActivateFunc *)IoBlock_activateWithProfiler);
-    } else {
-        IoTag_activateFunc_(tag, (IoTagActivateFunc *)IoBlock_activate);
+        if (!IOSTATE->profilerOn) {
+            IOSTATE->profilerLastTime = IoProfiler_now();
+            IOSTATE->profilerLastSteps = IOSTATE->profilerSteps;
+            IOSTATE->profilerLastCollect = Collector_collectSeconds(IOSTATE->collector);
+            Collector_setTimesCollections_(IOSTATE->collector, 1);
+            IOSTATE->profilerOn = 1;
+        }
+    } else if (IOSTATE->profilerOn) {
+        IoState_profilerCharge_(IOSTATE, IOSTATE->currentFrame);
+        IOSTATE->profilerOn = 0;
+        Collector_setTimesCollections_(IOSTATE->collector, 0);
     }
 
     return self;
@@ -282,9 +290,7 @@ sender's scope. The body is evaluated via IoMessage_locals_performOn_
 — under the iterative evaluator this redirects into the frame state
 machine rather than recursing on the C stack. On return, if passStops
 is clear, the block's return/continue/break status propagates through
-state->returnValue/stopStatus. The IO_BLOCK_LOCALS_RECYCLING path
-manually frees the Call and blockLocals when neither got captured,
-reclaiming the common case immediately instead of waiting for GC.
+state->returnValue/stopStatus.
 */
 IoObject *IoBlock_activate(IoBlock *self, IoObject *target, IoObject *locals,
                            IoMessage *m, IoObject *slotContext) {
@@ -314,6 +320,8 @@ IoObject *IoBlock_activate(IoBlock *self, IoObject *target, IoObject *locals,
         PHash_at_put_(bslots, state->updateSlotSymbol,
                       state->localsUpdateSlotCFunc);
     }
+    // Filled without the write barrier, after IoCall_with allocated
+    Collector_regrayIfMarking_(state->collector, blockLocals);
 
     IoObject_isReferenced_(blockLocals, 0);
     IoObject_isReferenced_(callObject, 0);
@@ -330,32 +338,12 @@ IoObject *IoBlock_activate(IoBlock *self, IoObject *target, IoObject *locals,
                                          blockLocals);
 
     if (DATA(self)->passStops == 0) {
-        state->returnValue = result;
+        state->returnValue = result; // no barrier: state is not an object
         state->stopStatus = IoCall_rawStopStatus(callObject);
     }
 
     IoState_stackRetain_(state, result);
 
-#ifdef IO_BLOCK_LOCALS_RECYCLING
-#ifndef STACK_POP_CALLBACK
-    if (!IoObject_isReferenced(blockLocals) &&
-        !IoObject_isReferenced(callObject)) {
-        CollectorMarker_remove((CollectorMarker *)blockLocals);
-        IoObject_free(blockLocals);
-
-        CollectorMarker_remove((CollectorMarker *)callObject);
-        IoObject_free(callObject);
-        // IoObject_freeIfUnreferenced(blockLocals);
-        // IoObject_freeIfUnreferenced(callObject);
-    } else
-#endif
-    {
-        // since the callObject doesn't IOREF its blockLocals pointer
-        if (IoObject_isReferenced(callObject)) {
-            IoObject_isReferenced_(blockLocals, 1);
-        }
-    }
-#endif
 
     return result;
 }
@@ -387,13 +375,13 @@ IoObject *IoBlock_method(IoObject *target, IoObject *locals, IoMessage *m) {
         (nargs > 0) ? IoMessage_rawArgAt_(m, nargs - 1) : IOSTATE->nilMessage;
     int i;
 
-    DATA(self)->message = IOREF(message);
+    IOSET(self, DATA(self)->message, message);
     IoObject_isActivatable_(self, 1);
 
     for (i = 0; i < nargs - 1; i++) {
         IoMessage *argMessage = IoMessage_rawArgAt_(m, i);
         IoSymbol *name = IoMessage_name(argMessage);
-        List_append_(DATA(self)->argNames, IOREF(name));
+        List_append_(DATA(self)->argNames, IOREF(self, name));
     }
 
     return self;
@@ -414,7 +402,7 @@ IoObject *IoObject_block(IoObject *target, IoObject *locals, IoMessage *m) {
           */
 
     IoBlock *self = (IoBlock *)IoBlock_method(target, locals, m);
-    DATA(self)->scope = IOREF(locals);
+    IOSET(self, DATA(self)->scope, locals);
     IoObject_isActivatable_(self, 0);
     return self;
 }
@@ -478,7 +466,7 @@ IO_METHOD(IoBlock, code_) {
         IoMessage_newFromText_label_(IOSTATE, s, "[IoBlock_code_]");
 
     if (newM) {
-        DATA(self)->message = IOREF(newM);
+        IOSET(self, DATA(self)->message, newM);
     } else {
         IoState_error_(IOSTATE, m, "no messages found in compile string");
         return IONIL(self);
@@ -502,7 +490,7 @@ IO_METHOD(IoBlock, setMessage) {
 
     IoMessage *message = IoMessage_locals_messageArgAt_(m, locals, 0);
     if (IOSTATE->errorRaised) return IONIL(self);
-    DATA(self)->message = IOREF(message);
+    IOSET(self, DATA(self)->message, message);
     return self;
 }
 
@@ -534,6 +522,9 @@ IO_METHOD(IoBlock, argumentNames_) {
         IOASSERT(ISSYMBOL(((IoObject *)v)), "argument names must be Strings"););
 
     List_copy_(DATA(self)->argNames, IoList_rawList(newArgNames));
+    // The names are now held through self, which marking may have
+    // traversed already
+    Collector_regrayIfMarking_(IOCOLLECTOR, self);
     return self;
 }
 
@@ -555,7 +546,7 @@ IO_METHOD(IoBlock, setScope_) {
     */
 
     IoObject *scope = IoMessage_locals_valueArgAt_(m, locals, 0);
-    DATA(self)->scope = ISNIL(scope) ? NULL : IOREF(scope);
+    DATA(self)->scope = ISNIL(scope) ? NULL : IOREF(self, scope);
     return self;
 }
 
@@ -652,26 +643,58 @@ IO_METHOD(IoBlock, call) {
 
 IO_METHOD(IoBlock, profilerTime) {
     /*doc Block profilerTime
-    Returns clock() time spent in compiler in seconds.
+    Returns the seconds the profiler has charged to the receiver's own
+    code: the time it was running, not counting the methods it called.
+    The primitives it called are part of it. See Profiler.
     */
 
-    return IONUMBER(((double)DATA(self)->profilerTime) /
-                    ((double)CLOCKS_PER_SEC));
+    return IONUMBER(DATA(self)->profSelfTime);
+}
+
+IO_METHOD(IoBlock, profilerTotalTime) {
+    /*doc Block profilerTotalTime
+    Returns the seconds the profiler has charged to the receiver and to
+    the methods it called, while they ran in the same coroutine. Time
+    spent waiting is not counted, nor is code the receiver started in
+    another coroutine (the body of a try is one). A method that calls
+    itself is counted once for each call that is on the stack.
+    */
+
+    return IONUMBER(DATA(self)->profTotalTime);
+}
+
+IO_METHOD(IoBlock, profilerCalls) {
+    //doc Block profilerCalls Returns how many times the receiver was called while the profiler was on.
+
+    return IONUMBER((double)DATA(self)->profCalls);
+}
+
+IO_METHOD(IoBlock, profilerSteps) {
+    //doc Block profilerSteps Returns the evaluator steps the profiler has charged to the receiver's own code.
+
+    return IONUMBER((double)DATA(self)->profSteps);
+}
+
+IO_METHOD(IoBlock, profilerName) {
+    //doc Block profilerName Returns the name the receiver was last called by while the profiler was on, or nil.
+
+    return DATA(self)->profName ? DATA(self)->profName : IONIL(self);
 }
 
 /*cdoc Block IoBlock_rawResetProfilerTime(self)
-Zeros the profiler accumulator. Exposed as a raw helper so profiler
-drivers (scheduler/debug tooling) can reset without synthesizing a
-message send.
+Zeros what the profiler has gathered for the receiver.
 */
 void IoBlock_rawResetProfilerTime(IoBlock *self) {
-    DATA(self)->profilerTime = 0;
+    DATA(self)->profSelfTime = 0;
+    DATA(self)->profTotalTime = 0;
+    DATA(self)->profSteps = 0;
+    DATA(self)->profCalls = 0;
+    DATA(self)->profName = NULL;
 }
 
-/*cdoc Block IoBlock_rawProfilerTime(self)
-Direct accessor for accumulated clock() ticks spent in this block.
-Matched setter is IoBlock_rawResetProfilerTime.
+/*cdoc Block IoBlock_rawWasProfiled(self)
+Whether the profiler has anything for the receiver.
 */
-clock_t IoBlock_rawProfilerTime(IoBlock *self) {
-    return DATA(self)->profilerTime;
+int IoBlock_rawWasProfiled(IoBlock *self) {
+    return DATA(self)->profCalls != 0 || DATA(self)->profSteps != 0;
 }

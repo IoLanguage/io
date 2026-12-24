@@ -169,6 +169,28 @@ ListSortByTest := UnitTest clone do(
 		assertRaisesException(list(2, 1) sortInPlaceBy(1))
 	)
 
+	testTheCollectorCanRunDuringASort := method(
+		// The list the sort merges into started with empty entries, and
+		// the collector took an empty entry for an object. Whether that
+		// did harm turned on which of its two alternating passes it was
+		// in, so collect several times.
+		l := list()
+		for(i, 1, 40, l append((i * 37) % 41))
+		4 repeat(
+			count := 0
+			sorted := l sortBy(block(a, b,
+				count = count + 1
+				if(count % 7 == 0, Collector collect)
+				a < b
+			))
+			assertEquals(l sort, sorted)
+		)
+		// and deep in a recursion through sorts
+		o := Object clone
+		o f := method(n, if(n > 0, list(2, 1) sortInPlaceBy(block(a, b, f(n - 1); true))); n)
+		assertEquals(330, o f(330))
+	)
+
 	testSortByKeyStillWorks := method(
 		// sortKey's sort is written with sortBy
 		assertEquals(list(1, -2, 3, -4), list(3, -4, 1, -2) sortByKey(x, x abs))

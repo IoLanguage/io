@@ -22,9 +22,6 @@
 #include "IoCoroutine.h"
 
 #define IOMESSAGE_INLINE_PERFORM 1
-//#define IO_BLOCK_LOCALS_RECYCLING 1
-//#define IOSTATE_RECYCLING_ON 1
-#define IOSTATE_DEFAULT_MAX_RECYCLED_OBJECTS 1000
 
 #ifdef __cplusplus
 extern "C" {
@@ -106,7 +103,7 @@ struct IoState {
 
     // Block activation pools: pre-built blockLocals and Call objects
     // retained so GC won't collect them. Returned to pool on block return.
-    #define BLOCK_LOCALS_POOL_MAX 8
+    #define BLOCK_LOCALS_POOL_MAX 256
     IoObject *blockLocalsPool[BLOCK_LOCALS_POOL_MAX];
     int blockLocalsPoolSize;
 
@@ -115,7 +112,7 @@ struct IoState {
     IoObject *callProto;
 
     // Call object pool: reuses GC-managed Call objects across block activations
-    #define CALL_POOL_MAX 8
+    #define CALL_POOL_MAX 256
     IoObject *callPool[CALL_POOL_MAX];
     int callPoolSize;
 
@@ -139,10 +136,6 @@ struct IoState {
     IoObject *lobby;
     IoObject *core;
 
-    // recycling
-
-    List *recycledObjects;
-    size_t maxRecycledObjects;
 
     // startup environment
 
@@ -231,6 +224,23 @@ struct IoState {
     // ask IoState_isInNoSliceMethod first (IoState_eval.h).
     void (*hostPollCallback)(struct IoState *);
     int hostPollCountdown;
+    // Profiler (IoProfiler.c). While profilerOn, the eval loop charges the
+    // time and the steps since the last charge to the method that was
+    // running, at each method call, each return and each coroutine switch.
+    int profilerOn;
+    double profilerLastTime;
+    unsigned long long profilerSteps;     // eval loop steps, counted always
+    unsigned long long profilerLastSteps;
+    double profilerTopTime;               // charged outside any method
+    unsigned long long profilerTopSteps;
+    double profilerFreedTime;             // charged to Blocks since collected
+    unsigned long long profilerFreedSteps;
+    double profilerIdleTime;              // asleep, or outside the eval loop
+    double profilerCollectTime;           // spent collecting garbage
+    double profilerLastCollect;           // the collector's own total at the last charge
+    double profilerClockCost;             // what one reading of the clock takes
+    unsigned long long profilerCharges;   // readings taken
+
     // Counts Coroutine resume: a host can tell whether the running
     // coroutine has switched of its own accord since it last looked.
     unsigned int coroutineResumeCount;

@@ -64,7 +64,7 @@ function writeError(vm, error) {
 }
 
 export function createJsImports(vm) {
-	return {
+	return untilStopped(vm, {
 		// js_call(handle, namePtr, nameLen, argc) — property get (0 args) or method call (1+ args)
 		js_call(handle, namePtr, nameLen, argc) {
 			try {
@@ -238,5 +238,21 @@ export function createJsImports(vm) {
 				return 0;
 			}
 		},
-	};
+	});
+}
+
+// Each import, made to throw once the VM has stopped (Io.stopped). A trap in
+// a call nested in an import (Io calls JS, which calls back into Io) stops
+// the VM, and the frames of the Io code that called out must not run on:
+// throwing from the import unwinds them. Without this the import would
+// return, with the error made into an Io exception or swallowed by JS.
+function untilStopped(vm, imports) {
+	for (const [name, fn] of Object.entries(imports)) {
+		imports[name] = (...args) => {
+			const result = fn(...args);
+			if (vm.stoppedError) throw vm.stoppedError;
+			return result;
+		};
+	}
+	return imports;
 }

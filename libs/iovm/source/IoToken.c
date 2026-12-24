@@ -83,7 +83,7 @@ name buffer, reallocating as needed and NUL-terminating. This is the
 hot path called by IoLexer_grabTokenType_ once a span has been matched.
 */
 void IoToken_name_length_(IoToken *self, const char *name, size_t len) {
-    self->name = strncpy(io_realloc(self->name, len + 1), name, len);
+    self->name = /* no barrier: a C string */ strncpy(io_realloc(self->name, len + 1), name, len);
     self->name[len] = (char)0;
     self->length = len;
 }
@@ -94,7 +94,7 @@ synthesized tokens (e.g. the ";" terminator, the "squareBrackets" /
 "curlyBrackets" group-name tokens) rather than raw source spans.
 */
 void IoToken_name_(IoToken *self, const char *name) {
-    self->name = strcpy((char *)io_realloc(self->name, strlen(name) + 1), name);
+    self->name = /* no barrier: a C string */ strcpy((char *)io_realloc(self->name, strlen(name) + 1), name);
     self->length = strlen(name);
 }
 
@@ -144,7 +144,7 @@ messages (see IoMessage_opShuffle's setSlot rewriting).
 void IoToken_quoteName_(IoToken *self, const char *name) {
     char *old = self->name;
     size_t length = strlen(name) + 3;
-    self->name = io_calloc(1, length);
+    self->name = io_calloc(1, length); // no barrier: a C string
     snprintf(self->name, length, "\"%s\"", name);
 
     if (old) {

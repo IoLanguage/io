@@ -49,7 +49,10 @@ IOVM_API IoObject *IoMessage_locals_performOn_fast(IoMessage *self,
 IOVM_API IoObject *IoState_evalLoop_(IoState *self);
 IOVM_API IoObject *IoState_pushFrame_(IoState *self);
 IOVM_API void IoState_popFrame_(IoState *self);
+IOVM_API void IoState_clearFrame_(IoState *self, IoObject *frame);
 IOVM_API int IoState_isInNoSliceMethod(IoState *self);
+IOVM_API void IoState_profilerCharge_(IoState *self, IoObject *fromFrame);
+IOVM_API void IoState_profilerSkip_(IoState *self);
 
 // sandbox
 

@@ -40,9 +40,11 @@ turned out.
 
 ### Recommended next
 
-Updated 2026-12-15. Everything on master is released as `2026.12.15`,
-except the sort whose block can wait and the first pass over what waits
-cost (see "Recently done").
+Updated 2026-12-24. Everything on master is released as `2026.12.15`,
+except the sort whose block can wait, the first pass over what waits
+cost, the profiler, the work on what a call recycles, the collector's
+pacing and its incremental marking, and the cleanup of the C code (see
+"Recently done").
 Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
@@ -567,8 +569,9 @@ started 2026-12-13, see "Order of work" at the end of the item):
 Parked, worth doing only if a real use turns up:
 
 - **A long tail recursion keeps every caller alive.** Found 2026-12-03
-  while fixing #568; the analysis and the recommendation are Claude's,
-  not agreed. A tail call reuses the frame, so depth stays flat, but the
+  while fixing #568; the analysis is Claude's, and the decision
+  (2026-12-16, below) is Steve's. A tail call reuses the frame, so
+  depth stays flat, but the
   new Call's `sender` is the old locals, whose `call` slot holds the old
   Call, whose `sender` is the locals before that. Nothing in the chain is
   ever released. Measured: 100,000 tail calls, 0.44 s and 78 MB; a
@@ -591,17 +594,68 @@ Parked, worth doing only if a real use turns up:
     code reading three senders back through a chain of tail calls gets
     nil. The check on "mentions `call`" can't see `doString` and similar,
     so it is a heuristic.
-  - Recommendation (Claude): leave it until someone runs a long loop as a
-    tail call. Io has `loop`, `while` and `for`; no doc promises constant
-    memory for tail calls; and the change sits in the code path that #568
-    was in. If it is wanted, the rule above is a language decision about
-    what `call sender` promises after a tail call, so it is Steve's.
-  - Related, also not fixed: a Call kept after its method returns
-    (`f := method(call); c := f`) has a nil `message` and `sender`,
-    because the RETURN handler returns every Call to a pool and clears
-    it, whether or not something still refers to it. Locals have an
-    `localsEscaped` flag for this; Calls don't. The kept reference then
-    aliases whichever later activation takes the Call from the pool.
+  - **Built, then taken out, 2026-12-16.** The work on what a call
+    recycles (see "Recently done") included the version above, with a
+    stricter check: callers were released at a tail call when the method
+    called, and the arguments of the message, had none of eleven words in
+    their code (`call`, `thisLocalContext`, `thisContext`, `doString`,
+    `doMessage`, `doFile`, `doRelativeFile`, `perform`,
+    `performWithArgList`, `getSlot`, `getLocalSlot`). A million turns ran
+    in 1.2 s at a level 80 MB, and the library's own uses (`resend`,
+    `super`, `call delegateTo`, `?`) kept working. Three things could
+    still tell the difference:
+    - a method called in the ordinary way from the tail-called one,
+      walking three senders up;
+    - a method whose message tree was edited in place after it had run;
+    - any method that reached the same objects under another name.
+      `Object here := Object getSlot("thisLocalContext")`, and a helper
+      `callOf := method(l, l getSlot("call"))`, and a method using
+      `here` and `callOf` has none of the eleven words in it. Tried: it
+      saw the wrong caller. The check went by names, and a name in Io
+      is a slot anyone can fill.
+  - **Steve, 2026-12-16**, asked which way to go: "Io really doesn't
+    have any practical applications at the moment. It's mostly an
+    experiment in going all the way when it comes to being dynamic and
+    flexible. So I think we shouldn't take any shortcuts here, but
+    instead should make a note to review it as time goes by." And on
+    what the experiment is for: "My hope with all of this, and I say it
+    with some skepticism, is that if we can build a simple enough and
+    elegant enough system that will lend itself towards elegant and
+    powerful optimization techniques. I haven't seen much evidence for
+    that yet, and I'm not well versed in optimization techniques at
+    all, but I'd like to see how far we can go down that path to see if
+    there's anything there."
+  - So a tail call releases nothing a program could look at. The
+    callers are released when the frame returns. A tail-recursive
+    method grows by one locals object and one `Call` for each turn, as
+    it did: a million turns, 576 MB and 55 s. Three tests in
+    `TailCallTest.io` hold this: every caller in a chain of tail calls
+    can be found, including by a method that never says `call`.
+  - **To look at again** (Claude's notes, not agreed):
+    - *The time is the collector's, and can go without touching the
+      language.* The memory follows from the rule that every caller can
+      be reached. The 55 s does not: the collector runs every 10,000
+      allocations however much is alive, so it marks a growing set over
+      and over. An experiment (not kept) that ran it after a number of
+      allocations at least half the objects alive: the same million
+      turns in 2.1 s, 2 µs a turn at 100,000 and at a million, same
+      576 MB. That would help any program with a lot alive, not only
+      this one. It lets more garbage wait (a short run that peaked at
+      87 MB peaked at 187), so it needs measuring in the browser before
+      it is proposed.
+    - *Bounded space needs a rule, not a check.* A program can only
+      lose its callers safely if the language says a method that has
+      made a tail call is no longer anyone's sender, as Scheme does.
+      That is a change to layer 1, simple to state, and it would break
+      `resend`, `super` and `call delegateTo` as they are written when
+      they are reached by a tail call. Anything short of the rule is a
+      guess about what code will do later.
+    - *What would make a guess safe* is being able to take it back. A
+      guess that only skips work can be undone (do the work when the
+      guess fails). Releasing a caller can't be: once its locals have
+      been given to another method there is nothing to restore. So this
+      one does not fit the usual way a dynamic language is made fast,
+      which is to assume, check, and fall back.
 - **What still can't wait.** `Date cpuSecondsToRun`, and Io callbacks JS
   calls synchronously during an Io call (not fixable from the Io side).
   The comparison block of `sortBy` and `sortInPlaceBy` was on this list
@@ -1108,6 +1162,305 @@ Housekeeping:
 
 ### Recently done
 
+- **A cleanup of the C code** (not yet released; 2026-12-23). Asked
+  what Claude thought of the C code's quality, then: "Yes, let's go with
+  your cleanup recommendations. Also, I'm not sure if all the if-defs
+  are still needed for multi-platform support." (Steve). Each step
+  leaves behaviour unchanged and passed every check, with the micro
+  benchmark run before and after.
+  - **Every store of an object reference says how the collector learns
+    of it.** `IOREF(holder, value)` names its holder, `IOSET(holder,
+    field, value)` stores through it, and stores that need no barrier
+    say why in a `// no barrier:` comment. `tools/check_stores.py`
+    finds the rest; `make check-collector` (part of `make check`) runs
+    it and the Io suite in collector check mode.
+  - **Switched-off builds removed or checked.** Gone: reference
+    counting, object recycling, block locals recycling, the retain
+    stack's pop callback, `IoState_iterative_fast.c`, the collector's
+    old driver and timer. `make check-variants` compiles the two that
+    remain switchable: non-incremental marking and callcc.
+  - **No warnings, and the bug-shaped kinds are errors.** Three were
+    bugs: two unused functions returned an Io object as a `UArray`;
+    `Date gmtOffset` wrote `-03-30` for `-0330`; BigInt ignored every
+    libtommath error (`BigInt from(1/0)` was a silent 0, now an
+    exception).
+  - **Inlining and LTO.** The pre-C99 inline scaffolding is gone. LTO
+    is on (`make LTO=` turns it off): bench/micro.io 1.81 -> 1.71 s, a
+    one-file rebuild 0.3 -> 4 s. It found a function called through a
+    pointer of another type, which traps in WebAssembly; `make check`
+    now fails on any such call.
+  - **Other platforms' code removed**: a portable `stdint.h`, a
+    portable `snprintf` that compiled to nothing, x86/ARM/emulated SIMD,
+    and the Windows, DOS, SunOS, Watcom, MSVC and ShiftJIS branches.
+  - **Memory.** Asked what Claude thought of the object style and
+    allocation conventions, then "Can you make a plan to fix the weak
+    spots?" and "Ok, please implement that plan" (Steve). The allocators
+    never return NULL: running out stops the VM with a message (a NULL
+    used in WebAssembly corrupts memory instead of crashing). The JS
+    module disposes a VM that traps, and says why. `make check-leaks`
+    runs the suite on a VM that tracks every allocation; it found a
+    token leak on each parse error and a Number-data leak on each VM
+    freed (each `Sandbox`). `IoTag.h` says what a type's clone, mark and
+    free functions may do.
+  - **Not done yet:** merging the two block activation paths, splitting
+    `IoState_iterative.c`, and one pool mechanism for block locals,
+    Call objects and perhaps frames. They waited for the work on what a
+    call recycles, which changed the same code; it is merged into this
+    work now (2026-12-24), so they are next.
+  - **Object recycling stays removed**, and so do `System
+    maxRecycledObjects`, `setMaxRecycledObjects` and
+    `recycledObjectCount`, which did nothing once it went ("Ok, let's
+    remove them", Steve, 2026-12-24). It handed out a freed object again
+    with part of its old self: WeakLinks to the dead object were not
+    told and would point at the new one, and the type's free function
+    was skipped. Memory is reused safely by type (markers, Number data,
+    frames, block locals, Calls). If profiling shows allocation costing
+    real time, Claude's suggestion is free lists of data blocks and slot
+    tables by size, initialised in full like fresh memory.
+  - **callcc: on for testing, off when deployed.** "You can turn it on
+    for testing but I don't want it turned on when deployed" (Steve,
+    2026-12-24). `make check-callcc` (part of `make check`) builds a VM
+    with `IO_CALLCC` and runs the C tests (callcc's had never run), the
+    Io suite and new callcc tests (`libs/iovm/tests/callcc`), in
+    collector check mode. That found that invoking a continuation
+    abandoned the old frames without ending them: escaping from inside
+    a `lexicalDo` left its borrowed proto on the object for good, and
+    the dropped frames kept pointers the collector check reported.
+    `invoke` now ends the frames its eval loop owns as popping does
+    (`IoState_clearFrame_`). Still unsafe, and why it stays out of
+    deployed builds: invoking a continuation from inside C code that
+    called Io (a nested eval loop) leaves that C code's frames behind.
+
+- **The collector is incremental again** (not yet released;
+  2026-12-23). Steve, on why this matters: "I wanted Io to be usable
+  for user interfaces, and that's a situation where any pause would be
+  frustrating." Direction.md has it as goal 13. Io's collector was
+  built incremental; Steve turned that off in April 2009 "until we can
+  track down a bug in it" (f19d4284), and it stayed off, while the
+  plans went on calling it incremental. Steve, 2026-12-23: re-enable
+  it, and turn it off only to hunt a bug.
+  - **What it needed beyond the define.** The stackless evaluator
+    changes frames, the running coroutine, and pooled locals and Call
+    objects without the write barrier. At the start and the end of a
+    cycle the running coroutine and its frames are grayed again
+    (`IoState_collectorRescan_`); a coroutine that stops running while
+    a cycle is marking is grayed with its frames; a block's locals and
+    Call are grayed after they are filled; `become` grays the object.
+    Stores that skipped the barrier were found and fixed: the slot
+    lookup cache in messages (its comment said no barrier was needed
+    because the collector was not incremental), and a JS Promise's
+    result stored into its Future (found by the Node tests crashing).
+    An audit of the C source by a subagent found more, all fixed: the
+    for-loop counter (the slot store that every slot write goes through
+    now has the barrier), the JS handle table, continuation copies and
+    `fromMap`, activation outside the eval loop (`IoBlock_activate`,
+    `callcc`, `IoCall_with`), message shuffling, `setArgumentNames`,
+    and `IOREF` calls whose holder was not the `self` the macro uses.
+  - **Check mode.** `Collector setChecking(true)`, or
+    `IO_COLLECTOR_CHECK=1` from startup: before each cycle frees
+    anything, every marked object is traversed again, and anything
+    still referred to that was about to be freed is kept, reported and
+    counted (`Collector missedCount`). With the barrier switched off on
+    purpose it found 60,220 such objects in the suite, which then
+    passed; with it on, the suite, startup, six workloads and the Node
+    tests find none. A test can only find a missed store that it
+    happens to reach, so this is evidence, not proof.
+  - **Ending a cycle.** Objects made during a cycle start unmarked;
+    the ones kept are reached through the frames, so ending a cycle
+    grays the frames and marks within a budget, and goes on marking in
+    later steps if more is left. A cycle starts after half as many
+    allocations as were alive, so the heap still peaks near twice the
+    live set. The no-op will-free callback, which walked every freed
+    object, is registered only in the reference-counting build.
+  - **Longest pause, wasmtime, all at once and incremental:** a map
+    growing to 200,000 entries 72 and 6 ms; 300,000 objects kept while
+    2 million more are made 33 and 21 ms; the rest 4.5 ms or less
+    either way. Run times are the same or a little lower. Memory is
+    higher where a lot is alive: 261 MB against 180 for the 300,000
+    objects.
+  - Tests: `CollectorTest.io` (now 8): objects stored into old ones
+    while marking survive; lists, maps and futures the same; check mode
+    finds nothing missed; pauses can be timed. Checks: the Io suite, the
+    suite in check mode, the C suite, the bad-argument sweep, 69 Node
+    tests (and the Node tests in check mode) and 86 in headless
+    Chromium.
+  - **What is left** (Claude's notes, not agreed): the 21 ms is freeing
+    1.1 million dead objects at the end of a cycle, all at once.
+    Freeing them a step at a time needs care, since the symbol table
+    and weak links can find an object between its condemnation and its
+    freeing. The memory gap wants a look. And every store of an object
+    reference should go through one setter that includes the barrier;
+    at present many write `DATA(self)->field` directly, which is why
+    missed stores have to be found by audit.
+
+- **The collector paces itself by what is alive** (not yet released;
+  2026-12-23). Measuring why a long tail recursion was slow showed the
+  time going to the collector, not the language, and Steve asked for a
+  look at how it could do better ("Okay, would you like to investigate
+  ways to improve the collector performance?", then "Sounds good." to
+  the change). Measured over eight workloads under wasmtime with a
+  build that timed every collection: with little alive the collector
+  took 1 to 9% of the run; with a lot alive it took most of it (a map
+  growing to 200,000 entries 94%, 300,000 objects kept while 2 million
+  more were made 79%, a tail recursion of 100,000 turns 79%).
+  - **Two causes, both in when and how often it ran.** It started a
+    collection every 10,000 allocations whatever the size of the heap,
+    and each marks everything alive. And each automatic collection ran
+    the full mark and free twice: the second is there for incremental
+    marking, which this build does not use. Counted over every workload
+    and the test suite, the second pass freed nothing.
+  - **Now:** a collection starts when the allocations since the last one
+    exceed both `allocsPerSweep` (10,000) and the number of objects
+    alive after the last one, and it runs once. `Collector collect`,
+    which a program calls, still runs twice. Nothing a program can see
+    changes: objects are freed later, never earlier.
+  - **Under Node (the browser build), before and after:** the map
+    7.4 s and 0.43 s; the 300,000 objects 14.4 s and 2.1 s; the tail
+    recursion 0.38 s and 0.08 s; 3 million small lists 2.2 s and 1.8 s;
+    300,000 string concatenations 0.70 s and 0.61 s; `fib(25)` 0.09 s
+    both. Peak memory is unchanged except where a lot is alive: the
+    300,000 objects 93 MB before and 151 MB after (the heap can reach
+    about twice the live set between collections). Pacing at twice the
+    live set was a little faster again and reached 201 MB under
+    wasmtime, so it was not chosen.
+  - Tests: `CollectorTest.io` (4): the heap stays within twice what is
+    alive plus twice `allocsPerSweep`, with much or little alive; what
+    is kept is not freed; `allocsPerSweep` is the least interval. Checks:
+    the Io suite, the C suite, the bad-argument sweep, 69 Node tests and
+    86 in headless Chromium.
+  - **What is left** (Claude's notes, not agreed): with little alive the
+    collector still takes about 20% of a run that makes and drops many
+    small objects, about 0.8 ms a collection for 14,000 objects marked.
+    Most of that looks like freeing. Every object is two blocks of
+    memory, the collector's header (which C code points to) and the
+    object's data, so making and freeing one is two allocations, and
+    every slot lookup or tag check follows one more pointer. The split
+    exists for `become`, which futures use to turn into their result.
+    Steve suggested, 2026-12-23, that a future could instead find and
+    change the references to it when it resolves, since there is no
+    longer C code outside the VM holding them. Smalltalk's Spur VM does
+    something close: the old object becomes a forwarder, a message sent
+    to it follows the forward and fixes the reference, and the
+    collector fixes the rest as it marks. The hard part here is that
+    primitives read an object's tag and data directly, so each place C
+    takes an object would have to follow forwards. Next step: measure
+    what the extra pointer and the second allocation cost before
+    proposing it.
+
+- **Calls recycle what they should** (not yet released; 2026-12-16). It began as two small speed fixes.
+  Discussion #587 proposes one contiguous block per coroutine for
+  activation records, and asks first how often a method's locals
+  escape. Measuring that (1% over the correctness suite) and Steve's
+  recollection that the C implementation recycled objects led to
+  measuring how well the recycling here works. It worked for the
+  innermost 8 calls and not for tail calls. Steve, 2026-12-16, to
+  fixing those two: "Sounds good." The first turned out to sit on a
+  fault, and another was found on the way.
+  - **The pools hold 256, not 8.** A method's locals object and its
+    `Call` are taken from a pool and returned to it. With 8 in each
+    pool, code nested deeper than that allocated on the way down and
+    discarded on the way up. Under wasmtime, per call: 20 deep 1.23 µs
+    before and 0.91 now; 100 deep 1.42 and 0.93; 4 deep 0.83 and 0.84;
+    2,000 deep 2.0 both (deeper than the pool).
+  - **A stored `call` was wiped (fault).** The `Call` was returned to
+    its pool whatever held it. `self saved := call` read nil for
+    everything once the method had returned, and later showed another
+    method's call. Locals had a flag for "something kept a reference";
+    a `Call` now has the same, and is also kept when the locals are,
+    since their `call` slot refers to it. A kept `Call` is there to
+    evaluate its arguments later, in the sender's locals, so those are
+    kept too, and the sender's own `Call`, and so on up as each
+    returns. This is the language behaving as it always did before the
+    pools: nothing here is a new rule.
+  - **A frame that made tail calls gives back all of them when it
+    returns.** A tail call reuses the frame, but the method that made
+    it stays, as the `call sender` of the method it called. No frame of
+    its own will ever return for it, so it was left for the collector.
+    Each `Call` now records whether its sender made a tail call, and
+    when the frame returns those senders go back to the pools with the
+    method that returned. A call ending in a tail call cost 0.80 µs,
+    more than one that did not (0.58), and now costs 0.47. The tail
+    call also cuts the frame's retain stack back, as a return would;
+    no program can see that stack.
+  - **Tail recursion still grows, by decision.** Releasing callers at
+    the tail call itself was built, and a million turns went from 41 s
+    and 600 MB to 1.2 s and a level 80 MB. But it could only be done
+    by guessing, from the names in a method's code, that the method
+    would not look at its callers, and a program could tell. Steve,
+    2026-12-16: "we shouldn't take any shortcuts here, but instead
+    should make a note to review it as time goes by." It was taken
+    out. The note, his words in full, and what to look at again are
+    under "Parked": "A long tail recursion keeps every caller alive".
+  - **A sort could crash the collector (fault, in the unreleased
+    sort).** The list a sort merges into started with empty entries.
+    The collector marks every item of a list without checking it, and
+    took an empty entry for an object at address 0; whether that did
+    harm turned on which of its two alternating passes it was in. The
+    larger pools changed the timing enough to hit it in
+    `StackOverflowTest`. The list is filled with nil first.
+  - Other costs, before and after: `fib(24)` 144 and 143 ms; a
+    `futureSend` and use 64 µs both; `asyncSend` 35 and 32 µs; a pair
+    of yields 13 and 12 µs; a sort of 20,000 161 and 163 ms; a pair of
+    calls with no tail call 0.58 and 0.59 µs.
+  - Tests: `CallKeptTest.io` (11); 13 added to `TailCallTest.io`
+    (every caller in a chain of tail calls can be found, and what a
+    tail-called method can see: its sender, lazily evaluated arguments,
+    `resend`, `super`, delegation, stop status); one added to
+    `ListSortByTest.io`.
+  - **On #587 itself** (Claude's reading, not agreed): the recycling
+    already gives ordinary calls most of what that proposal would. What
+    it would add is a parked coroutine's state sitting together.
+    Measured here, a resume into memory that has left the cache costs
+    about 0.5 µs more than a warm one (2.64 against 2.14 µs for the
+    round trip, 100,000 parked coroutines resumed in a shuffled order),
+    and about 0.13 µs more when neighbours in memory are resumed in
+    turn. A `yield` costs about 6.5 µs, nearly all scheduler code in
+    Io, so that comes first. Steve also recalled sizing a new object's
+    slot table from its prototype's: clones do grow at exactly the same
+    points, but a growth costs 0.07 µs against 0.4 µs for the evaluator
+    to run one slot assignment, so it is not worth adding now.
+
+- **A profiler that works** (not yet released; 2026-12-15). The first
+  of the four things listed under "Waits and actor sends cost less"
+  below. Steve, 2026-12-15, to building it first: "2 sounds great.
+  Let's do it." The `Profiler` object was there and recorded nothing:
+  it timed a C function that the stackless evaluator no longer calls.
+  - **What it does.** `Profiler profile(code)` runs code and prints,
+    for each method that ran, the time in its own code, the time
+    including the methods it called, the calls, and the evaluator
+    steps; then the primitives by number of calls. `start`, `stop`,
+    `show` and `entries` do the same in pieces.
+  - **How.** While it is on, the eval loop charges the time and steps
+    since the last charge to the method that is running, each time a
+    method is called, returns or tail-calls another, and each time
+    the coroutine changes. A frame adds up what it and its callees
+    were charged, which gives totals. Nothing is sampled.
+  - **What is kept out of a method's time**, and reported on its own:
+    garbage collection (the collector times its own collections while
+    the profiler is on), time asleep waiting for a timer, time the
+    host spent outside Io, and the cost of reading the clock, which
+    is measured at `start`. Before collection was taken out, a
+    two-step method showed 0.3 µs a call in one run and 1.0 in
+    another, by how many collections happened to start inside it.
+  - **Limits, all stated in its documentation.** Primitives are
+    counted, not timed; their time is in the method that called them.
+    A total stops at a tail call, and does not include code started
+    in another coroutine, which the body of a `try` is. Under a JS
+    host reading the clock costs about what a small method takes, so
+    small methods' times are rough there; calls and steps are exact.
+  - **Cost when it is off:** one counter incremented at each step of
+    the eval loop and a flag tested at each method call and return.
+    Measured: no difference (`futureSend` and use 64 µs, a pair of
+    yields 13 µs, `try` 9 µs, before and after).
+  - **The Reference pages were regenerated** (`tools/gendocs.sh`).
+    They had not been since before `2026.12.15`, so this also brings
+    in that release's additions: a page for `Future`, and the new
+    slots of `Coroutine`, `Block`, `List`, `Scheduler` and `Object`.
+  - Tests: `ProfilerTest.io` (17).
+  - Not done: timing primitives one by one (an option, since it
+    costs two clock readings a call); a line-by-line view, which is
+    what found most of the savings below.
+
 - **Waits and actor sends cost less** (not yet released; 2026-12-15).
   The `2026.12.15` work made them dearer, and the release notes said
   nothing had been done to win it back. Steve, 2026-12-15, agreed to
@@ -1145,7 +1498,8 @@ Housekeeping:
       Io versions are easy to read and to change.
     - `try` costs 10 µs, most of it making and running a coroutine
       (5.7 µs in C). Reusing finished coroutines would cut that.
-    - A profiler that works under the stackless evaluator.
+    - A profiler that works under the stackless evaluator (built the
+      same day: the entry above).
 
 - **The comparison block of a sort can wait** (not yet released;
   2026-12-15). The last of the three requests from the bridge's first
@@ -1887,7 +2241,7 @@ Housekeeping:
 
 **Memory**: Use WASM's `memory.grow` for dynamic heap expansion in 64KB pages rather than a static allocation. Start with ~16-32MB, grow on demand, no artificial ceiling.
 
-**Garbage Collector**: Keep Io's existing `libgarbagecollector` — an incremental tricolor Baker Treadmill collector — as the primary collector. Do **not** switch to WASM GC, whose nominal type system is a poor fit for Io's dynamic prototype-based object model.
+**Garbage Collector**: Keep Io's existing `libgarbagecollector` — an incremental tricolor Baker Treadmill collector (incremental marking was off from 2009 until 2026-12-23) — as the primary collector. Do **not** switch to WASM GC, whose nominal type system is a poor fit for Io's dynamic prototype-based object model.
 
 **External references** (browser target): Use `externref` for holding JS/DOM object references from within WASM. Use `FinalizationRegistry` on the JS side as a safety net, with Io's existing object `free` hook as the primary eager cleanup path. Use `WeakRef` for non-owning JS->WASM references to avoid cycles.
 

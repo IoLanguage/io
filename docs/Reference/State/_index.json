@@ -1,6 +1,6 @@
 {
   "title": "State",
-  "subtitle": "High-performance iterative evaluator with aggressive optimizations:\n- Frame pooling (no malloc/free in hot path)\n- Computed gotos (faster than switch)\n- Inline fast paths for common cases\n- Local variable caching",
+  "subtitle": "Iterative (non-recursive) message evaluation for Io.\nThis provides a C-stack-independent evaluator that enables\nfirst-class continuations, serializable execution state,\nand network-portable coroutines.",
   "content": [
     {
       "type": "ContentClassDoc",

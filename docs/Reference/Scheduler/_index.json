@@ -10,10 +10,16 @@
           "categories": [
             {
               "members": [
+                {"name": "addTimer", "signature": "(seconds, aCoroutine)", "description": "Parks aCoroutine off the run queue, to be moved back onto it\n\t\tonce at least <tt>seconds</tt> have elapsed. Returns self."},
+                {"name": "addTimerAt", "signature": "(wakeTime, aCoroutine)", "description": "Parks aCoroutine off the run queue, to be moved back onto it\n\t\tonce <tt>wakeTime</tt> (seconds since the epoch) has passed.\n\t\tReplaces any existing timer for the same coroutine. Returns self."},
                 {"name": "currentCoroutine", "description": "Returns the currently running coroutine."},
+                {"name": "idleUntilNextTimer", "description": "Called when no coroutine is runnable but timers are pending:\n\t\tperforms a single blocking host wait until the nearest timer\n\t\tdeadline, then wakes expired timers. This is the VM's only\n\t\tidle point — under WASI 0.1/0.2 it is a host sleep; under\n\t\tWASI 0.3 it would await a host future instead. Returns self."},
+                {"name": "removeTimerFor", "signature": "(aCoroutine)", "description": "Removes any timer entries for aCoroutine. Used when a parked\n\t\tcoroutine is resumed by something other than its timer (e.g. a\n\t\tfinished child coroutine resuming its parent). Returns self."},
                 {"name": "setTimers", "signature": "(aListOfTimers)", "description": "Sets the list of active timers."},
                 {"name": "setYieldingCoros", "signature": "(aListOfCoros)", "description": "Sets the list of yielding Coroutine objects."},
-                {"name": "timers", "description": "The List of active timers."},
+                {"name": "timers", "description": "The List of active timers, each a list(wakeTime, coroutine), sorted by wakeTime."},
+                {"name": "waitForCorosToComplete", "description": "Runs the scheduler until no coroutines are runnable and no timers are pending."},
+                {"name": "wakeExpiredTimers", "description": "Moves coroutines whose timer deadlines have passed back onto\n\t\tthe run queue, in deadline order. Returns self."},
                 {"name": "yieldingCoros", "description": "The List of yielding Coroutine objects."}
               ]
             }

@@ -1,11 +1,7 @@
 // metadoc CollectorMarker copyright Steve Dekorte 2002
 // metadoc CollectorMarker license BSD revised
 
-#ifdef COLLECTORMARKER_C
-#define IO_IN_C_FILE
-#endif
 #include "Common_inline.h"
-#ifdef IO_DECLARE_INLINES
 
 IOINLINE void CollectorMarker_clear(CollectorMarker *self) {
     self->prev = NULL;
@@ -73,5 +69,3 @@ IOINLINE int CollectorMarker_isEmpty(CollectorMarker *self) {
     return (self->color != self->next->color);
 }
 
-#undef IO_IN_C_FILE
-#endif

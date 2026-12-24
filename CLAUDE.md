@@ -13,6 +13,10 @@ make            # build build/bin/io_static (WASM binary)
 make test       # build build/bin/test_iterative_eval
 make check      # run both test suites with wasmtime
 make check-sweep # call every primitive with bad arguments (libs/iovm/tests/sweep)
+make check-collector # stores that skip the write barrier; the Io suite in collector check mode (part of make check)
+make check-variants  # the builds switched off by default still compile: non-incremental collector, callcc, allocation tracking (part of make check)
+make check-leaks     # the Io suite on a VM that tracks allocations: nothing may be left once it is freed (part of make check)
+make check-callcc    # the C tests, the Io suite and libs/iovm/tests/callcc on a VM built with callcc, in collector check mode (part of make check)
 make component  # build build/bin/io_component.wasm (WASI 0.2 component, wasm32-wasip2)
 make check-component # run the Io test suite against the component
 make embed      # build build/bin/io_embed.wasm (the VM as a component other languages call)
@@ -76,7 +80,7 @@ agents/               — Subplans and design docs
 
 ## Branches and plans
 
-`master` is the only maintained branch: the stackless evaluator (heap-allocated frames instead of C stack recursion) targeting WASM. It gives first-class continuations, portable coroutines, and no setjmp/longjmp, ucontext or fibers. The `native` branch is unmaintained; `stackless`, `continuations` and `wasm` are history.
+`master` is the only maintained branch: the stackless evaluator (heap-allocated frames instead of C stack recursion) targeting WASM. It gives portable coroutines, first-class continuations (`callcc`, in test builds only: `make check-callcc`; deployed builds leave it out), and no setjmp/longjmp, ucontext or fibers. The `native` branch is unmaintained; `stackless`, `continuations` and `wasm` are history.
 
 The plans are in three levels:
 - `docs/plans/Direction.md` — principles, goals, what is not a goal. Changes rarely.
@@ -114,6 +118,12 @@ CFunctions whose arguments must NOT be pre-evaluated (e.g. `if`, `while`, `for`,
 - Io-level: `Exception raise` calls `rawSignalException` which also sets `errorRaised`.
 - Helper functions return early on error (no longjmp). Eval loop handles all unwinding.
 - A primitive must do the same: after fetching a typed argument (`IoMessage_locals_numberArgAt_` and the like), check `IOSTATE->errorRaised` and return before using the value or changing anything. The helper returns a harmless value of the requested type on a mismatch, never the wrong object, but the primitive must not act on it. Setters fetch into a local first; primitives with several arguments check all of them before the first side effect. `make check-sweep` catches a primitive that doesn't.
+
+### Storing object references (the write barrier)
+The collector marks incrementally, a little at a time while the program runs. Storing a reference to an object into another object's data must tell it: `IOSET(holder, DATA(holder)->field, value)`, or `IOREF(holder, value)` for a store into a list, hash or array the holder owns. Slot stores (`IoObject_setSlot_to_`, `IoObject_slots_at_put_`) do it already. The exceptions are frames and the running coroutine, which the collector rescans, and objects filled in bulk right after they are made or taken from a pool, which are regrayed with `Collector_regrayIfMarking_` once filled. A store that needs no barrier for another reason says why in a `// no barrier:` comment. `tools/check_stores.py` finds stores that do neither; `Collector setChecking(true)` (or `IO_COLLECTOR_CHECK=1`) reports at run time any object the collector would have freed while still referred to.
+
+### Allocating memory
+Allocate C memory with `io_malloc`, `io_calloc` and `io_realloc`, and free it with `io_free`. They never return NULL: when memory runs out they print "Io: out of memory" and stop the VM (in WebAssembly a write through NULL would corrupt memory, not crash). `make check-leaks` builds the VM with `IO_CHECK_ALLOC`, runs the Io suite, and fails if anything is still allocated after the VM is freed. What a type's clone, mark and free functions may do is in `IoTag.h`.
 
 ### Debug compile flags
 - `DEBUG_EVAL_LOOP` — verbose iterative eval loop tracing

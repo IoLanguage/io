@@ -2,11 +2,7 @@
 // metadoc State copyright Steve Dekorte 2002
 // metadoc State license BSD revised
 
-#ifdef IOSTATE_C
-#define IO_IN_C_FILE
-#endif
 #include "Common_inline.h"
-#ifdef IO_DECLARE_INLINES
 
 // booleans --------------------------------------------------------
 
@@ -91,8 +87,15 @@ IOINLINE void IoState_addValue_(IoState *self, IoObject *v) {
     IoState_unreferencedStackRetain_(self, v);
 }
 
+// For what a clone function returned (see IOCLONE). That is usually a new
+// object, white already, and adding it again only counts it towards the
+// next marking step. But it may be one that exists: a Sequence clones a
+// symbol as itself. If the collector has already marked that one, moving
+// it back to the whites would free it at the end of the cycle while still
+// referred to, so only a white object is added.
 IOINLINE void IoState_addValueIfNecessary_(IoState *self, IoObject *v) {
-    if (v->prev) {
+    if (v->prev &&
+        Collector_markerIsWhite_(self->collector, (CollectorMarker *)v)) {
         Collector_addValue_(self->collector, v);
     }
     IoState_unreferencedStackRetain_(self, v);
@@ -134,9 +137,6 @@ IOINLINE void IoState_popRetainPool_(void *self, uintptr_t mark) {
 
 IOINLINE void IoState_popRetainPoolExceptFor_(void *state, void *obj) {
     IoState *self = (IoState *)state;
-#ifdef STACK_POP_CALLBACK
-    IoObject_isReferenced_(((IoObject *)obj), 1);
-#endif
     IoState_popRetainPool(self);
     IoState_stackRetain_(self, (IoObject *)obj);
 }
@@ -294,5 +294,3 @@ IOINLINE int IoState_stopStatusNumber(IoState *self, IoObject *obj) {
     return MESSAGE_STOP_STATUS_NORMAL;
 }
 
-#undef IO_IN_C_FILE
-#endif

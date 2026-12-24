@@ -1,9 +1,7 @@
 // metadoc List copyright Steve Dekorte 2002
 // metadoc List license BSD revised
 
-#define LIST_C
 #include "List.h"
-#undef LIST_C
 #include <stdlib.h>
 
 List *List_new(void) {

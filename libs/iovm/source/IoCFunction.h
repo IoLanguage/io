@@ -30,13 +30,15 @@ typedef struct {
                     // data
     IoUserFunction *func;
     IoSymbol *uniqueName;
-    clock_t profilerTime;
+    unsigned long profCalls; // Profiler: calls counted while it was on
     unsigned int isLazyArgs; // 1 = special form, args must not be pre-evaluated
 } IoCFunctionData;
 
 IOVM_API IoCFunction *IoCFunction_proto(void *state);
 IOVM_API void IoCFunction_protoFinish(void *state);
 IOVM_API IoCFunction *IoCFunction_rawClone(IoCFunction *self);
+IOVM_API void IoCFunction_rawResetProfilerCalls(IoCFunction *self);
+IOVM_API unsigned long IoCFunction_rawProfilerCalls(IoCFunction *self);
 IOVM_API IoCFunction *
 IoCFunction_newWithFunctionPointer_tag_name_(void *state, IoUserFunction *s,
                                              IoTag *typeTag, const char *name);

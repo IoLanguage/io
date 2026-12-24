@@ -90,6 +90,7 @@ static void output_append(const char *data, size_t len) {
 		output_cap = (output_len + len + 1) * 2;
 		if (output_cap < 4096) output_cap = 4096;
 		output_buf = realloc(output_buf, output_cap);
+		if (!output_buf) io_outOfMemory_(output_cap);
 	}
 	memcpy(output_buf + output_len, data, len);
 	output_len += len;
@@ -797,6 +798,8 @@ static void run_scheduler(int canSlice) {
 	state->hostPollCountdown = 0;
 
 	IoObject *result = state->ioNil;
+	// Profiler: the time since the last tick ended was JS's
+	if (state->profilerOn) IoState_profilerSkip_(state);
 	state->nestedEvalDepth++;
 	for (;;) {
 		result = IoState_evalLoop_(state);

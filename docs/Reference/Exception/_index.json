@@ -12,6 +12,7 @@
               "members": [
                 {"name": "_Resumption", "description": "A simple object whose invoke(v) returns v."},
                 {"name": "_findHandler", "description": "Walks handler stacks from the current coroutine up through the parentCoroutine chain.\n\t\tReturns the first matching handler block for this exception type, or nil."},
+                {"name": "backTraceString", "description": "Returns what showStack prints for this exception: its type and\n\t\terror, then the calls that led to it, innermost first. It describes\n\t\tthis exception whatever its coroutine has raised since, which\n\t\t<tt>coroutine backTraceString</tt> does not."},
                 {"name": "catch", "signature": "(exceptionProto)", "description": "Catch an exception with the specified exception prototype."},
                 {"name": "caughtMessage", "description": "Returns the message object associated with the exception."},
                 {"name": "error", "description": "Returns the coroutine that the exception occurred in."},
@@ -20,7 +21,10 @@
                 {"name": "pass", "description": "Pass the exception up the stack."},
                 {"name": "raise", "signature": "(error, optionalNestedException)", "description": "Raise an exception with the specified error message."},
                 {"name": "showStack", "description": "Print the exception and related stack."},
-                {"name": "signal", "signature": "(error, optionalNestedException)", "description": "Raises a resumable exception. If a matching handler is installed via withHandler,\n\t\tthe handler is called with (exception, resume). The handler can resume\n\t\texecution at the signal site by calling resume invoke(value), or simply returning\n\t\ta value (which auto-resumes). If no handler is found, falls back to non-resumable raise."}
+                {"name": "signal", "signature": "(error, optionalNestedException)", "description": "Raises a resumable exception. If a matching handler is installed via withHandler,\n\t\tthe handler is called with (exception, resume). The handler can resume\n\t\texecution at the signal site by calling resume invoke(value), or simply returning\n\t\ta value (which auto-resumes). If no handler is found, falls back to non-resumable raise."},
+                {"name": "stackTrace", "description": "Where the exception was raised, recorded by the VM when it is raised: a\n\tflat List with two items per entry, innermost first, the Message being\n\tevaluated and the type name of its target. nil if never raised. See\n\tstackTraceLines for a readable form."},
+                {"name": "stackTraceIgnoredNames", "description": "Names of the VM's own raising steps, left out of the top of stackTraceLines."},
+                {"name": "stackTraceLines", "description": "Returns the stack trace as a List of strings, innermost call first,\n\t\teach \"TargetType messageName    file line\". The VM's own raising\n\t\tsteps and the command line's frames are left out. A\n\t\tmethod that was the last call in its caller replaces it (a tail\n\t\tcall), so such callers do not appear."}
               ]
             }
           ]

@@ -68,7 +68,7 @@ export function makeIoProxy(vm, ioHandle) {
 // Write the arguments and the message name to the bridge buffer and call
 // io_send. Returns the status and what Io left in the buffer.
 function send(vm, exportName, ioHandle, messageName, args) {
-	if (!vm.wasm) throw new Error("Io VM not loaded");
+	if (!vm.wasm) throw vm.notLoaded();
 
 	// The message name goes in the bridge buffer right after the args, not in
 	// the input buffer, which may still hold the source of an eval that is

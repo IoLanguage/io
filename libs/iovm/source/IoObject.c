@@ -26,9 +26,7 @@ annotated below.
 */
 
 #include "IoState.h"
-#define IOOBJECT_C
 #include "IoObject.h"
-#undef IOOBJECT_C
 #include "IoCoroutine.h"
 #ifdef IO_CALLCC
 #include "IoContinuation.h"
@@ -90,22 +88,11 @@ IoObject *IoObject_justAlloc(IoState *state) {
 }
 
 /*cdoc Object IoObject_alloc(self)
-Primary allocator used by the clone paths. Pops from the IoState
-recycled-object pool when IOSTATE_RECYCLING_ON is defined; otherwise
-falls through to IoObject_justAlloc. Resets markerCount so the new
-object does not carry over any become-tracking from its previous life
-in the pool.
+Primary allocator used by the clone paths: IoObject_justAlloc, with
+markerCount reset so the new object carries no become-tracking.
 */
 IoObject *IoObject_alloc(IoObject *self) {
-    IoObject *child;
-
-#ifdef IOSTATE_RECYCLING_ON
-    child = List_pop(IOSTATE->recycledObjects);
-    if (!child)
-#endif
-    {
-        child = IoObject_justAlloc(IOSTATE);
-    }
+    IoObject *child = IoObject_justAlloc(IOSTATE);
 
     IoObject_markerCount_(child, 0);
 
@@ -552,7 +539,7 @@ void IoObject_rawAppendProto_(IoObject *self, IoObject *p) {
         IoObject_protos_(self, io_realloc(oldProtos,
                                           (count + 2) * sizeof(IoObject *)));
     }
-    IoObject_protos(self)[count] = IOREF(p);
+    IoObject_protos(self)[count] = IOREF(self, p);
     IoObject_protos(self)[count + 1] = NULL;
     if (p) IoObject_isProto_(p, 1);
     IoObject_lookupChanged(self);
@@ -583,7 +570,7 @@ void IoObject_rawPrependProto_(IoObject *self, IoObject *p) {
         memmove(dst, src, oldSize);
     }
 
-    IoObject_protoAtPut_(self, 0, IOREF(p));
+    IoObject_protoAtPut_(self, 0, IOREF(self, p));
     if (p) IoObject_isProto_(p, 1);
     IoObject_lookupChanged(self);
 }
@@ -650,7 +637,7 @@ a caller that gives an existing object a new proto must.
 */
 void IoObject_rawSetProto_(IoObject *self, IoObject *proto) {
     IoObject_rawRemoveAllProtos(self);
-    IoObject_protos(self)[0] = IOREF(proto);
+    IoObject_protos(self)[0] = IOREF(self, proto);
     if (proto && !IoObject_isProto(proto)) IoObject_isProto_(proto, 1);
 }
 
@@ -762,72 +749,10 @@ void IoObject_freeSlots(
     IoObject_slots_(self, NULL);
 }
 
-/*cdoc Object IoObject_willFree(self)
-Pre-free hook used only under COLLECTOR_USE_REFCOUNT builds to
-decrement reference counts on every slot value before the object's
-data is reclaimed. With the tri-color collector (default) this is a
-no-op.
-*/
-void IoObject_willFree(IoObject *self) {
-#ifdef COLLECTOR_USE_REFCOUNT
-    if (IoObject_ownsSlots(self)) {
-        PHASH_FOREACH(IoObject_slots(self), k, v,
-            (void)k;
-            Collector_value_removingRefTo_(IOCOLLECTOR, v);
-        );
-    }
-#else
-    (void)self;
-#endif
-}
-
 /*cdoc Object IoObject_free(self)
-Collector freeFunc entry point. Either hands the object fully over to
-IoObject_dealloc or, when IOSTATE_RECYCLING_ON is enabled and the
-recycle pool has room, scrubs its flags / protos / slots and stashes
-it on IOSTATE->recycledObjects for IoObject_alloc to pick up. The
-recycled form keeps only the bare marker + slots hash shell.
+Collector freeFunc entry point: hands the object to IoObject_dealloc.
 */
-void IoObject_free(IoObject *self) // prepare for io_free and possibly recycle
-{
-#ifdef IOSTATE_RECYCLING_ON
-    if (List_size(IOSTATE->recycledObjects) >= IOSTATE->maxRecycledObjects)
-#endif
-    {
-        IoObject_dealloc(self);
-        // CollectorMarker_free((CollectorMarker *)self);
-    }
-#ifdef IOSTATE_RECYCLING_ON
-    else {
-        // printf("recycling %p\n", (void *)self);
-        IoObject_rawRemoveAllProtos(self);
-
-#ifdef IOOBJECT_PERSISTENCE
-        IoObject_isDirty_(self, 0);
-#endif
-
-        IoObject_hasDoneLookup_(self, 0);
-        IoObject_isSymbol_(self, 0);
-        IoObject_isLocals_(self, 0);
-        IoObject_isProto_(self, 0);
-        IoObject_isActivatable_(self, 0);
-
-        // if (IoObject_ownsSlots(self))
-        {
-            // IoObject_freeSlots(self);
-            PHash_clean(IoObject_slots(self));
-        }
-        /*
-        else
-        {
-                IoObject_slots_(self, NULL);
-        }
-        */
-
-        List_append_(IOSTATE->recycledObjects, self);
-    }
-#endif
-}
+void IoObject_free(IoObject *self) { IoObject_dealloc(self); }
 
 /*cdoc Object IoObject_dealloc(self)
 Truly frees the object: runs listener notifications, tag-specific
@@ -2305,31 +2230,6 @@ IoNumber *IoObject_getNumberSlot(IoObject *self,
 }
 */
 
-/*cdoc Object IoObject_rawGetUArraySlot(self, locals, m, slotName)
-Read a Sequence-valued slot and return its backing UArray. IOASSERT
-raises an Io-level exception if the slot is missing or not a Sequence.
-Used by primitives that want to work on the raw byte buffer without
-going through the Seq wrapper.
-*/
-UArray *IoObject_rawGetUArraySlot(IoObject *self, IoObject *locals,
-                                  IoMessage *m, IoSymbol *slotName) {
-    IoSeq *seq = IoObject_getSlot_(self, slotName);
-    IOASSERT(ISSEQ(seq), CSTRING(slotName));
-    return IoSeq_rawUArray(seq);
-}
-
-/*cdoc Object IoObject_rawGetMutableUArraySlot(self, locals, m, slotName)
-Mutable-access variant of IoObject_rawGetUArraySlot. Identical body
-today; the separate name documents intent at the call site and leaves
-room for a future copy-on-write check.
-*/
-UArray *IoObject_rawGetMutableUArraySlot(IoObject *self, IoObject *locals,
-                                         IoMessage *m, IoSymbol *slotName) {
-    IoSeq *seq = IoObject_getSlot_(self, slotName);
-    IOASSERT(ISSEQ(seq), CSTRING(slotName));
-    return IoSeq_rawUArray(seq);
-}
-
 IO_METHOD(IoObject, argIsActivationRecord) {
     /*doc Object argIsActivationRecord
     Note: seems to be an obsolete method.
@@ -2425,6 +2325,9 @@ IO_METHOD(IoObject, become) {
     IoObject_incrementMarkerCount(v);
     IoObject_dealloc(self);
     CollectorMarker_setObject_(self, IoObject_deref(v));
+    // self now reaches what v reaches; if self was traversed already,
+    // traverse it again
+    Collector_regrayIfMarking_(IOCOLLECTOR, self);
     return self;
 }
 
@@ -2438,7 +2341,7 @@ IOVM_API IoObject *IoObject_hasDirtySlot_(IoObject *self, IoObject *locals,
     // IoSymbol *slotName = IoMessage_locals_symbolArgAt_(m, locals, 0);
     int result =
         PHash_hasDirtyKey_(IoObject_slots(self),
-                           IOREF(IoMessage_locals_symbolArgAt_(m, locals, 0)));
+                           IOREF(self, IoMessage_locals_symbolArgAt_(m, locals, 0)));
     return IOBOOL(self, result);
 }
 

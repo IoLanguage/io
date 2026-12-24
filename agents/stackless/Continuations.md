@@ -270,6 +270,16 @@ Two mechanisms work together to keep frame stacks flat for recursive patterns:
    `frame->call` and `frame->savedCall` for Call stop status. This prevents the
    `relayStopStatus`/`?` operator from losing its RETURN status when TCO replaces
    `frame->call` after an in-place if optimization.
+4. **Releasing the callers** (2026-12-16): reusing the frame does not keep a
+   tail-recursive method at a constant size, and nothing does. The new Call's sender
+   is the caller's locals, which hold the caller's Call, whose sender is the caller
+   before: every caller can be reached from the method running, so every one is kept.
+   Each Call records whether its sender made a tail call (`senderMadeTailCall`), and
+   when the frame returns `IoState_releaseTailCallers_` returns those senders to the
+   pools, since no frame of their own will. The tail call itself cuts the retain stack
+   back to the frame's mark, which no program can see. Releasing callers at the tail
+   call was built and taken out the same day; the Roadmap's parked entry "A long tail
+   recursion keeps every caller alive" says why.
 
 ### Phase 6: Coroutine Replacement - COMPLETE
 

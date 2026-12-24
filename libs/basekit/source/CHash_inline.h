@@ -5,11 +5,7 @@
         keys and values are references (they are not copied or freed)
 */
 
-#ifdef CHASH_C
-#define IO_IN_C_FILE
-#endif
 #include "Common_inline.h"
-#ifdef IO_DECLARE_INLINES
 
 #define CRecords_recordAt_(records, pos)                                       \
     (CHashRecord *)(records + (pos * sizeof(CHashRecord)))
@@ -128,5 +124,3 @@ IOINLINE void CHash_clean(CHash *self) {
         }                                                                      \
     }
 
-#undef IO_IN_C_FILE
-#endif

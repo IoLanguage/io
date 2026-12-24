@@ -30,11 +30,21 @@ HOST_CC     := cc
 CC          := $(WASI_SDK)/bin/clang
 AR          := $(WASI_SDK)/bin/llvm-ar
 
+# Link-time optimisation: the compiler inlines across files when linking.
+# About 5% faster (bench/micro.io 1.81 -> 1.71 s); a one-file rebuild
+# takes about 4 s instead of 0.3. `make LTO=` turns it off while
+# iterating. Objects built one way can't be linked the other: after
+# switching, rebuild with `make -B`.
+LTO         ?= 1
+LTO_FLAGS   := $(if $(LTO),-flto,)
+
 CFLAGS      := --sysroot=$(WASI_SDK)/share/wasi-sysroot \
-               -D__wasi__ -DUSE_BUILTIN_NAN -D__STDC_IEC_559__ \
+               -D__STDC_IEC_559__ \
                -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_SIGNAL \
-               -fno-exceptions -O2 \
+               -fno-exceptions -O2 $(LTO_FLAGS) \
                -msimd128 \
+               -Werror=incompatible-pointer-types -Werror=int-conversion \
+               -Werror=implicit-function-declaration -Werror=return-type \
                -Ilibs/basekit/source \
                -Ilibs/basekit/source/simd_cph/include \
                -Ilibs/garbagecollector/source \
@@ -42,7 +52,7 @@ CFLAGS      := --sysroot=$(WASI_SDK)/share/wasi-sysroot \
                -Ideps/parson \
                -Ideps/libtommath
 
-LDFLAGS     := -lwasi-emulated-process-clocks -lwasi-emulated-signal -static
+LDFLAGS     := $(LTO_FLAGS) -O2 -lwasi-emulated-process-clocks -lwasi-emulated-signal -static
 
 # --- Version ---
 #
@@ -70,7 +80,7 @@ DEPFLAGS    = -MMD -MP
 
 BASEKIT_SRCS := $(wildcard libs/basekit/source/*.c)
 GC_SRCS      := $(wildcard libs/garbagecollector/source/*.c)
-IOVM_SRCS    := $(filter-out %/IoState_iterative_fast.c, $(wildcard libs/iovm/source/*.c))
+IOVM_SRCS    := $(wildcard libs/iovm/source/*.c)
 PARSON_SRCS  := deps/parson/parson.c
 TOMMATH_SRCS := $(wildcard deps/libtommath/*.c)
 
@@ -86,7 +96,7 @@ IO_SOURCES  := $(wildcard libs/iovm/io/*.io)
 
 # --- Targets ---
 
-.PHONY: all test check check-sweep clean regenerate browser serve check-browser check-browser-node npm-package check-npm-package component check-component embed check-embed check-embed-python embed-bindings
+.PHONY: all test check check-sweep check-collector check-variants check-leaks check-callcc clean regenerate browser serve check-browser check-browser-node npm-package check-npm-package component check-component embed check-embed check-embed-python embed-bindings
 
 all: $(BINDIR)/io_static
 
@@ -99,6 +109,23 @@ check: $(BINDIR)/io_static $(BINDIR)/test_iterative_eval
 	@wasmtime $(BINDIR)/io_static -e 'Exception raise("expected")' >/dev/null 2>&1; \
 		status=$$?; if [ $$status -ne 1 ]; then \
 		echo "FAIL: an uncaught exception exited with $$status, not 1"; exit 1; fi
+	@# Running out of memory stops the VM with a message, before a failed
+	@# allocation is used (in WebAssembly, writing through NULL corrupts
+	@# memory instead of crashing)
+	@wasmtime -W max-memory-size=67108864 $(BINDIR)/io_static -e 'l := list; loop(l append(Object clone))' \
+		>$(BUILD)/oom.txt 2>&1; status=$$?; \
+		if [ $$status -ne 134 ] || ! grep -q '^Io: out of memory' $(BUILD)/oom.txt; then \
+		echo "FAIL: out of memory exited with $$status:"; head -5 $(BUILD)/oom.txt; exit 1; fi
+	@$(MAKE) --no-print-directory check-collector
+	@$(MAKE) --no-print-directory check-variants
+	@$(MAKE) --no-print-directory check-leaks
+	@$(MAKE) --no-print-directory check-callcc
+	@# A call through a pointer to a function of another type traps in
+	@# WebAssembly; with LTO the linker replaces such a call with a trap
+	@# stub named ..._bitcast_invalid
+	@if strings $(BINDIR)/io_static | grep -q 'bitcast_invalid'; then \
+		echo "FAIL: a function is called through a pointer of another type:"; \
+		strings $(BINDIR)/io_static | grep -o '[A-Za-z_0-9]*bitcast_invalid' | sort -u; exit 1; fi
 	@wasmtime $(BINDIR)/io_static -e 'try(Exception raise("caught")); System exit(3)' >/dev/null 2>&1; \
 		status=$$?; if [ $$status -ne 3 ]; then \
 		echo "FAIL: System exit(3) exited with $$status"; exit 1; fi
@@ -136,6 +163,63 @@ check: $(BINDIR)/io_static $(BINDIR)/test_iterative_eval
 # Calls every primitive with bad arguments; see the script. Its "." is a
 # folder under build/ that it empties itself, since some primitives create
 # files.
+# The collector marks incrementally, so a store of an object reference
+# must tell it (IOSET/IOREF). tools/check_stores.py finds stores in the C
+# source that don't; then the Io suite runs in check mode, which reports
+# any object the collector would have freed while still referred to.
+check-collector: $(BINDIR)/io_static
+	@python3 tools/check_stores.py
+	@mkdir -p $(BUILD)
+	@wasmtime --env IO_COLLECTOR_CHECK=1 --dir=. --dir=/tmp $(BINDIR)/io_static \
+		libs/iovm/tests/correctness/run.io >$(BUILD)/collector-check.txt 2>&1; \
+		status=$$?; \
+		if grep -q '^Collector check' $(BUILD)/collector-check.txt; then \
+		echo "FAIL: the collector missed stores:"; \
+		grep '^Collector check' $(BUILD)/collector-check.txt | sort | uniq -c; exit 1; fi; \
+		if [ $$status -ne 0 ]; then tail -20 $(BUILD)/collector-check.txt; exit 1; fi; \
+		echo "collector check OK: nothing missed"
+
+# Builds that are switched off by default still have to compile:
+# non-incremental marking (to hunt a bug) and callcc. Syntax only.
+check-variants: $(VERSION_HEADER)
+	@for flag in COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP IO_CALLCC IO_CHECK_ALLOC; do \
+		for f in $(BASEKIT_SRCS) $(GC_SRCS) $(IOVM_SRCS); do \
+		$(CC) $(CFLAGS) -D$$flag -fsyntax-only -Wno-everything $$f || exit 1; \
+		done; echo "variant compiles: $$flag"; done
+
+# The VM built with IO_CALLCC, which deployed builds leave out (Steve,
+# 2026-12-24: on for testing, not when deployed): the C tests (callcc's
+# are compiled only then), the Io suite, and the callcc tests, all in
+# collector check mode
+CALLCC_BUILD := $(BUILD)/callcc
+check-callcc:
+	@$(MAKE) --no-print-directory BUILD=$(CALLCC_BUILD) LTO= CC="$(CC) -DIO_CALLCC" \
+		$(CALLCC_BUILD)/bin/io_static $(CALLCC_BUILD)/bin/test_iterative_eval >/dev/null
+	@wasmtime $(CALLCC_BUILD)/bin/test_iterative_eval >$(CALLCC_BUILD)/c.txt 2>&1 \
+		|| { tail -20 $(CALLCC_BUILD)/c.txt; exit 1; }
+	@for suite in correctness callcc; do \
+		wasmtime --env IO_COLLECTOR_CHECK=1 --dir=. --dir=/tmp $(CALLCC_BUILD)/bin/io_static \
+		libs/iovm/tests/$$suite/run.io >$(CALLCC_BUILD)/$$suite.txt 2>&1 \
+		|| { tail -20 $(CALLCC_BUILD)/$$suite.txt; exit 1; }; \
+		if grep -q '^Collector check' $(CALLCC_BUILD)/$$suite.txt; then \
+		echo "FAIL: the collector missed stores in the callcc build ($$suite):"; \
+		grep '^Collector check' $(CALLCC_BUILD)/$$suite.txt | sort | uniq -c; exit 1; fi; done
+	@echo "callcc build OK: C tests, Io suite, callcc tests"
+
+# The VM built with IO_CHECK_ALLOC, which records every block it allocates
+# and lists those still allocated after the VM is freed; the Io suite run
+# on it must leave none (the suite makes several VMs, through Sandbox)
+LEAKS_BUILD := $(BUILD)/checkalloc
+check-leaks:
+	@$(MAKE) --no-print-directory BUILD=$(LEAKS_BUILD) LTO= CC="$(CC) -DIO_CHECK_ALLOC" $(LEAKS_BUILD)/bin/io_static >/dev/null
+	@wasmtime --dir=. --dir=/tmp $(LEAKS_BUILD)/bin/io_static libs/iovm/tests/correctness/run.io \
+		>$(LEAKS_BUILD)/out.txt 2>&1 || { tail -20 $(LEAKS_BUILD)/out.txt; exit 1; }
+	@if tail -1 $(LEAKS_BUILD)/out.txt | grep -q ' 0 bytes in 0 blocks'; then \
+		echo "leak check OK: nothing left allocated"; else \
+		echo "FAIL: blocks still allocated after the VM was freed:"; \
+		grep 'bytes$$' $(LEAKS_BUILD)/out.txt | awk '{print $$3}' | sort | uniq -c | sort -rn | head; \
+		tail -1 $(LEAKS_BUILD)/out.txt; exit 1; fi
+
 check-sweep: $(BINDIR)/io_static
 	@mkdir -p $(BUILD)/sweep/work
 	@wasmtime --dir=$(BUILD)/sweep/work::. --dir=libs/iovm/tests/sweep::/sweep $(BINDIR)/io_static \

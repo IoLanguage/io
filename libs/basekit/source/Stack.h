@@ -23,22 +23,13 @@
 extern "C" {
 #endif
 
-#ifdef LOW_MEMORY_SYSTEM
 #define STACK_START_SIZE 512
 #define STACK_RESIZE_FACTOR 2
-#else
-#define STACK_START_SIZE 512
-#define STACK_RESIZE_FACTOR 2
-#endif
 
 typedef void(StackDoCallback)(void *);
 typedef void(StackDoOnCallback)(void *, void *);
 
-//#define STACK_POP_CALLBACK
 
-#ifdef STACK_POP_CALLBACK
-typedef void(StackPopCallback)(void *);
-#endif
 
 typedef struct {
     void **items;
@@ -46,9 +37,6 @@ typedef struct {
     void **top;
     intptr_t lastMark;
 
-#ifdef STACK_POP_CALLBACK
-    StackPopCallback *popCallback;
-#endif
 } Stack;
 
 #define Stack_popCallback_(self, callback) self->popCallback = callback;

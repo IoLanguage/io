@@ -145,9 +145,12 @@ How choices are made while building it.
   project with few people, such as a JIT, can now be developed with few
   resources. Complexity of implementation is less of a reason to rule
   something out than it used to be. *(Steve, 2026-11-29.)*
-- **Keep what works.** The existing incremental collector stays; WASM GC's
-  type system is a poor fit for a dynamic prototype-based object model.
-  *(Roadmap, "Key Architectural Decisions".)*
+- **Keep what works.** Io's own collector stays; WASM GC's type system
+  is a poor fit for a dynamic prototype-based object model. *(Roadmap,
+  "Key Architectural Decisions".)* The collector was built incremental;
+  that mode was turned off in 2009 to hunt a bug and stayed off. It is
+  meant to be on, and off only while hunting a bug. *(Steve,
+  2026-12-23.)*
 
 ## Goals
 
@@ -226,6 +229,11 @@ How choices are made while building it.
     failure partway leaves nothing half changed. *(Steve, 2026-11-29: "a
     major feature goal". Notes are in the roadmap under "Wanted
     eventually".)*
+13. **Usable for user interfaces.** The VM should not pause a program
+    long enough to drop a frame: the collector's work is spread out, or
+    done while the program is idle. *(Steve, 2026-12-23: "I wanted Io to
+    be usable for user interfaces, and that's a situation where any
+    pause would be frustrating.")*
 
 ## Not goals
 

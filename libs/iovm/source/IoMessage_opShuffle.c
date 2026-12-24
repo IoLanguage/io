@@ -307,6 +307,11 @@ void Level_finish(Level *self) {
                 List_copy_(IoMessage_rawArgList(self->message),
                            IoMessage_rawArgList(arg));
                 List_removeAll(IoMessage_rawArgList(arg));
+                // The arguments are now held only through self->message,
+                // which incremental marking may have traversed already
+                Collector_regrayIfMarking_(
+                    ((IoState *)IoObject_tag(self->message)->state)->collector,
+                    self->message);
             }
         }
     }
@@ -331,7 +336,7 @@ void Level_attach(Level *self, IoMessage *msg) {
         break;
 
     case NEW:
-        self->message = msg;
+        self->message = msg; // no barrier: a C struct, not an object
         break;
 
     case UNUSED:
@@ -347,7 +352,7 @@ a Level as the shuffler walks a chain of non-operator messages.
 void Level_attachAndReplace(Level *self, IoMessage *msg) {
     Level_attach(self, msg);
     self->type = ATTACH;
-    self->message = msg;
+    self->message = msg; // no barrier: a C struct, not an object
 }
 
 /*cdoc Message Level_setAwaitingFirstArg(self, msg, precedence)
@@ -357,13 +362,13 @@ precedence is what Levels_popDownTo compares against to unwind.
 */
 void Level_setAwaitingFirstArg(Level *self, IoMessage *msg, int precedence) {
     self->type = ARG;
-    self->message = msg;
+    self->message = msg; // no barrier: a C struct, not an object
     self->precedence = precedence;
 }
 
 void Level_setAlreadyHasArgs(Level *self, IoMessage *msg) {
     self->type = ATTACH;
-    self->message = msg;
+    self->message = msg; // no barrier: a C struct, not an object
 }
 
 /*cdoc Message Levels_levelForOp(self, messageName, messageSymbol, msg)
@@ -538,7 +543,7 @@ static int Levels_splitOperatorMinus(Levels *self, IoMessage *msg) {
     }
 
     IoMessage_rawCopySourceLocation(minus, msg);
-    DATA(msg)->name = IoObject_addingRef_(msg, opName);
+    IOSET(msg, DATA(msg)->name, opName);
     IoMessage_rawSetNext_(msg, minus);
     return 1;
 }
@@ -637,7 +642,7 @@ void Levels_attach(Levels *self, IoMessage *msg, List *expressions) {
         }
 
         // a("a") := b ;  ->  setSlot("a") := b ;
-        DATA(attaching)->name = IoObject_addingRef_(attaching, setSlotName);
+        IOSET(attaching, DATA(attaching)->name, setSlotName);
 
         currentLevel->type = ATTACH;
 
@@ -725,6 +730,8 @@ void Levels_attach(Levels *self, IoMessage *msg, List *expressions) {
             List_copy_(IoMessage_rawArgList(brackets),
                        IoMessage_rawArgList(msg));
             List_removeAll(IoMessage_rawArgList(msg));
+            // held only through brackets now, made after msg was
+            Collector_regrayIfMarking_(state->collector, brackets);
 
             // Insert the brackets message between msg and its next message
             IoMessage_rawSetNext_(brackets, DATA(msg)->next);

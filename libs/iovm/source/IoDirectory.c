@@ -93,7 +93,7 @@ IoDirectory *IoDirectory_proto(void *state) {
     IoObject_tag_(self, IoDirectory_newTag(state));
 
     IoObject_setDataPointer_(self, io_calloc(1, sizeof(IoDirectoryData)));
-    DATA(self)->path = IOSYMBOL(".");
+    IOSET(self, DATA(self)->path, IOSYMBOL("."));
 
     IoState_registerProtoWithId_((IoState *)state, self, protoId);
 
@@ -147,7 +147,7 @@ filesystem; callers typically follow with exists/items.
 */
 IoDirectory *IoDirectory_newWithPath_(void *state, IoSymbol *path) {
     IoDirectory *self = IoDirectory_new(state);
-    DATA(self)->path = IOREF(path);
+    IOSET(self, DATA(self)->path, path);
     return self;
 }
 
@@ -158,7 +158,7 @@ have attached to the parent Directory object.
 */
 IoDirectory *IoDirectory_cloneWithPath_(IoDirectory *self, IoSymbol *path) {
     IoDirectory *d = IOCLONE(self);
-    DATA(d)->path = IOREF(path);
+    IOSET(d, DATA(d)->path, path);
     return d;
 }
 
@@ -196,7 +196,7 @@ IO_METHOD(IoDirectory, setPath) {
 
     IoSymbol *path = IoMessage_locals_symbolArgAt_(m, locals, 0);
     if (IOSTATE->errorRaised) return IONIL(self);
-    DATA(self)->path = IOREF(path);
+    IOSET(self, DATA(self)->path, path);
 
     /*
     {

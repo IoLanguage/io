@@ -1,6 +1,6 @@
 # Io — Full Documentation
 
-Site build: Io · 2026-12-15 · 7f31467e
+Site build: Io · 2026-12-24 · aa5b7832
 
 Io is a dynamic, prototype-based language built on a few simple ideas taken from Smalltalk (all values are objects), Self (prototypes, not classes), NewtonScript (differential inheritance), Act1 (actors and futures for concurrency), Lisp (code is a runtime-inspectable message tree), and Lua (small and embeddable).
 
@@ -4428,7 +4428,7 @@ Source: /docs/Implementation/Reference/Collector/
 
 # Collector
 
-Thin Io-facing wrapper around the underlying C Collector (see basekit/source/Collector.c). There is no dedicated IoCollector struct — the proto is just an IoObject carrying a method table; every method forwards to Collector_* on IOSTATE->collector. Because of that, the file has no tag/newTag/rawClone/free/mark functions: lifecycle of the collector itself is owned by IoState. The Io-level methods exposed here (collect, setMarksPerAlloc, allObjects, dirtyObjects, etc.) let scripts tune and inspect the incremental tri-color mark-sweep at runtime. COLLECTOR_FOREACH iterates every live marker and is used by the introspection methods.
+Thin Io-facing wrapper around the underlying C Collector (see basekit/source/Collector.c). There is no dedicated IoCollector struct — the proto is just an IoObject carrying a method table; every method forwards to Collector_* on IOSTATE->collector. Because of that, the file has no tag/newTag/rawClone/free/mark functions: lifecycle of the collector itself is owned by IoState. The Io-level methods exposed here (collect, setMarksPerAlloc, allObjects, dirtyObjects, etc.) let scripts tune and inspect the incremental tri-color mark-sweep at runtime (COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP in Collector.h turns incremental marking off, to tell whether a bug comes from it). COLLECTOR_FOREACH iterates every live marker and is used by the introspection methods.
 
 
 ---
@@ -4538,7 +4538,7 @@ Source: /docs/Implementation/Reference/Lexer/
 
 # Lexer
 
-Hand-written UTF-8 aware tokenizer that turns an Io source string into a List of IoTokens. The lexer is driven by IoLexer_lex which kicks off a recursive IoLexer_readMessage loop; each sub-reader (readIdentifier, readOperator, readNumber, readQuote, readComment, ...) uses a position-saving pushPos / popPos / popPosBack convention to implement try-then-backtrack parsing without a separate parse state. Emitted tokens are appended both to the flat tokenStream List (parallel consumption order by the parser) and chained via nextToken links inside IoToken itself. Nested `/*...*\/` comments, triple-quoted strings, hex and decimal literals with exponents, backslash line continuations, and synthesised group-name tokens for `[...]` and `{...}` are all handled here. The parser in IoMessage_parser.c pops tokens off the stream and routes them through IoMessage_ifPossibleCache Token_.
+Hand-written UTF-8 aware tokenizer that turns an Io source string into a List of IoTokens. The lexer is driven by IoLexer_lex which kicks off a recursive IoLexer_readMessage loop; each sub-reader (readIdentifier, readOperator, readNumber, readQuote, readComment, ...) uses a position-saving pushPos / popPos / popPosBack convention to implement try-then-backtrack parsing without a separate parse state. Emitted tokens are appended both to the flat tokenStream List (parallel consumption order by the parser) and chained via nextToken links inside IoToken itself. Nested `/ *...* /` comments, triple-quoted strings, hex and decimal literals with exponents, backslash line continuations, and synthesised group-name tokens for `[...]` and `{...}` are all handled here. The parser in IoMessage_parser.c pops tokens off the stream and routes them through IoMessage_ifPossibleCache Token_.
 
 
 ---
@@ -4568,7 +4568,7 @@ Source: /docs/Implementation/Reference/Message/
 
 # Message
 
-C implementation of Io's first-class Message. An IoMessage is the AST node and the runtime perform record rolled into one: it holds a name (IoSymbol), an args List of sub-message trees, an optional cachedResult (literal or inline-cache value), a `next` pointer to the rest of the chain, an inline slot-lookup cache (inlineCacheValue / inlineCacheContext, marked with the containing tag version), and source-location fields (label, lineNumber). Evaluation goes through IoMessage_locals_performOn_, which delegates to the iterative evaluator in IoState_iterative.c whenever a frame exists; a bootstrap-only recursive fallback handles the short window before the first eval loop starts. Most Io-visible getters/setters are thin wrappers around IoMessage_raw*_ helpers; the raw helpers are also how IoMessage_parser and IoMessage_opShuffle build and rewrite trees without running the perform machinery.
+C implementation of Io's first-class Message. An IoMessage is the AST node and the runtime perform record rolled into one: it holds a name (IoSymbol), an args List of sub-message trees, an optional cachedResult (literal or inline-cache value), a `next` pointer to the rest of the chain, a slot-lookup cache (inlineCacheProto / inlineCacheContext, valid while the state's slotVersion is unchanged), and source-location fields (label, lineNumber). Evaluation goes through IoMessage_locals_performOn_, which delegates to the iterative evaluator in IoState_iterative.c whenever a frame exists; a bootstrap-only recursive fallback handles the short window before the first eval loop starts. Most Io-visible getters/setters are thin wrappers around IoMessage_raw*_ helpers; the raw helpers are also how IoMessage_parser and IoMessage_opShuffle build and rewrite trees without running the perform machinery.
 
 
 ---
@@ -4598,7 +4598,7 @@ Source: /docs/Implementation/Reference/Profiler/
 
 # Profiler
 
-C implementation of Profiler — walks the full heap via the collector to reset or report per-Block timing data. Profiler owns no state of its own; the profiler timings live on individual IoBlocks (IoBlock_rawProfilerTime / IoBlock_rawResetProfilerTime). This module just provides the bulk reset and bulk query entry points. A commented-out CFunction branch is kept as a placeholder for extending profiling to native functions.
+The Profiler object's primitives. The measuring is in the eval loop (IoState_iterative.c, "Profiler"): while state->profilerOn, it charges time and steps to the Block that is running. What is gathered lives on each Block (and a call count on each CFunction), so reset and timedObjects walk the heap.
 
 
 ---
@@ -4712,6 +4712,7 @@ Browse every built-in object and method in Io's standard library.
   - [EvalFrame](EvalFrame/index.html)
   - [Exception](Exception/index.html)
   - [FileImporter](FileImporter/index.html)
+  - [Future](Future/index.html)
   - [Importer](Importer/index.html)
   - [List](List/index.html)
   - [Map](Map/index.html)
@@ -4782,7 +4783,7 @@ Source: /docs/Reference/Collector/
 
 # Collector
 
-A singleton containing methods related to Io's garbage collector. Io currently uses a incremental, non-moving, generational collector based on the tri-color (black/gray/white) algorithm with a write-barrier. Every N number of object allocs, the collector will walk some of the objects marked as gray, marking their connected white objects as gray and turning themselves black. Every M allocs, it will pause for a sweep where it makes sure all grays are marked black and io_frees all whites. If the sweepsPerGeneration is set to zero, it will immediately mark all blacks as white again and mark the root objects as gray. Otherwise, it will wait until the sweepsPerGeneration count is reached to do this. By adjusting the allocsPerSweep and sweepsPerGeneration appropriately, the collector can be tuned efficiently for various usage cases. Generally, the more objects in your heap, the larger you'll want this number.
+A singleton containing methods related to Io's garbage collector. Io uses a non-moving, incremental mark and sweep collector based on the tri-color (black/gray/white) algorithm. A cycle marks every object reachable from the roots and frees the rest, but the marking is done a little at a time as the program allocates, so the program is not stopped while everything alive is marked. Only the end of a cycle, which frees what was not marked, is done all at once. A cycle starts once the number of objects allocated since the last one exceeds both allocsPerSweep and half the number of objects that were alive after the last one. So the heap grows to about twice what is alive, and the time spent collecting stays about the same per allocation however much is alive. Collector collect finishes a cycle at once. setTimesPauses and longestPause measure how long the program is stopped. setChecking turns on a check that the collector frees nothing still in use, for tests.
 
 
 ---
@@ -4935,6 +4936,16 @@ An Importer for local source files.
 
 ---
 
+<!-- Page: docs/Reference/Future -->
+Source: /docs/Reference/Future/
+
+# Future
+
+What an actor message will answer. futureSend makes one for the message it queues and returns a FutureProxy for it, which becomes the result. The Future itself holds the outcome: a result, or the exception that ended the message.
+
+
+---
+
 <!-- Page: docs/Reference/Importer -->
 Source: /docs/Reference/Importer/
 
@@ -5030,7 +5041,7 @@ Source: /docs/Reference/Profiler/
 
 # Profiler
 
-A sampling profiler for timing message execution.
+Shows where a program's time goes, method by method. Profiler profile(doFile("slow.io")) prints each method that ran with the time spent in its own code, the time including the methods it called, how often it was called and how many evaluator steps it took, then the primitives by number of calls. start, stop and show do the same in pieces, and entries returns what show prints, as objects. What the numbers mean: A method's own time ("self") is the time its code was running. It includes the primitives the method called: those are counted and not timed, since timing each would cost more than most of them take. Its total adds the methods it called, in the same coroutine. Time spent waiting is in neither, and neither is code it started in another coroutine, which the body of a try is. A method whose last message calls another method hands its frame over to it (a tail call), and its total ends there. A method that calls itself is counted once for each call on the stack. A method that has not returned has no total. Steps are steps of the evaluator, about one for each message. They do not depend on the clock, so they are the same from run to run. Garbage collection, time asleep waiting for a timer, and time the host spent outside Io are reported apart and are in no method's time. Blocks made from the same code share a line. A block that has been collected by the time of the report is no longer listed; what it was charged is reported as one sum. The clock is read at each method call, return and coroutine switch. What a reading costs is measured at start and taken out of each interval, so the times are close to what the code takes when it is not being profiled. Under a JavaScript host a reading costs about as much as a small method takes, and the times of small methods are rough there; calls and steps are exact everywhere.
 
 
 ---
@@ -5070,7 +5081,7 @@ Source: /docs/Reference/State/
 
 # State
 
-High-performance iterative evaluator with aggressive optimizations: - Frame pooling (no malloc/free in hot path) - Computed gotos (faster than switch) - Inline fast paths for common cases - Local variable caching
+Iterative (non-recursive) message evaluation for Io. This provides a C-stack-independent evaluator that enables first-class continuations, serializable execution state, and network-portable coroutines.
 
 
 ---
@@ -7373,8 +7384,16 @@ Io uses date-based versioning. This page collects the notable changes of the las
 
 *On `master`, not yet tagged.*
 
+- **Running out of memory stops the VM cleanly** — a failed allocation was used as if it had succeeded, and in WebAssembly that quietly corrupts memory instead of crashing, so a program that ran out failed later in some unrelated place. Now the VM stops at once with “Io: out of memory (N bytes requested)”. In the JS module the VM is disposed: the eval running resolves with status -1 and that message, and later calls fail with it. Two leaks are fixed: each syntax error lost a little memory, and each `Sandbox` kept some after it was freed. Also fixed: `BigInt` ignored errors from the library under it (`BigInt from(1/0)` was a silent 0, now an exception), and `Date gmtOffset` wrote `-03-30` for `-0330`.
+- **Removed: `System maxRecycledObjects`, `setMaxRecycledObjects` and `recycledObjectCount`** — they set and reported a pool of freed objects for reuse, which had been switched off since 2009 and is now gone, so they did nothing.
+- **Shorter collector pauses** — the collector marks a little at a time as the program runs, as it was designed to, instead of stopping the program to mark everything alive. Incremental marking had been off since 2009. The longest pause for a map growing to 200,000 entries goes from 72 to 6 ms; with 300,000 objects alive, from 33 to 21 ms, most of what is left being the freeing at the end of a cycle. `Collector setTimesPauses` and `longestPause` measure pauses, and `Collector setChecking` checks that nothing in use is freed (`isChecking` says whether it is on).
+- **Programs with a lot alive run several times faster** — the collector started a collection every 10,000 allocations however much was alive, and each one marked everything alive. With a large heap that was most of the run time: a map growing to 200,000 entries spent 94% of it collecting. A collection now waits until more objects have been made since the last one than were alive after it, and does its work once, where it did it twice. Under Node that map takes 0.43 seconds instead of 7.4; keeping 300,000 objects while making 2 million more, 2.1 instead of 14.4. The price is memory where a lot is alive: the heap can grow to about twice what is alive between collections (151 MB instead of 93 for the second program). Programs with little alive are unchanged. `Collector allocsPerSweep` is now the least interval between collections.
 - **The comparison block of a sort can wait** — the block given to `sortBy` or `sortInPlaceBy` was called from inside a C sort, so it could not wait: on a timer, on an actor’s result, or on a JS Promise. The sort is now run by the evaluator itself, and the block can wait like any other code. It is also faster: 20,000 numbers sort in about a quarter of the time. Three things change with it. The sort is stable, so items the block does not order keep the order they had. The list is written once, at the end: a block that raises leaves it as it was, where it used to be left half sorted, and a change made to the list during the sort is lost. And a block that answers true for equal items, such as `a <= b`, still sorts but puts equal items in the reverse of their old order.
 - **Waits and actor sends cost less** — a first pass over the cost the last release added, with no change to what any code does. Under wasmtime a `futureSend` and use of its result goes from 74 to 64 &micro;s and a pair of yields from 16 to 13 &micro;s. `List removeFirst`, `isEmpty` and `isNotEmpty` are primitives now, which helps any code that uses them.
+- **The Profiler works** — `Profiler profile(code)` printed “sample size to small” for any code: it timed a function the evaluator no longer calls. It now reports, for each method that ran, the time in its own code, the time including the methods it called, the number of calls and the evaluator steps, and counts the primitives. Garbage collection, time asleep and time outside Io are reported apart. With the profiler off there is no measurable cost.
+- **A stored `call` stays what it was** — a method that kept its `call` object, in a slot or by passing or returning it, found it emptied as soon as the method returned, and later showing some other call. The usual reason to keep one is to evaluate its arguments later; that now works, and the sender’s locals it needs are kept as well.
+- **Method calls cost less when the code is nested** — the objects a call needs were reused only for the innermost 8 calls. They are now reused for 256, and when a method reached by tail calls returns, the methods that made those calls give theirs back as well. Under wasmtime a call 20 deep goes from 1.23 to 0.91 &micro;s, one 100 deep from 1.42 to 0.93, and a call that ends in a tail call from 0.80 to 0.47.
+- **The Reference pages are up to date** — they had not been regenerated for `2026.12.15`: `Future` has a page, and `cancel`, `timeout`, `endWaitWith`, `setNoSlice` and the rest of that release’s additions are listed.
 
 ## 2026.12.15 — Futures that fail, cancel and time out; JS calls that follow JS’s rules
 

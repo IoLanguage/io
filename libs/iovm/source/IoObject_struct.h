@@ -58,8 +58,9 @@ struct IoObjectData {
         isSymbol : 1; // true if the object is a unqiue sequence - a symbol
     unsigned int isLocals : 1;     // true if the Object is a locals object
     unsigned int isReferenced : 1; // 1 bit ref counter
-    unsigned int localsEscaped : 1; // a locals object something has kept a
-                                    // reference to; never recycle it
+    unsigned int localsEscaped : 1; // a locals or Call object something has
+                                    // kept a reference to; never recycle it
+    unsigned int isCall : 1;       // true if the Object is a Call
     unsigned int sentWillFree : 1; // 1 is sent willFree mes
     unsigned int isProto : 1; // set once the object has been put in another
                               // object's protos; adding or removing a slot
@@ -137,16 +138,14 @@ struct IoObjectData {
 #define IoObject_isLocals_(self, v) IoObject_deref(self)->isLocals = v;
 #define IoObject_isLocals(self) (IoObject_deref(self)->isLocals)
 
+#define IoObject_isCall_(self, v) IoObject_deref(self)->isCall = v;
+#define IoObject_isCall(self) (IoObject_deref(self)->isCall)
+
 #define IoObject_localsEscaped_(self, v) IoObject_deref(self)->localsEscaped = v;
 #define IoObject_localsEscaped(self) (IoObject_deref(self)->localsEscaped)
 
-#ifdef IO_BLOCK_LOCALS_RECYCLING
-#define IoObject_isReferenced_(self, v) IoObject_deref(self)->isReferenced = v;
-#define IoObject_isReferenced(self) (IoObject_deref(self)->isReferenced)
-#else
 #define IoObject_isReferenced_(self, v)
 #define IoObject_isReferenced(self) 0
-#endif
 
 typedef IoObject *(IoMethodFunc)(IoObject *, IoObject *, IoObject *);
 
