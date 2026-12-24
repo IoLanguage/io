@@ -27,7 +27,7 @@ what to do with sandboxed stdout.
 #include "IoList.h"
 #include "IoSeq.h"
 #include "UArray.h"
-#include "PortableTruncate.h"
+#include <unistd.h>
 #include <errno.h>
 #include <stdio.h>
 

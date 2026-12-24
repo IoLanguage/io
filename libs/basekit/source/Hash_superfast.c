@@ -2,13 +2,9 @@
 #include "Common.h"
 
 #undef get16bits
-#if defined(__GNUC__) && defined(__i386__)
-#define get16bits(d) (*((const uint16_t *)(d)))
-#else
 #define get16bits(d)                                                           \
     ((((uint32_t)(((const uint8_t *)(d))[1])) << 8) +                          \
      (uint32_t)(((const uint8_t *)(d))[0]))
-#endif
 
 uint32_t SuperFastHash(const char *data, int len) {
     uint32_t hash = len, tmp;

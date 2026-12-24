@@ -37,7 +37,7 @@ methods onto the proto during IoFile_proto.
 #include "IoList.h"
 #include "IoSeq.h"
 #include "UArray.h"
-#include "PortableTruncate.h"
+#include <unistd.h>
 #include <errno.h>
 #include <stdio.h>
 #include <sys/types.h>
@@ -441,14 +441,8 @@ IO_METHOD(IoFile, temporaryFile) {
     collected.
     */
 
-#if defined(__wasi__) || defined(__EMSCRIPTEN__) || defined(__wasm__)
     IoState_error_(IOSTATE, m, "temporary files not supported on WASM", NULL);
     return IONIL(self);
-#else
-    IoFile *newFile = IoFile_new(IOSTATE);
-    DATA(newFile)->stream = tmpfile();
-    return newFile;
-#endif
 }
 
 IO_METHOD(IoFile, openForReading) {

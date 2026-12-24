@@ -223,7 +223,7 @@ IO_METHOD(IoObject, activeCpus) {
     return IONUMBER(1);
 }
 
-#include "PortableUsleep.h"
+#include <unistd.h>
 
 /*cdoc System IoObject_sleep(self, locals, m)
 Blocks the current thread for the requested number of seconds by

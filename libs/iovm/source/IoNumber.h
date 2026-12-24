@@ -22,14 +22,12 @@ extern "C" {
 /* NAN! x86 hardware happens to set the sign bit for all those 0/0 divisions.
  * So 0/0, -0/0, 0/-0, -0/-0 all give -NaN.
  */
-#if defined(USE_BUILTIN_NAN) || !defined(NAN)
 static union {
     unsigned long long __c;
     double __d;
 } __nan_union = {0x7ff8000000000000};
 #undef NAN
 #define NAN (__nan_union.__d)
-#endif
 
 
 #define ISNUMBER(self)                                                         \

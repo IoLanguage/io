@@ -284,11 +284,7 @@ IO_METHOD(IoFile, isUserExecutable) {
     Returns true if the receiver is user group executable, false otherwise.
     */
 
-#ifdef ON_WINDOWS
-    return IOFALSE(self);
-#else
     mode_t mode = IoFile_statPointer(self, locals, m)->st_mode;
     mode_t check = S_IXUSR;
     return IOBOOL(self, mode & check);
-#endif
 }

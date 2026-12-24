@@ -3,24 +3,14 @@
         license: See _BSDLicense.txt.
 */
 
-// internally, Io always uses a forward slash "/" for path separators,
-// but on Windows, back slashes are also tolerated as path separators.
-#if defined(DOS) || defined(ON_WINDOWS)
-#define OS_PATH_SEPARATOR "\\"
-#define IO_PATH_SEPARATORS "\\/"
-#else
+// Io uses a forward slash "/" as the path separator.
 #define OS_PATH_SEPARATOR "/"
 #define IO_PATH_SEPARATORS "/"
-#endif
 
 #define IO_PATH_SEPARATOR "/"
 #define IO_PATH_SEPARATOR_DOT "."
 
-#ifdef ON_WINDOWS
-#define IS_PATH_SEPERATOR(ch) ((ch == '/') || (ch == '\\'))
-#else
 #define IS_PATH_SEPERATOR(ch) (ch == '/')
-#endif
 
 BASEKIT_API void UArray_appendPath_(UArray *self, const UArray *path);
 

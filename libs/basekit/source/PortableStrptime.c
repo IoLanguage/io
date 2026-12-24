@@ -63,9 +63,6 @@ struct dtconv {
 };
 /*#endif*/
 
-#ifdef SUNOS4
-extern int strncasecmp();
-#endif
 
 
 int readndigits(char **const buf, const size_t count) {
