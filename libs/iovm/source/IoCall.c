@@ -57,6 +57,12 @@ void IoCall_initSlots(IoCall *self) {
     DATA(self)->activated = ioNil;
     DATA(self)->coroutine = ioNil;
     DATA(self)->stopStatus = MESSAGE_STOP_STATUS_NORMAL;
+    DATA(self)->senderMadeTailCall = 0;
+    // The eval loop reuses a method's Call when the method returns, unless
+    // a reference to it was stored somewhere: IoObject_addingRef_ records
+    // that for objects with this flag.
+    IoObject_isCall_(self, 1);
+    IoObject_localsEscaped_(self, 0);
 }
 
 /*cdoc Call IoCall_proto(state)

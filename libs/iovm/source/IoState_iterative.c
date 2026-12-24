@@ -121,6 +121,174 @@ static void IoState_trimLoopRetains_(IoState *state, IoEvalFrameData *fd) {
 }
 static void IoState_activateBlockTCO_(IoState *state, IoEvalFrame *blockFrame);
 
+// ---- Recycling a method's locals and Call -------------------------------
+
+//
+// A method's locals object and its Call go back to a pool when the method
+// is finished, for the next activation to use, unless something kept a
+// reference to one of them (IoObject_addingRef_ sets localsEscaped on
+// both kinds).
+//
+// A method that made a tail call is finished too, but its locals are the
+// `call sender` of the method it called, and its Call can be reached
+// from there (`call sender call`), and so on back through every method
+// whose tail call led here. A program can look at any of them until the
+// frame returns, so that is when they are released, by
+// IoState_releaseTailCallers_. Until then a chain of tail calls keeps
+// one locals object and one Call for each call made.
+
+static void IoState_poolLocals_(IoState *state, IoObject *locals) {
+    // Locals whose proto list the method changed (thisLocalContext
+    // prependProto and the like) are not reused: the next method to get
+    // them would inherit from that proto.
+    if (IoObject_protos(locals)[0] == state->localsProto &&
+        IoObject_protos(locals)[1] == NULL &&
+        state->blockLocalsPoolSize < BLOCK_LOCALS_POOL_MAX) {
+        state->blockLocalsPool[state->blockLocalsPoolSize++] = locals;
+    }
+}
+
+static void IoState_poolCall_(IoState *state, IoObject *call) {
+    if (state->callPoolSize < CALL_POOL_MAX) {
+        // Clear pointer fields for GC safety (pooled objects are marked,
+        // so stale pointers would keep dead objects alive)
+        IoCallData *cd = (IoCallData *)IoObject_dataPointer(call);
+        // no barrier: nil is a root
+        cd->sender = state->ioNil;
+        cd->target = state->ioNil;
+        cd->message = state->ioNil;
+        cd->slotContext = state->ioNil;
+        cd->activated = state->ioNil;
+        cd->coroutine = state->ioNil;
+        cd->senderMadeTailCall = 0;
+        state->callPool[state->callPoolSize++] = call;
+    }
+}
+
+/*cdoc State IoState_releaseTailCallers_(state, sender, madeTailCall, keep)
+Called when a frame returns. sender and *madeTailCall are the sender of
+the Call of the method that returned, and that Call's
+senderMadeTailCall flag. While the sender is the locals of a method
+that made a tail call, returns those locals and their Call to the pools
+and moves on to that Call's own sender. Stops at the first sender that
+is a method still waiting for a result, or one that something kept a
+reference to (its locals or its Call escaped, or it is keep, the
+frame's result). Returns the sender it stopped at and leaves its flag
+in *madeTailCall.
+
+Each tail call's Call has the caller's locals as its sender, those
+locals hold their own Call in their `call` slot, and that Call has the
+caller before as its sender. A frame that has made tail calls therefore
+has a chain of these behind it, one for each, and no frame of their own
+to return them when it ends.
+*/
+static IoObject *IoState_releaseTailCallers_(IoState *state, IoObject *sender,
+                                             int *madeTailCall,
+                                             IoObject *keep) {
+    while (*madeTailCall) {
+        IoObject *locals = sender;
+        IoObject *call;
+        IoCallData *cd;
+
+        if (!locals || !IoObject_isLocals(locals) ||
+            IoObject_localsEscaped(locals) || locals == keep) {
+            break;
+        }
+        // The method may have put something else in its `call` slot
+        call = (IoObject *)PHash_at_(IoObject_slots(locals), state->callSymbol);
+        if (!call || !IoObject_isCall(call) || IoObject_localsEscaped(call) ||
+            call == keep) {
+            break;
+        }
+        cd = (IoCallData *)IoObject_dataPointer(call);
+        sender = cd->sender;
+        *madeTailCall = cd->senderMadeTailCall;
+        IoState_poolLocals_(state, locals);
+        IoState_poolCall_(state, call);
+    }
+    return sender;
+}
+
+/*cdoc State IoState_keepSenders_(state, sender, madeTailCall)
+A Call is being kept past the end of its method (a reference to it or
+to the method's locals was stored). Its sender must then stay as it is
+too: a stored Call is used to evaluate its arguments later, in the
+sender's locals. Marks the sender's locals as escaped, and goes on
+through senders that made tail calls, which no frame will return for.
+A sender that is still waiting passes this on when it returns itself.
+*/
+static void IoState_keepSenders_(IoState *state, IoObject *sender,
+                                 int madeTailCall) {
+    for (;;) {
+        IoObject *call;
+        IoCallData *cd;
+
+        if (!sender || !IoObject_isLocals(sender)) return;
+        IoObject_localsEscaped_(sender, 1);
+        if (!madeTailCall) return;
+        call = (IoObject *)PHash_at_(IoObject_slots(sender), state->callSymbol);
+        if (!call || !IoObject_isCall(call)) return;
+        cd = (IoCallData *)IoObject_dataPointer(call);
+        sender = cd->sender;
+        madeTailCall = cd->senderMadeTailCall;
+    }
+}
+
+/*cdoc State IoState_finishActivation_(state, fd, result, canPool)
+The method whose frame this is has ended, with result (NULL when an
+error is unwinding it). Returns its locals and Call to the pools, and
+those of the methods whose tail calls led to it, unless something kept
+them; then makes sure whatever was kept keeps its senders. With canPool
+0 (an error is unwinding the frame) nothing is returned to a pool, and
+only the second part is done.
+*/
+static void IoState_finishActivation_(IoState *state, IoEvalFrameData *fd,
+                                      IoObject *result, int canPool) {
+    IoObject *locals = fd->blockLocals;
+    IoObject *call = (IoObject *)fd->call;
+    IoObject *sender = NULL;
+    int madeTailCall = 0;
+    int localsKept;
+    int callKept;
+
+    if (!locals && !call) return;
+
+    // Kept: a block created in the method has the locals as its scope, a
+    // coroutine as its runLocals, a slot or a list holds them, or they
+    // are the method's result. Recycling them then would wipe slots that
+    // are still in use. A Call is kept on the same terms (`self saved :=
+    // call`, `call` passed as an argument), and when the locals are,
+    // since their `call` slot refers to it.
+    localsKept = !canPool || (locals && (IoObject_localsEscaped(locals) ||
+                                         result == locals));
+    callKept = localsKept || (call && (IoObject_localsEscaped(call) ||
+                                       result == call));
+
+    if (call) {
+        IoCallData *cd = (IoCallData *)IoObject_dataPointer(call);
+        sender = cd->sender;
+        madeTailCall = cd->senderMadeTailCall;
+    }
+
+    if (locals && !localsKept) {
+        IoState_poolLocals_(state, locals);
+    }
+
+    if (call && !callKept) {
+        IoState_poolCall_(state, call);
+        sender = IoState_releaseTailCallers_(state, sender, &madeTailCall,
+                                             result);
+        // Stopped at a tail caller that something kept: its senders stay
+        if (madeTailCall) {
+            IoState_keepSenders_(state, sender, madeTailCall);
+        }
+    } else if (call && (IoObject_localsEscaped(call) ||
+                        (locals && IoObject_localsEscaped(locals)) ||
+                        result == call || result == locals)) {
+        IoState_keepSenders_(state, sender, madeTailCall);
+    }
+}
+
 
 // Debug: Validate that a frame's message field is a Message.
 // This should be called after every frame setup where message is assigned.
@@ -508,6 +676,9 @@ static int IoState_unwindFramesForError_(IoState *state) {
     while (state->currentFrame) {
         IoEvalFrameData *ufd = FRAME_DATA(state->currentFrame);
         int isRoot = ufd->isNestedEvalRoot;
+        // Nothing is recycled on this path, but a Call or locals that
+        // something kept must still keep its senders
+        IoState_finishActivation_(state, ufd, NULL, 0);
         if (ufd->retainPoolMark) {
             IoState_popRetainPool(state);
         }
@@ -1654,31 +1825,13 @@ IoObject *IoState_evalLoop_(IoState *state) {
             // list the method changed (thisLocalContext prependProto and
             // the like) are not reused either: the next method to get
             // them would inherit from that proto.
-            if (fd->blockLocals &&
-                !IoObject_localsEscaped(fd->blockLocals) &&
-                result != fd->blockLocals &&
-                IoObject_protos(fd->blockLocals)[0] == state->localsProto &&
-                IoObject_protos(fd->blockLocals)[1] == NULL &&
-                state->blockLocalsPoolSize < BLOCK_LOCALS_POOL_MAX) {
-                state->blockLocalsPool[state->blockLocalsPoolSize++] =
-                    fd->blockLocals;
-            }
-
-            // Return Call object to pool for reuse
-            if (fd->call &&
-                state->callPoolSize < CALL_POOL_MAX) {
-                // Clear pointer fields for GC safety (pooled objects
-                // are marked, so stale pointers would keep dead objects alive)
-                IoCallData *cd = (IoCallData *)IoObject_dataPointer(fd->call);
-                // no barrier: nil is a root
-        cd->sender = state->ioNil;
-                cd->target = state->ioNil;
-                cd->message = state->ioNil;
-                cd->slotContext = state->ioNil;
-                cd->activated = state->ioNil;
-                cd->coroutine = state->ioNil;
-                state->callPool[state->callPoolSize++] = fd->call;
-            }
+            //
+            // The Call is returned on the same terms. It used to be reused
+            // regardless, so a stored Call read nil for everything once its
+            // method had returned, and then showed whichever call was given
+            // the object next. The methods whose tail calls led to this
+            // one are returned with it.
+            IoState_finishActivation_(state, fd, result, 1);
 
             if (fd->retainPoolMark) {
                 IoState_popRetainPoolExceptFor_(state, result);
@@ -2763,6 +2916,7 @@ static void IoState_activateBlock_(IoState *state, IoEvalFrame *callerFrame) {
         cd->activated = block;
         cd->coroutine = state->currentCoroutine;
         cd->stopStatus = MESSAGE_STOP_STATUS_NORMAL;
+        cd->senderMadeTailCall = 0;
     }
 
     PHash_at_put_(bslots, state->callSymbol, callObject);
@@ -2831,12 +2985,17 @@ frame in place instead of pushing a new one. This is what keeps
 tail-recursive Io code from growing the frame chain — factorial in
 accumulator style runs at constant frame depth regardless of input.
 
-The old blockLocals is deliberately NOT returned to the pool: the
-new Call's sender/target still reference it (e.g. the `?` operator's
-"m" slot on the sender is read during relayStopStatus), and pooling
-would clear its PHash. Only the RETURN handler pools blockLocals,
-once the full call chain has unwound. Leaves the frame in
-FRAME_STATE_START; the caller restarts the eval loop on it.
+The locals of the method making the call are not returned to the pool
+here: they are the new Call's sender (the `?` operator's "m" slot on
+the sender is read during relayStopStatus, and a method evaluates its
+own arguments there), and pooling would clear them. Nor are the callers
+before that one: each is still reachable as `call sender call sender`
+and so on, and a program may look. All of them are released when the
+frame returns, by IoState_releaseTailCallers_. So a tail call saves the
+frame and nothing else, and a tail-recursive method grows by one locals
+object and one Call for each turn (see "Tail calls" in
+docs/plans/Roadmap.md for why, and what would change it). Leaves the
+frame in FRAME_STATE_START; the caller restarts the eval loop on it.
 */
 static void IoState_activateBlockTCO_(IoState *state, IoEvalFrame *blockFrame) {
     IoEvalFrameData *blockFd = FRAME_DATA(blockFrame);
@@ -2850,14 +3009,8 @@ static void IoState_activateBlockTCO_(IoState *state, IoEvalFrame *blockFrame) {
         IoState_profilerLeave_(state, blockFrame);
     }
 
-    // NOTE: We do NOT return old blockLocals to the pool here.
-    // The new block's Call object references the old blockLocals
-    // as call sender/target (via blockFd->locals/target passed to
-    // IoCall_with below). Pooling the old blockLocals would clean
-    // its PHash, destroying slots that call sender still needs
-    // (e.g., the ? operator's "m" slot used by relayStopStatus).
-    // Only the RETURN handler pools blockLocals, when the block
-    // has fully completed and its locals are no longer referenced.
+    // The locals of the method making the call (blockFd->blockLocals)
+    // stay as they are: the new Call below has them as its sender.
 
     // Create or reuse block locals for the tail-called block
     IoObject *blockLocals;
@@ -2898,6 +3051,9 @@ static void IoState_activateBlockTCO_(IoState *state, IoEvalFrame *blockFrame) {
         cd->activated = block;
         cd->coroutine = state->currentCoroutine;
         cd->stopStatus = MESSAGE_STOP_STATUS_NORMAL;
+        // The sender is finished once this call is made: see
+        // IoState_releaseTailCallers_
+        cd->senderMadeTailCall = (blockFd->locals == blockFd->blockLocals);
     }
 
     PHash_at_put_(bslots, state->callSymbol, callObject);
@@ -2957,6 +3113,22 @@ static void IoState_activateBlockTCO_(IoState *state, IoEvalFrame *blockFrame) {
     blockFd->result = NULL;
     blockFd->slotValue = NULL;
     blockFd->slotContext = NULL;
+
+    // Everything the tail-called method needs is now reachable from the
+    // frame: its locals (with its arguments), and its Call (with the
+    // sender, the target and the block). Drop what the method that made
+    // the call left on the retain stack, as its return would have. A
+    // tail-recursive method otherwise kept every value it ever computed
+    // there until the last call returned. (The retain stack is not
+    // something a program can see: whatever a caller's locals refer to
+    // is still held by them.)
+    {
+        Stack *stack = state->currentIoStack;
+        if (blockFd->retainPoolMark &&
+            stack->lastMark == (intptr_t)blockFd->retainPoolMark) {
+            Stack_clearTop(stack);
+        }
+    }
 
     // The frame is now in FRAME_STATE_START, and the caller (the ACTIVATE
     // case of the eval loop) breaks out and restarts on it. Don't set

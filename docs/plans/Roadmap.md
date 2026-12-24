@@ -40,10 +40,11 @@ turned out.
 
 ### Recommended next
 
-Updated 2026-12-23. Everything on master is released as `2026.12.15`,
+Updated 2026-12-24. Everything on master is released as `2026.12.15`,
 except the sort whose block can wait, the first pass over what waits
-cost, the profiler, the collector's pacing and its incremental marking
-(see "Recently done").
+cost, the profiler, the work on what a call recycles, the collector's
+pacing and its incremental marking, and the cleanup of the C code (see
+"Recently done").
 Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
@@ -568,8 +569,9 @@ started 2026-12-13, see "Order of work" at the end of the item):
 Parked, worth doing only if a real use turns up:
 
 - **A long tail recursion keeps every caller alive.** Found 2026-12-03
-  while fixing #568; the analysis and the recommendation are Claude's,
-  not agreed. A tail call reuses the frame, so depth stays flat, but the
+  while fixing #568; the analysis is Claude's, and the decision
+  (2026-12-16, below) is Steve's. A tail call reuses the frame, so
+  depth stays flat, but the
   new Call's `sender` is the old locals, whose `call` slot holds the old
   Call, whose `sender` is the locals before that. Nothing in the chain is
   ever released. Measured: 100,000 tail calls, 0.44 s and 78 MB; a
@@ -592,17 +594,68 @@ Parked, worth doing only if a real use turns up:
     code reading three senders back through a chain of tail calls gets
     nil. The check on "mentions `call`" can't see `doString` and similar,
     so it is a heuristic.
-  - Recommendation (Claude): leave it until someone runs a long loop as a
-    tail call. Io has `loop`, `while` and `for`; no doc promises constant
-    memory for tail calls; and the change sits in the code path that #568
-    was in. If it is wanted, the rule above is a language decision about
-    what `call sender` promises after a tail call, so it is Steve's.
-  - Related, also not fixed: a Call kept after its method returns
-    (`f := method(call); c := f`) has a nil `message` and `sender`,
-    because the RETURN handler returns every Call to a pool and clears
-    it, whether or not something still refers to it. Locals have an
-    `localsEscaped` flag for this; Calls don't. The kept reference then
-    aliases whichever later activation takes the Call from the pool.
+  - **Built, then taken out, 2026-12-16.** The work on what a call
+    recycles (see "Recently done") included the version above, with a
+    stricter check: callers were released at a tail call when the method
+    called, and the arguments of the message, had none of eleven words in
+    their code (`call`, `thisLocalContext`, `thisContext`, `doString`,
+    `doMessage`, `doFile`, `doRelativeFile`, `perform`,
+    `performWithArgList`, `getSlot`, `getLocalSlot`). A million turns ran
+    in 1.2 s at a level 80 MB, and the library's own uses (`resend`,
+    `super`, `call delegateTo`, `?`) kept working. Three things could
+    still tell the difference:
+    - a method called in the ordinary way from the tail-called one,
+      walking three senders up;
+    - a method whose message tree was edited in place after it had run;
+    - any method that reached the same objects under another name.
+      `Object here := Object getSlot("thisLocalContext")`, and a helper
+      `callOf := method(l, l getSlot("call"))`, and a method using
+      `here` and `callOf` has none of the eleven words in it. Tried: it
+      saw the wrong caller. The check went by names, and a name in Io
+      is a slot anyone can fill.
+  - **Steve, 2026-12-16**, asked which way to go: "Io really doesn't
+    have any practical applications at the moment. It's mostly an
+    experiment in going all the way when it comes to being dynamic and
+    flexible. So I think we shouldn't take any shortcuts here, but
+    instead should make a note to review it as time goes by." And on
+    what the experiment is for: "My hope with all of this, and I say it
+    with some skepticism, is that if we can build a simple enough and
+    elegant enough system that will lend itself towards elegant and
+    powerful optimization techniques. I haven't seen much evidence for
+    that yet, and I'm not well versed in optimization techniques at
+    all, but I'd like to see how far we can go down that path to see if
+    there's anything there."
+  - So a tail call releases nothing a program could look at. The
+    callers are released when the frame returns. A tail-recursive
+    method grows by one locals object and one `Call` for each turn, as
+    it did: a million turns, 576 MB and 55 s. Three tests in
+    `TailCallTest.io` hold this: every caller in a chain of tail calls
+    can be found, including by a method that never says `call`.
+  - **To look at again** (Claude's notes, not agreed):
+    - *The time is the collector's, and can go without touching the
+      language.* The memory follows from the rule that every caller can
+      be reached. The 55 s does not: the collector runs every 10,000
+      allocations however much is alive, so it marks a growing set over
+      and over. An experiment (not kept) that ran it after a number of
+      allocations at least half the objects alive: the same million
+      turns in 2.1 s, 2 µs a turn at 100,000 and at a million, same
+      576 MB. That would help any program with a lot alive, not only
+      this one. It lets more garbage wait (a short run that peaked at
+      87 MB peaked at 187), so it needs measuring in the browser before
+      it is proposed.
+    - *Bounded space needs a rule, not a check.* A program can only
+      lose its callers safely if the language says a method that has
+      made a tail call is no longer anyone's sender, as Scheme does.
+      That is a change to layer 1, simple to state, and it would break
+      `resend`, `super` and `call delegateTo` as they are written when
+      they are reached by a tail call. Anything short of the rule is a
+      guess about what code will do later.
+    - *What would make a guess safe* is being able to take it back. A
+      guess that only skips work can be undone (do the work when the
+      guess fails). Releasing a caller can't be: once its locals have
+      been given to another method there is nothing to restore. So this
+      one does not fit the usual way a dynamic language is made fast,
+      which is to assume, check, and fall back.
 - **What still can't wait.** `Date cpuSecondsToRun`, and Io callbacks JS
   calls synchronously during an Io call (not fixable from the Io side).
   The comparison block of `sortBy` and `sortInPlaceBy` was on this list
@@ -1151,8 +1204,9 @@ Housekeeping:
     free functions may do.
   - **Not done yet:** merging the two block activation paths, splitting
     `IoState_iterative.c`, and one pool mechanism for block locals,
-    Call objects and perhaps frames. `call-pools` changes the same code,
-    so these wait until it is merged.
+    Call objects and perhaps frames. They waited for the work on what a
+    call recycles, which changed the same code; it is merged into this
+    work now (2026-12-24), so they are next.
   - **Object recycling stays removed**, and so do `System
     maxRecycledObjects`, `setMaxRecycledObjects` and
     `recycledObjectCount`, which did nothing once it went ("Ok, let's
@@ -1292,6 +1346,79 @@ Housekeeping:
     takes an object would have to follow forwards. Next step: measure
     what the extra pointer and the second allocation cost before
     proposing it.
+
+- **Calls recycle what they should** (not yet released; 2026-12-16). It began as two small speed fixes.
+  Discussion #587 proposes one contiguous block per coroutine for
+  activation records, and asks first how often a method's locals
+  escape. Measuring that (1% over the correctness suite) and Steve's
+  recollection that the C implementation recycled objects led to
+  measuring how well the recycling here works. It worked for the
+  innermost 8 calls and not for tail calls. Steve, 2026-12-16, to
+  fixing those two: "Sounds good." The first turned out to sit on a
+  fault, and another was found on the way.
+  - **The pools hold 256, not 8.** A method's locals object and its
+    `Call` are taken from a pool and returned to it. With 8 in each
+    pool, code nested deeper than that allocated on the way down and
+    discarded on the way up. Under wasmtime, per call: 20 deep 1.23 µs
+    before and 0.91 now; 100 deep 1.42 and 0.93; 4 deep 0.83 and 0.84;
+    2,000 deep 2.0 both (deeper than the pool).
+  - **A stored `call` was wiped (fault).** The `Call` was returned to
+    its pool whatever held it. `self saved := call` read nil for
+    everything once the method had returned, and later showed another
+    method's call. Locals had a flag for "something kept a reference";
+    a `Call` now has the same, and is also kept when the locals are,
+    since their `call` slot refers to it. A kept `Call` is there to
+    evaluate its arguments later, in the sender's locals, so those are
+    kept too, and the sender's own `Call`, and so on up as each
+    returns. This is the language behaving as it always did before the
+    pools: nothing here is a new rule.
+  - **A frame that made tail calls gives back all of them when it
+    returns.** A tail call reuses the frame, but the method that made
+    it stays, as the `call sender` of the method it called. No frame of
+    its own will ever return for it, so it was left for the collector.
+    Each `Call` now records whether its sender made a tail call, and
+    when the frame returns those senders go back to the pools with the
+    method that returned. A call ending in a tail call cost 0.80 µs,
+    more than one that did not (0.58), and now costs 0.47. The tail
+    call also cuts the frame's retain stack back, as a return would;
+    no program can see that stack.
+  - **Tail recursion still grows, by decision.** Releasing callers at
+    the tail call itself was built, and a million turns went from 41 s
+    and 600 MB to 1.2 s and a level 80 MB. But it could only be done
+    by guessing, from the names in a method's code, that the method
+    would not look at its callers, and a program could tell. Steve,
+    2026-12-16: "we shouldn't take any shortcuts here, but instead
+    should make a note to review it as time goes by." It was taken
+    out. The note, his words in full, and what to look at again are
+    under "Parked": "A long tail recursion keeps every caller alive".
+  - **A sort could crash the collector (fault, in the unreleased
+    sort).** The list a sort merges into started with empty entries.
+    The collector marks every item of a list without checking it, and
+    took an empty entry for an object at address 0; whether that did
+    harm turned on which of its two alternating passes it was in. The
+    larger pools changed the timing enough to hit it in
+    `StackOverflowTest`. The list is filled with nil first.
+  - Other costs, before and after: `fib(24)` 144 and 143 ms; a
+    `futureSend` and use 64 µs both; `asyncSend` 35 and 32 µs; a pair
+    of yields 13 and 12 µs; a sort of 20,000 161 and 163 ms; a pair of
+    calls with no tail call 0.58 and 0.59 µs.
+  - Tests: `CallKeptTest.io` (11); 13 added to `TailCallTest.io`
+    (every caller in a chain of tail calls can be found, and what a
+    tail-called method can see: its sender, lazily evaluated arguments,
+    `resend`, `super`, delegation, stop status); one added to
+    `ListSortByTest.io`.
+  - **On #587 itself** (Claude's reading, not agreed): the recycling
+    already gives ordinary calls most of what that proposal would. What
+    it would add is a parked coroutine's state sitting together.
+    Measured here, a resume into memory that has left the cache costs
+    about 0.5 µs more than a warm one (2.64 against 2.14 µs for the
+    round trip, 100,000 parked coroutines resumed in a shuffled order),
+    and about 0.13 µs more when neighbours in memory are resumed in
+    turn. A `yield` costs about 6.5 µs, nearly all scheduler code in
+    Io, so that comes first. Steve also recalled sizing a new object's
+    slot table from its prototype's: clones do grow at exactly the same
+    points, but a growth costs 0.07 µs against 0.4 µs for the evaluator
+    to run one slot assignment, so it is not worth adding now.
 
 - **A profiler that works** (not yet released; 2026-12-15). The first
   of the four things listed under "Waits and actor sends cost less"

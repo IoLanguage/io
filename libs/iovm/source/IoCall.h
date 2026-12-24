@@ -25,6 +25,11 @@ typedef struct {
     IoObject *activated;
     IoObject *coroutine;
     int stopStatus;
+    // 1 when the sender is the locals of a method that made this call as
+    // a tail call. That method is finished: no frame is its own any more,
+    // and it stays only as this Call's sender. See
+    // IoState_releaseTailCallers_ in IoState_iterative.c.
+    int senderMadeTailCall;
 } IoCallData;
 
 IoCall *IoCall_with(void *state, IoObject *sender, IoObject *target,
