@@ -23,7 +23,7 @@ export class Io {
 	static async load({ wasm = DEFAULT_WASM, timeSlice = 0 } = {}) {
 		const vm = new Io();
 		const imports = { wasi_snapshot_preview1: createWasi(vm), js: createJsImports(vm) };
-		vm.wasm = await instantiate(wasm, imports);
+		vm.wasm = guardTraps(vm, await instantiate(wasm, imports));
 
 		// Reactor model: call _initialize to run static constructors
 		if (vm.wasm.exports._initialize) vm.wasm.exports._initialize();
@@ -61,6 +61,7 @@ export class Io {
 		this.futures = new Map();
 		this.futureEntries = new WeakMap();   // the same, by Promise
 		this.scheduler = null;      // proxy for Io's Scheduler, once call() needs it
+		this.stoppedError = null;   // why the VM stopped, if it trapped
 		this.spareWriter = null;    // a Writer to reuse
 		this.queue = Promise.resolve();
 		// Releases Io objects whose JS proxies were collected. Checks this.wasm
@@ -100,7 +101,7 @@ export class Io {
 	// The Lobby as a JS proxy: io.lobby.foo = bar sets a slot, io.lobby.foo(1)
 	// sends a message.
 	get lobby() {
-		if (!this.wasm) throw new Error("Io VM not loaded");
+		if (!this.wasm) throw this.notLoaded();
 		return this.proxy(this.wasm.exports.io_get_lobby_handle());
 	}
 
@@ -128,7 +129,7 @@ export class Io {
 	// eval running at the time).
 	asyncCall(target, messageName, ...args) {
 		try {
-			if (!this.wasm) throw new Error("Io VM not loaded");
+			if (!this.wasm) throw this.notLoaded();
 			const info = ioProxyInfo(target);
 			if (!info || info.vm !== this) {
 				throw new TypeError("io.asyncCall: the target must be an Io object of this VM, such as io.lobby");
@@ -251,7 +252,7 @@ export class Io {
 		return () => this.outputListeners.delete(listener);
 	}
 
-	dispose() {
+	dispose(reason = new Error("Io VM disposed")) {
 		if (!this.wasm) return;
 		this.wasm = null;
 		clearTimeout(this.wakeTimer);
@@ -264,12 +265,32 @@ export class Io {
 		this.busyListeners.clear();
 		this.exitListeners.clear();
 		this.scheduler = null;
-		this.failCalls(new Error("Io VM disposed"));
+		this.failCalls(reason);
 		if (this.awaiting) {
 			const resolve = this.awaiting;
 			this.awaiting = null;
-			resolve({ status: -1, output: "Io VM disposed" });
+			resolve({ status: -1, output: reason.message });
 		}
+	}
+
+	// The VM trapped (WebAssembly's "unreachable", a bad memory access):
+	// it was stopped part-way through something, so nothing in it can be
+	// trusted again. It is disposed, and every later use throws the error
+	// saying why. The C side stops this way when it runs out of memory, and
+	// prints "Io: out of memory ..." first; that line is the message.
+	stopped(trap) {
+		if (this.stoppedError) return this.stoppedError;
+		const said = this.stdout.match(/^Io: .*$/gm);
+		this.stoppedError = new Error(
+			`the Io VM stopped: ${said ? said[said.length - 1].slice(4) : trap.message}`,
+			{ cause: trap });
+		this.dispose(this.stoppedError);
+		return this.stoppedError;
+	}
+
+	// The error for a call into a VM that can't take one
+	notLoaded() {
+		return this.stoppedError || new Error("Io VM not loaded");
 	}
 
 	// --- Lower level ---
@@ -279,7 +300,10 @@ export class Io {
 	// this.awaiting will be called with the final result. eval() wraps this;
 	// test.html uses it directly.
 	evalNow(code) {
-		if (!this.wasm) throw new Error("Io VM not loaded");
+		if (!this.wasm) {
+			if (this.stoppedError) return { status: -1, output: this.stoppedError.message };
+			throw this.notLoaded();
+		}
 		if (this.evalPending) {
 			return { status: -1, output: "Error: the previous eval is still running" };
 		}
@@ -310,7 +334,13 @@ export class Io {
 		this.flushCallbackOutput();
 		this.outputSeen = 0;
 		this.stdout = "";
-		const status = this.run(() => this.wasm.exports.io_eval_input());
+		let status;
+		try {
+			status = this.run(() => this.wasm.exports.io_eval_input());
+		} catch (e) {
+			if (e === this.stoppedError) return { status: -1, output: e.message };
+			throw e;
+		}
 		if (status === 2) {
 			this.evalPending = true;
 			this.streamEvalOutput();
@@ -328,7 +358,14 @@ export class Io {
 	// arranges the next tick. Called from timers and when a Promise settles.
 	pump() {
 		if (!this.wasm || this.evalDepth > 0) return;
-		const status = this.run(() => this.wasm.exports.io_tick());
+		let status;
+		try {
+			status = this.run(() => this.wasm.exports.io_tick());
+		} catch (e) {
+			// Stopping told the eval and the calls that were waiting
+			if (e === this.stoppedError) return;
+			throw e;
+		}
 		if (this.evalPending && status !== 2) {
 			this.evalPending = false;
 			const result = { status, output: this.takeEvalOutput() };
@@ -533,6 +570,23 @@ export class Io {
 		bytes[bufPtr + writeLen] = 0; // null-terminate
 		return writeLen;
 	}
+}
+
+// The instance, with each exported function wrapped so that a trap in it,
+// whichever way JS called in, stops the VM (Io.stopped). Other errors pass
+// through as they are: an Io exit, or a JS exception from a callback.
+function guardTraps(vm, instance) {
+	const exports = {};
+	for (const [name, value] of Object.entries(instance.exports)) {
+		exports[name] = typeof value !== "function" ? value : (...args) => {
+			try {
+				return value(...args);
+			} catch (e) {
+				throw e instanceof WebAssembly.RuntimeError ? vm.stopped(e) : e;
+			}
+		};
+	}
+	return { exports };
 }
 
 async function instantiate(source, imports) {
