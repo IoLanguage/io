@@ -23,14 +23,14 @@
                 {"name": "objectWithUniqueId", "signature": "(aNumber)", "description": "Returns an object whose uniqueId is aNumber or nil if no match is found.\n    Warning: This lookup currently scans all objects, so it is not efficient,\n    though it should handle thousands of lookups per second."},
                 {"name": "resetLongestPause", "description": "Sets longestPause back to zero. Returns self."},
                 {"name": "resetMaxAllocatedBytes", "description": "Resets maximum number of bytes allocated by the collector. Returns self."},
-                {"name": "setAllocatedStep", "signature": "(aNumber)", "description": "Sets the allocatedStep (can have a fractional component,\n    but must be larger than 1). A collector sweep is forced when the\n    number of allocated objects exceeds the allocatedSweepLevel.\n    After a sweep, the allocatedSweepLevel is set to the allocated\n    object count times the allocatedStep. Returns self."},
+                {"name": "setAllocatedStep", "signature": "(aNumber)", "description": "Sets the allocatedStep (can have a fractional component, but must be\n    larger than 1). It has no effect: the collector it tuned was\n    replaced. It is kept so that code which sets it still runs.\n    Returns self."},
                 {"name": "setAllocsPerSweep", "signature": "(aNumber)", "description": "Sets the least number of allocations between two collections the\n    collector starts by itself (10000 to begin with). When more objects\n    than that were alive after the last collection, the next waits for\n    that many allocations instead. Returns self."},
                 {"name": "setChecking", "signature": "(aBool)", "description": "Turns check mode on or off. In check mode, before each collection\n    frees anything, the collector traverses every object it has marked\n    again, looking for a reference to an object it was about to free:\n    one stored without telling the collector, which would otherwise\n    leave the program holding freed memory. Each one found is kept,\n    reported on standard error and counted in missedCount. It makes\n    every collection as long as marking everything alive; it is for\n    tests. Returns self."},
                 {"name": "setDebug", "signature": "(aBool)", "description": "Turns on/off printing of collector debugging messages. Returns self."},
                 {"name": "setMarksPerAlloc", "signature": "(aNumber)", "description": "Sets the number of incremental collector marks per object\n    allocation (can be fractional). Returns self."},
                 {"name": "setTimesPauses", "signature": "(aBool)", "description": "Turns on or off timing of the collector's pauses: each time the\n    collector runs between two steps of the program, how long it took.\n    See longestPause. Returns self."},
                 {"name": "showStats", "description": "Prints the collector's stats to standard output."},
-                {"name": "timeUsed", "description": "Return the time used so far by the collector in seconds."}
+                {"name": "timeUsed", "description": "Returns the seconds the collector has spent collecting while its\n    time was being measured: while the Profiler runs, or after\n    setTimesPauses(true)."}
               ]
             }
           ]
