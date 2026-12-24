@@ -16,6 +16,7 @@
                 {"name": "cleanAllObjects", "description": "Sets all objects as clean. Returns self."},
                 {"name": "collect", "description": "Runs garbage collector. Returns the number of items collected."},
                 {"name": "dirtyObjects", "description": "Returns a List containing all dirty objects known to the collector."},
+                {"name": "isChecking", "description": "Returns true if check mode is on. See setChecking."},
                 {"name": "longestPause", "description": "Returns the longest pause, in seconds, since timing was turned on\n    with setTimesPauses or since resetLongestPause. A collection the\n    program asks for with collect is not counted."},
                 {"name": "marksPerAlloc", "description": "Return the number of allocations per collector mark pass."},
                 {"name": "maxAllocatedBytes", "description": "Returns the maximum number of bytes allocated by the collector."},
