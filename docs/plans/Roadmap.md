@@ -1139,9 +1139,24 @@ Housekeeping:
   - **Other platforms' code removed**: a portable `stdint.h`, a
     portable `snprintf` that compiled to nothing, x86/ARM/emulated SIMD,
     and the Windows, DOS, SunOS, Watcom, MSVC and ShiftJIS branches.
-  - **Not done yet:** merging the two block activation paths, and
-    splitting `IoState_iterative.c`. `call-pools` changes the same tail
-    call code, so this waits until it is merged.
+  - **Memory.** Asked what Claude thought of the object style and
+    allocation conventions, then "Can you make a plan to fix the weak
+    spots?" and "Ok, please implement that plan" (Steve). The allocators
+    never return NULL: running out stops the VM with a message (a NULL
+    used in WebAssembly corrupts memory instead of crashing). The JS
+    module disposes a VM that traps, and says why. `make check-leaks`
+    runs the suite on a VM that tracks every allocation; it found a
+    token leak on each parse error and a Number-data leak on each VM
+    freed (each `Sandbox`). `IoTag.h` says what a type's clone, mark and
+    free functions may do.
+  - **Not done yet:** merging the two block activation paths, splitting
+    `IoState_iterative.c`, and one pool mechanism for block locals,
+    Call objects and perhaps frames. `call-pools` changes the same code,
+    so these wait until it is merged.
+  - **Noticed, left alone:** `System maxRecycledObjects`,
+    `setMaxRecycledObjects` and `recycledObjectCount` do nothing since
+    object recycling went. They are visible to Io programs, so removing
+    them is Steve's call.
   - **Open, Steve's call:** callcc is compiled out by default
     (`IO_CALLCC`), though CLAUDE.md and the FAQ describe first-class
     continuations as one of the stackless evaluator's gains. It now
