@@ -26,6 +26,7 @@ typedef struct {
     Stack *posStack;
     Stack *tokenStack;
     List *tokenStream;
+    List *droppedTokens; // taken out of tokenStream by IoLexer_popPosBack
     size_t resultIndex;
     IoToken *errorToken;
     char *errorDescription;
