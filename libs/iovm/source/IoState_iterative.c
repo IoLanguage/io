@@ -90,14 +90,13 @@ static void IoState_poolLocals_(IoState *state, IoObject *locals) {
     // prependProto and the like) are not reused: the next method to get
     // them would inherit from that proto.
     if (IoObject_protos(locals)[0] == state->localsProto &&
-        IoObject_protos(locals)[1] == NULL &&
-        state->blockLocalsPoolSize < BLOCK_LOCALS_POOL_MAX) {
-        state->blockLocalsPool[state->blockLocalsPoolSize++] = locals;
+        IoObject_protos(locals)[1] == NULL) {
+        IoObjectPool_put_(&state->localsPool, locals);
     }
 }
 
 static void IoState_poolCall_(IoState *state, IoObject *call) {
-    if (state->callPoolSize < CALL_POOL_MAX) {
+    if (!IoObjectPool_isFull(&state->callPool)) {
         // Clear pointer fields for GC safety (pooled objects are marked,
         // so stale pointers would keep dead objects alive)
         IoCallData *cd = (IoCallData *)IoObject_dataPointer(call);
@@ -109,7 +108,7 @@ static void IoState_poolCall_(IoState *state, IoObject *call) {
         cd->activated = state->ioNil;
         cd->coroutine = state->ioNil;
         cd->senderMadeTailCall = 0;
-        state->callPool[state->callPoolSize++] = call;
+        IoObjectPool_put_(&state->callPool, call);
     }
 }
 
@@ -418,16 +417,12 @@ IoEvalFrame *IoState_pushFrame_(IoState *state) {
     IoEvalFrame *frame;
     IoEvalFrameData *fd;
 
-    if (state->framePoolCount > 0) {
-        // Reuse a pooled frame (already a valid collector object)
-        // Pointer fields were cleared on pool return (GC safety).
-        // Only initialize the fields we actually use.
-        frame = state->framePool[--state->framePoolCount];
-        fd = FRAME_DATA(frame);
-    } else {
+    // A pooled frame's pointer fields were cleared when it was put back
+    frame = IoObjectPool_take(&state->framePool);
+    if (!frame) {
         frame = IoEvalFrame_newWithState(state);
-        fd = FRAME_DATA(frame);
     }
+    fd = FRAME_DATA(frame);
 
     // Selective initialization: set only the fields that matter.
     // The controlFlow union is left uninitialized — it's set by
@@ -469,8 +464,8 @@ IoEvalFrame *IoState_pushFrame_(IoState *state) {
 }
 
 /*cdoc State IoState_popFrame_(state)
-Pops the current frame and returns it to state->framePool (up to
-FRAME_POOL_SIZE); overflow frames fall to regular GC. Frees the
+Pops the current frame and puts it in state->framePool, or leaves it
+to the collector if the pool is full. Frees the
 heap-allocated argValues buffer unless it was the inline 4-slot
 buffer. All pointer fields and the state enum are zeroed so pooled
 frames don't carry stale GC roots — otherwise objects kept alive by
@@ -486,11 +481,8 @@ void IoState_popFrame_(IoState *state) {
         state->frameDepth--;
         IoState_clearFrame_(state, frame);
 
-        // Return to pool if space available
-        if (state->framePoolCount < FRAME_POOL_SIZE) {
-            state->framePool[state->framePoolCount++] = frame;
-        }
-        // else: frame stays in collector, GC reclaims when unreferenced
+        // If the pool is full, the collector frees it once unreferenced
+        IoObjectPool_put_(&state->framePool, frame);
     }
 }
 
@@ -1998,15 +1990,14 @@ IoObject *IoState_activationLocals_(IoState *state, IoBlock *block,
                                     IoMessage *m, IoObject *slotContext,
                                     int senderMadeTailCall, IoCall **callOut) {
     IoBlockData *blockData = (IoBlockData *)IoObject_dataPointer(block);
-    IoObject *blockLocals;
+    IoObject *blockLocals = IoObjectPool_take(&state->localsPool);
     PHash *bslots;
 
-    if (state->blockLocalsPoolSize > 0) {
+    if (blockLocals) {
         // Already has its slot table. Retained, as it is unreachable
         // between leaving the pool and being attached to a frame: a
         // collection while making the Call or binding the arguments
         // would free it.
-        blockLocals = state->blockLocalsPool[--state->blockLocalsPoolSize];
         IoObject_localsEscaped_(blockLocals, 0);
         IoState_stackRetain_(state, blockLocals);
         bslots = IoObject_slots(blockLocals);
@@ -2019,9 +2010,8 @@ IoObject *IoState_activationLocals_(IoState *state, IoBlock *block,
         bslots = IoObject_slots(blockLocals);
     }
 
-    IoCall *callObject;
-    if (state->callPoolSize > 0) {
-        callObject = state->callPool[--state->callPoolSize];
+    IoCall *callObject = IoObjectPool_take(&state->callPool);
+    if (callObject) {
         IoState_stackRetain_(state, callObject);
     } else {
         callObject = IOCLONE(state->callProto);

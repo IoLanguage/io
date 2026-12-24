@@ -321,8 +321,7 @@ void IoState_new_atAddress(void *address) {
         self->currentFrame = NULL;
         self->frameDepth = 0;
         self->maxFrameDepth = 10000;  // Default max depth
-        self->framePoolCount = 0;
-        memset(self->framePool, 0, sizeof(self->framePool));
+        self->framePool.count = 0;
         self->needsControlFlowHandling = 0;
 #ifdef IO_CALLCC
         self->continuationInvoked = 0;
@@ -436,8 +435,8 @@ void IoState_setupSingletons(IoState *self) {
     // Cache Call tag/proto for inline allocation in block activation
     self->callProto = IoState_protoWithId_(self, "Call");
     self->callTag = IoObject_tag(self->callProto);
-    self->blockLocalsPoolSize = 0;
-    self->callPoolSize = 0;
+    self->localsPool.count = 0;
+    self->callPool.count = 0;
 
     self->nilMessage = IoMessage_newWithName_(self, SIOSYMBOL("nil"));
     IoMessage_rawSetCachedResult_(self->nilMessage, self->ioNil);
@@ -825,3 +824,14 @@ void IoState_runCLI(IoState *self) {
 }
 
 IOVM_API int IoState_exitResult(IoState *self) { return self->exitResult; }
+
+/*cdoc State IoObjectPool_mark(pool)
+Marks the objects in a pool (see IoObjectPool in IoState.h). The running
+coroutine's mark calls it for the VM's pools.
+*/
+void IoObjectPool_mark(IoObjectPool *self) {
+    int i;
+    for (i = 0; i < self->count; i++) {
+        IoObject_shouldMark(self->items[i]);
+    }
+}
