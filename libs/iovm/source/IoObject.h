@@ -245,13 +245,7 @@ IOVM_API IoObject *IoObject_eval(IoObject *self, IoMessage *m,
 IOVM_API IO_METHOD(IoObject, argIsActivationRecord);
 IOVM_API IO_METHOD(IoObject, argIsCall);
 
-IOVM_API UArray *IoObject_rawGetUArraySlot(IoObject *self, IoObject *locals,
-                                           IoMessage *m, IoSymbol *slotName);
 
-IOVM_API UArray *IoObject_rawGetMutableUArraySlot(IoObject *self,
-                                                  IoObject *locals,
-                                                  IoMessage *m,
-                                                  IoSymbol *slotName);
 
 IOVM_API IO_METHOD(IoObject, become);
 

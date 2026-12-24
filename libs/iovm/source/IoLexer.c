@@ -15,7 +15,7 @@ position-saving pushPos / popPos / popPosBack convention to implement
 try-then-backtrack parsing without a separate parse state. Emitted
 tokens are appended both to the flat tokenStream List (parallel
 consumption order by the parser) and chained via nextToken links
-inside IoToken itself. Nested `/*...*\/` comments, triple-quoted
+inside IoToken itself. Nested `/ *...* /` comments, triple-quoted
 strings, hex and decimal literals with exponents, backslash line
 continuations, and synthesised group-name tokens for `[...]` and
 `{...}` are all handled here. The parser in IoMessage_parser.c pops
@@ -889,7 +889,7 @@ int IoLexer_readComment(IoLexer *self) {
 }
 
 /*cdoc Lexer IoLexer_readSlashStarComment(self)
-Consumes a `/* ... *\/` block comment, including nested openers — the
+Consumes a `/ * ... * /` block comment, including nested openers — the
 nesting counter lets code embed a block comment inside another. On
 unterminated input, attaches "unterminated comment" to the current or
 synthesised error token.

@@ -2232,31 +2232,6 @@ IoNumber *IoObject_getNumberSlot(IoObject *self,
 }
 */
 
-/*cdoc Object IoObject_rawGetUArraySlot(self, locals, m, slotName)
-Read a Sequence-valued slot and return its backing UArray. IOASSERT
-raises an Io-level exception if the slot is missing or not a Sequence.
-Used by primitives that want to work on the raw byte buffer without
-going through the Seq wrapper.
-*/
-UArray *IoObject_rawGetUArraySlot(IoObject *self, IoObject *locals,
-                                  IoMessage *m, IoSymbol *slotName) {
-    IoSeq *seq = IoObject_getSlot_(self, slotName);
-    IOASSERT(ISSEQ(seq), CSTRING(slotName));
-    return IoSeq_rawUArray(seq);
-}
-
-/*cdoc Object IoObject_rawGetMutableUArraySlot(self, locals, m, slotName)
-Mutable-access variant of IoObject_rawGetUArraySlot. Identical body
-today; the separate name documents intent at the call site and leaves
-room for a future copy-on-write check.
-*/
-UArray *IoObject_rawGetMutableUArraySlot(IoObject *self, IoObject *locals,
-                                         IoMessage *m, IoSymbol *slotName) {
-    IoSeq *seq = IoObject_getSlot_(self, slotName);
-    IOASSERT(ISSEQ(seq), CSTRING(slotName));
-    return IoSeq_rawUArray(seq);
-}
-
 IO_METHOD(IoObject, argIsActivationRecord) {
     /*doc Object argIsActivationRecord
     Note: seems to be an obsolete method.

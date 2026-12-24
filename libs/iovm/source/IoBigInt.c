@@ -46,7 +46,9 @@ static IoObject *IoBigInt_rawClone(IoObject *proto) {
 	IoObject *self = IoObject_rawClonePrimitive(proto);
 	IoObject_tag_(self, IoObject_tag(proto));
 	IoBigIntData *data = calloc(1, sizeof(IoBigIntData));
-	mp_init(&data->value);
+	// If this fails (out of memory) the value is a zero with no digits,
+	// which libtommath grows on first use.
+	(void)mp_init(&data->value);
 	IoObject_setDataPointer_(self, data);
 	return self;
 }
@@ -107,9 +109,22 @@ after — see every arithmetic method for the canonical init/op/copy/
 clear sequence. Deep copy is required because the wrapper's mp_int is
 freed independently from the caller's.
 */
-static IoObject *IoBigInt_newResult(void *state, mp_int *result) {
-	IoObject *obj = IoBigInt_new(state);
-	mp_copy(result, &DATA(obj)->value);
+static IoObject *IoBigInt_newResult(IoObject *self, IoMessage *m, mp_int *result);
+
+/*cdoc BigInt IoBigInt_ok_(self, m, err)
+Whether a libtommath call succeeded. If not (out of memory, a value
+out of range), raises an Io exception naming the error, and the method
+returns nil: a BigInt never silently holds a wrong value.
+*/
+static int IoBigInt_ok_(IoObject *self, IoMessage *m, mp_err err) {
+	if (err == MP_OKAY) return 1;
+	IoState_error_(IOSTATE, m, "BigInt: %s", mp_error_to_string(err));
+	return 0;
+}
+
+static IoObject *IoBigInt_newResult(IoObject *self, IoMessage *m, mp_int *result) {
+	IoObject *obj = IoBigInt_new(IOSTATE);
+	if (!IoBigInt_ok_(self, m, mp_copy(result, &DATA(obj)->value))) return IONIL(self);
 	return obj;
 }
 
@@ -124,9 +139,12 @@ IO_METHOD(IoObject, BigInt_add) {
 	IoBigIntData *b = IoBigInt_argData(self, locals, m, 0);
 	if (!b) return IONIL(self);
 	mp_int result;
-	mp_init(&result);
-	mp_add(&DATA(self)->value, &b->value, &result);
-	IoObject *r = IoBigInt_newResult(IOSTATE, &result);
+	if (!IoBigInt_ok_(self, m, mp_init(&result))) return IONIL(self);
+	if (!IoBigInt_ok_(self, m, mp_add(&DATA(self)->value, &b->value, &result))) {
+		mp_clear(&result);
+		return IONIL(self);
+	}
+	IoObject *r = IoBigInt_newResult(self, m, &result);
 	mp_clear(&result);
 	return r;
 }
@@ -138,9 +156,12 @@ IO_METHOD(IoObject, BigInt_sub) {
 	IoBigIntData *b = IoBigInt_argData(self, locals, m, 0);
 	if (!b) return IONIL(self);
 	mp_int result;
-	mp_init(&result);
-	mp_sub(&DATA(self)->value, &b->value, &result);
-	IoObject *r = IoBigInt_newResult(IOSTATE, &result);
+	if (!IoBigInt_ok_(self, m, mp_init(&result))) return IONIL(self);
+	if (!IoBigInt_ok_(self, m, mp_sub(&DATA(self)->value, &b->value, &result))) {
+		mp_clear(&result);
+		return IONIL(self);
+	}
+	IoObject *r = IoBigInt_newResult(self, m, &result);
 	mp_clear(&result);
 	return r;
 }
@@ -154,9 +175,12 @@ IO_METHOD(IoObject, BigInt_mul) {
 	IoBigIntData *b = IoBigInt_argData(self, locals, m, 0);
 	if (!b) return IONIL(self);
 	mp_int result;
-	mp_init(&result);
-	mp_mul(&DATA(self)->value, &b->value, &result);
-	IoObject *r = IoBigInt_newResult(IOSTATE, &result);
+	if (!IoBigInt_ok_(self, m, mp_init(&result))) return IONIL(self);
+	if (!IoBigInt_ok_(self, m, mp_mul(&DATA(self)->value, &b->value, &result))) {
+		mp_clear(&result);
+		return IONIL(self);
+	}
+	IoObject *r = IoBigInt_newResult(self, m, &result);
 	mp_clear(&result);
 	return r;
 }
@@ -175,9 +199,12 @@ IO_METHOD(IoObject, BigInt_div) {
 		return IONIL(self);
 	}
 	mp_int quotient;
-	mp_init(&quotient);
-	mp_div(&DATA(self)->value, &b->value, &quotient, NULL);
-	IoObject *r = IoBigInt_newResult(IOSTATE, &quotient);
+	if (!IoBigInt_ok_(self, m, mp_init(&quotient))) return IONIL(self);
+	if (!IoBigInt_ok_(self, m, mp_div(&DATA(self)->value, &b->value, &quotient, NULL))) {
+		mp_clear(&quotient);
+		return IONIL(self);
+	}
+	IoObject *r = IoBigInt_newResult(self, m, &quotient);
 	mp_clear(&quotient);
 	return r;
 }
@@ -195,9 +222,12 @@ IO_METHOD(IoObject, BigInt_mod) {
 		return IONIL(self);
 	}
 	mp_int remainder;
-	mp_init(&remainder);
-	mp_mod(&DATA(self)->value, &b->value, &remainder);
-	IoObject *r = IoBigInt_newResult(IOSTATE, &remainder);
+	if (!IoBigInt_ok_(self, m, mp_init(&remainder))) return IONIL(self);
+	if (!IoBigInt_ok_(self, m, mp_mod(&DATA(self)->value, &b->value, &remainder))) {
+		mp_clear(&remainder);
+		return IONIL(self);
+	}
+	IoObject *r = IoBigInt_newResult(self, m, &remainder);
 	mp_clear(&remainder);
 	return r;
 }
@@ -220,9 +250,12 @@ IO_METHOD(IoObject, BigInt_pow) {
 		return IONIL(self);
 	}
 	mp_int result;
-	mp_init(&result);
-	mp_expt_n(&DATA(self)->value, (int)exp, &result);
-	IoObject *r = IoBigInt_newResult(IOSTATE, &result);
+	if (!IoBigInt_ok_(self, m, mp_init(&result))) return IONIL(self);
+	if (!IoBigInt_ok_(self, m, mp_expt_n(&DATA(self)->value, (int)exp, &result))) {
+		mp_clear(&result);
+		return IONIL(self);
+	}
+	IoObject *r = IoBigInt_newResult(self, m, &result);
 	mp_clear(&result);
 	return r;
 }
@@ -293,12 +326,19 @@ mp_radix_size, allocates, renders with mp_to_radix, and interns the
 result as a Symbol so repeated large values share storage.
 */
 IO_METHOD(IoObject, BigInt_asString) {
-	(void)locals; (void)m;
+	(void)locals;
 	int size = 0;
-	mp_radix_size(&DATA(self)->value, 10, &size);
+	if (!IoBigInt_ok_(self, m, mp_radix_size(&DATA(self)->value, 10, &size))) return IONIL(self);
 	char *buf = malloc(size + 1);
 	size_t written = 0;
-	mp_to_radix(&DATA(self)->value, buf, size + 1, &written, 10);
+	if (!buf) {
+		IoState_error_(IOSTATE, m, "BigInt asString: out of memory");
+		return IONIL(self);
+	}
+	if (!IoBigInt_ok_(self, m, mp_to_radix(&DATA(self)->value, buf, size + 1, &written, 10))) {
+		free(buf);
+		return IONIL(self);
+	}
 	IoObject *str = IoState_symbolWithCString_(IOSTATE, buf);
 	free(buf);
 	return str;
@@ -328,9 +368,12 @@ mp_neg writing into a scratch mp_int.
 IO_METHOD(IoObject, BigInt_negate) {
 	(void)locals; (void)m;
 	mp_int result;
-	mp_init(&result);
-	mp_neg(&DATA(self)->value, &result);
-	IoObject *r = IoBigInt_newResult(IOSTATE, &result);
+	if (!IoBigInt_ok_(self, m, mp_init(&result))) return IONIL(self);
+	if (!IoBigInt_ok_(self, m, mp_neg(&DATA(self)->value, &result))) {
+		mp_clear(&result);
+		return IONIL(self);
+	}
+	IoObject *r = IoBigInt_newResult(self, m, &result);
 	mp_clear(&result);
 	return r;
 }
@@ -342,9 +385,12 @@ self is already non-negative — BigInts are immutable from Io.
 IO_METHOD(IoObject, BigInt_abs) {
 	(void)locals; (void)m;
 	mp_int result;
-	mp_init(&result);
-	mp_abs(&DATA(self)->value, &result);
-	IoObject *r = IoBigInt_newResult(IOSTATE, &result);
+	if (!IoBigInt_ok_(self, m, mp_init(&result))) return IONIL(self);
+	if (!IoBigInt_ok_(self, m, mp_abs(&DATA(self)->value, &result))) {
+		mp_clear(&result);
+		return IONIL(self);
+	}
+	IoObject *r = IoBigInt_newResult(self, m, &result);
 	mp_clear(&result);
 	return r;
 }
@@ -365,7 +411,11 @@ IO_METHOD(IoObject, BigInt_from) {
 	if (ISNUMBER(arg)) {
 		double d = IoNumber_asDouble(arg);
 		IoObject *obj = IoBigInt_new(IOSTATE);
-		mp_set_double(&DATA(obj)->value, d);
+		if (!isfinite(d)) {
+			IoState_error_(IOSTATE, m, "BigInt from requires a finite Number");
+			return IONIL(self);
+		}
+		if (!IoBigInt_ok_(self, m, mp_set_double(&DATA(obj)->value, d))) return IONIL(self);
 		return obj;
 	}
 
@@ -382,7 +432,7 @@ IO_METHOD(IoObject, BigInt_from) {
 
 	if (IoBigInt_isBigInt(arg)) {
 		IoObject *obj = IoBigInt_new(IOSTATE);
-		mp_copy(&DATA(arg)->value, &DATA(obj)->value);
+		if (!IoBigInt_ok_(self, m, mp_copy(&DATA(arg)->value, &DATA(obj)->value))) return IONIL(self);
 		return obj;
 	}
 
@@ -432,7 +482,9 @@ IoObject *IoBigInt_proto(void *state) {
 	IoObject *self = IoObject_new(state);
 	IoObject_tag_(self, IoBigInt_newTag(state));
 	IoBigIntData *data = calloc(1, sizeof(IoBigIntData));
-	mp_init(&data->value);
+	// If this fails (out of memory) the value is a zero with no digits,
+	// which libtommath grows on first use.
+	(void)mp_init(&data->value);
 	IoObject_setDataPointer_(self, data);
 	IoState_registerProtoWithId_((IoState *)state, self, protoId);
 	IoObject_addMethodTable_(self, methodTable);
@@ -458,7 +510,9 @@ the safe bridge from C code that already owns an mp_int.
 */
 IoObject *IoBigInt_newWithMpInt(void *state, mp_int *src) {
 	IoObject *self = IoBigInt_new(state);
-	mp_copy(src, &DATA(self)->value);
+	// C API with no message to raise on: a failure (out of memory)
+	// leaves zero
+	(void)mp_copy(src, &DATA(self)->value);
 	return self;
 }
 
@@ -469,7 +523,7 @@ that have already validated the input.
 */
 IoObject *IoBigInt_newFromCString(void *state, const char *str) {
 	IoObject *self = IoBigInt_new(state);
-	mp_read_radix(&DATA(self)->value, str, 10);
+	(void)mp_read_radix(&DATA(self)->value, str, 10); // documented: ignores errors
 	return self;
 }
 

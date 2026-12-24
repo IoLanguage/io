@@ -35,6 +35,8 @@ CFLAGS      := --sysroot=$(WASI_SDK)/share/wasi-sysroot \
                -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_SIGNAL \
                -fno-exceptions -O2 \
                -msimd128 \
+               -Werror=incompatible-pointer-types -Werror=int-conversion \
+               -Werror=implicit-function-declaration -Werror=return-type \
                -Ilibs/basekit/source \
                -Ilibs/basekit/source/simd_cph/include \
                -Ilibs/garbagecollector/source \

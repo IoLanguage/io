@@ -474,9 +474,12 @@ IO_METHOD(IoDate, gmtOffset) {
     time_t t = time(NULL);
     const struct tm *tp = localtime(&t);
 
-    char buf[6];
+    char buf[8];
     int minutes = (int)(tp->tm_gmtoff / 60);
-    snprintf(buf, sizeof(buf), "%+03d%02d", minutes / 60, minutes % 60);
+    int whole = minutes < 0 ? -minutes : minutes;
+    // The sign goes on the whole offset: -0330, not -03-30
+    snprintf(buf, sizeof(buf), "%c%02d%02d", minutes < 0 ? '-' : '+',
+             whole / 60, whole % 60);
 
     return IOSYMBOL(buf);
 }
