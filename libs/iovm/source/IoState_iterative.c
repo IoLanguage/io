@@ -1383,6 +1383,10 @@ IoObject *IoState_evalLoop_(IoState *state) {
                     //   Extra args beyond named params remain unevaluated for
                     //   lazy access via call argAt() / call evalArgAt()
                     //   (e.g., map(asUTF8) passes the message, not a value).
+                    // For perform: pre-evaluate only the slot name. It hands
+                    //   the other arguments on as messages, and the method it
+                    //   calls evaluates the ones it wants. Evaluating them
+                    //   here as well would run them twice.
                     int msgArgCount = IoMessage_argCount(fd->message);
                     int preEvalCount = msgArgCount;
 
@@ -1392,6 +1396,11 @@ IoObject *IoState_evalLoop_(IoState *state) {
                         if (namedCount < preEvalCount) {
                             preEvalCount = namedCount;
                         }
+                    } else if (ISCFUNCTION(slotValue) && msgArgCount > 1 &&
+                               ((IoCFunctionData *)IoObject_dataPointer(slotValue))
+                                       ->func ==
+                                   (IoUserFunction *)IoObject_protoPerform) {
+                        preEvalCount = 1;
                     }
 
                     if (preEvalCount > 0) {
