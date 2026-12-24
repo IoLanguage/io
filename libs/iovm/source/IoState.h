@@ -33,6 +33,34 @@ typedef struct IoState IoState;
 
 typedef IoObject *(IoStateProtoFunc)(void *);
 
+// A pool of objects kept for reuse: the eval loop's frames, block locals
+// and Calls. A pooled object stays a collector object, kept alive by the
+// running coroutine's mark (IoObjectPool_mark), and holds nothing else
+// alive: whoever puts it back clears what it refers to. When the pool is
+// full, an object put back is left to the collector.
+#define IOOBJECTPOOL_MAX 256
+
+typedef struct {
+    IoObject *items[IOOBJECTPOOL_MAX];
+    int count;
+} IoObjectPool;
+
+// An object from the pool, or NULL if it is empty
+static inline IoObject *IoObjectPool_take(IoObjectPool *self) {
+    return self->count ? self->items[--self->count] : NULL;
+}
+
+static inline int IoObjectPool_isFull(IoObjectPool *self) {
+    return self->count >= IOOBJECTPOOL_MAX;
+}
+
+// Keeps obj if there is room (check IoObjectPool_isFull before clearing it)
+static inline void IoObjectPool_put_(IoObjectPool *self, IoObject *obj) {
+    if (self->count < IOOBJECTPOOL_MAX) self->items[self->count++] = obj;
+}
+
+IOVM_API void IoObjectPool_mark(IoObjectPool *self);
+
 struct IoState {
     RandomGen *randomGen;
     PointerHash *primitives;
@@ -101,20 +129,15 @@ struct IoState {
     void *numberDataFreeList;
     int numberDataFreeListSize;
 
-    // Block activation pools: pre-built blockLocals and Call objects
-    // retained so GC won't collect them. Returned to pool on block return.
-    #define BLOCK_LOCALS_POOL_MAX 256
-    IoObject *blockLocalsPool[BLOCK_LOCALS_POOL_MAX];
-    int blockLocalsPoolSize;
+    // Block locals and Calls, for reuse by the next block activation
+    // (IoState_activationLocals_). One is put back when its method
+    // returns, unless something kept a reference to it.
+    IoObjectPool localsPool;
+    IoObjectPool callPool;
 
     // Cached Call tag/proto for inline allocation
     IoTag *callTag;
     IoObject *callProto;
-
-    // Call object pool: reuses GC-managed Call objects across block activations
-    #define CALL_POOL_MAX 256
-    IoObject *callPool[CALL_POOL_MAX];
-    int callPoolSize;
 
     // singletons
 
@@ -152,14 +175,11 @@ struct IoState {
     int frameDepth;                    // Current frame depth
     int maxFrameDepth;                 // Maximum allowed frame depth
 
-    // Frame object pool — reuses GC-managed IoEvalFrame objects
-    // Pooled frames remain valid collector objects, just parked for reuse.
-    #define FRAME_POOL_SIZE 256
     #define IOSTATE_HOST_POLL_INTERVAL 1024
     #define IOSTATE_SANDBOX_TIME 1
     #define IOSTATE_SANDBOX_MESSAGES 2
-    IoObject *framePool[FRAME_POOL_SIZE];
-    int framePoolCount;
+    // Frames, for reuse by IoState_pushFrame_
+    IoObjectPool framePool;
 
     // Control flow handling flag (for non-reentrant primitives)
     int needsControlFlowHandling;      // Set by primitives that modify frame state

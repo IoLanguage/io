@@ -1051,26 +1051,10 @@ IO_METHOD(IoObject, callcc) {
     IoBlock *block = (IoBlock *)blockArg;
     IoBlockData *blockData = (IoBlockData *)IoObject_dataPointer(block);
 
-    IoObject *blockLocals = IOCLONE(state->localsProto);
-    IoObject_isLocals_(blockLocals, 1);
-
-    IoObject *scope = blockData->scope ? blockData->scope : self;
-
-    IoCall *callObject = IoCall_with(
-        state, locals, self, m, self, block, state->currentCoroutine
-    );
-
-    IoObject_createSlotsIfNeeded(blockLocals);
-    PHash *bslots = IoObject_slots(blockLocals);
-    PHash_at_put_(bslots, state->callSymbol, callObject);
-    PHash_at_put_(bslots, state->selfSymbol, scope);
-    PHash_at_put_(bslots, state->updateSlotSymbol, state->localsUpdateSlotCFunc);
-    // Filled without the write barrier, after IoCall_with allocated
-    Collector_regrayIfMarking_(state->collector, blockLocals);
-    Collector_regrayIfMarking_(state->collector, callObject);
-
-    IoObject_isReferenced_(blockLocals, 0);
-    IoObject_isReferenced_(callObject, 0);
+    // The block's argument is the continuation, bound below
+    IoObject *callObject;
+    IoObject *blockLocals = IoState_activationLocals_(
+        state, block, locals, self, m, self, 0, &callObject);
 
     // Set state BEFORE capturing so restored frame is in correct state
     fd->state = FRAME_STATE_CALLCC_EVAL_BLOCK;

@@ -209,20 +209,12 @@ void IoCoroutine_mark(IoCoroutine *self) {
     IoObject_shouldMarkIfNonNull(DATA(self)->resumedBy);
     IoObject_shouldMarkIfNonNull(DATA(self)->resumedAs);
 
-    // Mark pooled frames so GC doesn't collect them while parked.
-    // Only do this when marking the current coroutine (avoids redundant work).
+    // The pools' objects are kept alive by the running coroutine (one
+    // coroutine is enough; marking them for each would be redundant)
     if (self == state->currentCoroutine) {
-        for (int i = 0; i < state->framePoolCount; i++) {
-            IoObject_shouldMarkIfNonNull(state->framePool[i]);
-        }
-        // Mark pooled blockLocals (they have PHash slots already allocated)
-        for (int i = 0; i < state->blockLocalsPoolSize; i++) {
-            IoObject_shouldMarkIfNonNull(state->blockLocalsPool[i]);
-        }
-        // Mark pooled Call objects (their IoCallData has pointer fields)
-        for (int i = 0; i < state->callPoolSize; i++) {
-            IoObject_shouldMarkIfNonNull(state->callPool[i]);
-        }
+        IoObjectPool_mark(&state->framePool);
+        IoObjectPool_mark(&state->localsPool);
+        IoObjectPool_mark(&state->callPool);
     }
 
     // Mark Io objects referenced by JS via the bridge handle table

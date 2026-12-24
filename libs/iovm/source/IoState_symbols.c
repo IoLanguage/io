@@ -101,7 +101,7 @@ IoObject *IoState_numberWithDouble_(IoState *self, double n) {
     data->protos = protos;
 
     // 4. Stack retain for GC safety (Collector_newMarker already added to whites)
-    IoState_unreferencedStackRetain_(self, child);
+    IoState_stackRetain_(self, child);
 
     return child;
 }

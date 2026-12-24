@@ -202,14 +202,6 @@ IOINLINE void IoObject_shouldMarkIfNonNull(IoObject *self) {
     }
 }
 
-IOINLINE void IoObject_freeIfUnreferenced(IoObject *self) {
-    if (!IoObject_isReferenced(self) &&
-        !Collector_isPaused(IOSTATE->collector)) {
-        CollectorMarker_remove((CollectorMarker *)self);
-        IoObject_free(self);
-    }
-}
-
 IOINLINE IoObject *IoObject_addingRef_(IoObject *self, IoObject *ref) {
 
     // A block's locals object and its Call are recycled when its frame

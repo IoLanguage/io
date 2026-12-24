@@ -57,7 +57,6 @@ struct IoObjectData {
     unsigned int
         isSymbol : 1; // true if the object is a unqiue sequence - a symbol
     unsigned int isLocals : 1;     // true if the Object is a locals object
-    unsigned int isReferenced : 1; // 1 bit ref counter
     unsigned int localsEscaped : 1; // a locals or Call object something has
                                     // kept a reference to; never recycle it
     unsigned int isCall : 1;       // true if the Object is a Call
@@ -143,9 +142,6 @@ struct IoObjectData {
 
 #define IoObject_localsEscaped_(self, v) IoObject_deref(self)->localsEscaped = v;
 #define IoObject_localsEscaped(self) (IoObject_deref(self)->localsEscaped)
-
-#define IoObject_isReferenced_(self, v)
-#define IoObject_isReferenced(self) 0
 
 typedef IoObject *(IoMethodFunc)(IoObject *, IoObject *, IoObject *);
 

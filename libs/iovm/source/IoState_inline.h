@@ -57,7 +57,6 @@ IOINLINE IoObject *IOBOOL(IoObject *self, int b) {
 // collector --------------------------------------------------------
 
 IOINLINE IoObject *IoState_retain_(IoState *self, IoObject *v) {
-    IoObject_isReferenced_(v, 1);
     Collector_retain_(self->collector, v);
     return v;
 }
@@ -66,7 +65,7 @@ IOINLINE void IoState_stopRetaining_(IoState *self, IoObject *v) {
     Collector_stopRetaining_(self->collector, v);
 }
 
-IOINLINE void *IoState_unreferencedStackRetain_(IoState *self, IoObject *v) {
+IOINLINE void *IoState_stackRetain_(IoState *self, IoObject *v) {
     if (self->currentCoroutine) {
         Collector_value_addingRefTo_(self->collector, self->currentCoroutine,
                                      v);
@@ -76,15 +75,9 @@ IOINLINE void *IoState_unreferencedStackRetain_(IoState *self, IoObject *v) {
     return v;
 }
 
-IOINLINE void *IoState_stackRetain_(IoState *self, IoObject *v) {
-    IoObject_isReferenced_(v, 1);
-    IoState_unreferencedStackRetain_(self, v);
-    return v;
-}
-
 IOINLINE void IoState_addValue_(IoState *self, IoObject *v) {
     Collector_addValue_(self->collector, v);
-    IoState_unreferencedStackRetain_(self, v);
+    IoState_stackRetain_(self, v);
 }
 
 // For what a clone function returned (see IOCLONE). That is usually a new
@@ -98,7 +91,7 @@ IOINLINE void IoState_addValueIfNecessary_(IoState *self, IoObject *v) {
         Collector_markerIsWhite_(self->collector, (CollectorMarker *)v)) {
         Collector_addValue_(self->collector, v);
     }
-    IoState_unreferencedStackRetain_(self, v);
+    IoState_stackRetain_(self, v);
 }
 
 IOINLINE void IoState_pushCollectorPause(IoState *self) {
