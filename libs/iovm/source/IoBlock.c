@@ -14,16 +14,17 @@ argNames List, the optional captured scope, passStops (whether
 return/continue/break propagate to the caller), and profiler timing.
 Activation happens via IoBlock_activate, which is installed as the
 tag's activateFunc — any getSlot of an activatable Block thus runs
-the block without explicit message dispatch. IoBlock_activate builds
-a fresh locals object (cloned from state->localsProto), populates it
-with call/self/updateSlot plus the named arguments, and recursively
-evaluates the body via IoMessage_locals_performOn_. With frame-based
+the block without explicit message dispatch. IoBlock_activate gets
+its locals object and Call as every activation does
+(IoState_activationLocals_ in IoState_iterative.c), binds the named
+arguments, and evaluates the body via IoMessage_locals_performOn_. With frame-based
 coroutines and the iterative evaluator, that inner perform will usually
 redirect into the eval loop rather than recurse on the C stack. The
 optional profiler wraps IoBlock_activate with clock() bookkeeping.
 */
 
 #include "IoBlock.h"
+#include "IoState_eval.h"
 #include "IoProfiler.h"
 #include "IoMessage.h"
 #include "IoMessage_parser.h"
@@ -281,12 +282,10 @@ IO_METHOD(IoBlock, setProfilerOn) {
 }
 
 /*cdoc Block IoBlock_activate(self, target, locals, m, slotContext)
-Core block activation. Clones localsProto, falls back to the message
-target when no lexical scope was captured, creates a Call object via
-IoCall_with, and seeds the fresh locals with call/self/updateSlot.
-Arguments are pre-evaluated in the caller's locals (IoMessage_locals_
-valueArgAt_) then bound by name, which is why blocks can see their
-sender's scope. The body is evaluated via IoMessage_locals_performOn_
+Activates a block from C (it is the Block tag's activateFunc). The
+locals and Call are made as for every activation, by
+IoState_activationLocals_, and the arguments are evaluated in the
+caller's locals and bound by IoState_bindBlockArgs_. The body is evaluated via IoMessage_locals_performOn_
 — under the iterative evaluator this redirects into the frame state
 machine rather than recursing on the C stack. On return, if passStops
 is clear, the block's return/continue/break status propagates through
@@ -296,39 +295,12 @@ IoObject *IoBlock_activate(IoBlock *self, IoObject *target, IoObject *locals,
                            IoMessage *m, IoObject *slotContext) {
     IoState *state = IOSTATE;
     IoBlockData *selfData = DATA(self);
-    List *argNames = selfData->argNames;
-    IoObject *scope = selfData->scope;
-    IoObject *blockLocals = IOCLONE(state->localsProto);
     IoObject *result;
     IoObject *callObject;
+    IoObject *blockLocals = IoState_activationLocals_(
+        state, self, locals, target, m, slotContext, 0, &callObject);
 
-    IoObject_isLocals_(blockLocals, 1);
-
-    if (!scope) {
-        scope = target;
-    }
-
-    IoObject_createSlotsIfNeeded(blockLocals);
-
-    callObject = IoCall_with(state, locals, target, m, slotContext, self,
-                             state->currentCoroutine);
-
-    {
-        PHash *bslots = IoObject_slots(blockLocals);
-        PHash_at_put_(bslots, state->callSymbol, callObject);
-        PHash_at_put_(bslots, state->selfSymbol, scope);
-        PHash_at_put_(bslots, state->updateSlotSymbol,
-                      state->localsUpdateSlotCFunc);
-    }
-    // Filled without the write barrier, after IoCall_with allocated
-    Collector_regrayIfMarking_(state->collector, blockLocals);
-
-
-    LIST_FOREACH(argNames, i, name,
-                 IoObject *arg =
-                     IoMessage_locals_valueArgAt_(m, locals, (int)i);
-                 // gc may kick in while evaling locals, so we need to be safe
-                 IoObject_setSlot_to_(blockLocals, name, arg););
+    IoState_bindBlockArgs_(state, blockLocals, self, m, locals, NULL, 0);
 
     // With frame-based coroutines, no stack overflow check is needed
     // (frames are heap-allocated, not using C stack)
@@ -341,7 +313,6 @@ IoObject *IoBlock_activate(IoBlock *self, IoObject *target, IoObject *locals,
     }
 
     IoState_stackRetain_(state, result);
-
 
     return result;
 }

@@ -2828,20 +2828,113 @@ int IoState_evalInFrame_removingProto_(IoState *state, IoMessage *m,
     return 1;
 }
 
-/*cdoc State IoState_activateBlock_(state, callerFrame)
-Activates a Block by building its locals + Call object and pushing a
-new frame for the body. Block locals and Call are drawn from per-VM
-pools to avoid per-call allocation, with ioStack retention around the
-pool pop so a GC triggered before attachment can't sweep the fresh
-object. A retain-pool mark is recorded on the new frame so every
-temporary created during body execution is released when the block
-returns, keeping long-running methods from leaking work buffers.
+/*cdoc State IoState_activationLocals_(state, block, sender, target, m, slotContext, senderMadeTailCall, callOut)
+The locals object for one activation of block, and its Call (returned
+in *callOut). Every block activation makes them here: a call from the
+eval loop, a tail call, IoBlock_activate (a block activated from C) and
+callcc. Both come from the pools when they have one, and are retained
+on the ioStack until a frame or the caller holds them. The locals get
+the slots every activation has (call, self, updateSlot); self is the
+block's scope, or the target for a block that has none (a method).
+Arguments are bound separately, by IoState_bindBlockArgs_, since where
+their values come from depends on the caller.
+*/
+IoObject *IoState_activationLocals_(IoState *state, IoBlock *block,
+                                    IoObject *sender, IoObject *target,
+                                    IoMessage *m, IoObject *slotContext,
+                                    int senderMadeTailCall, IoCall **callOut) {
+    IoBlockData *blockData = (IoBlockData *)IoObject_dataPointer(block);
+    IoObject *blockLocals;
+    PHash *bslots;
 
-Argument binding uses pre-evaluated values from callerFd->argValues
-when available (the common fast path); otherwise it falls back to
-IoMessage_locals_valueArgAt_ in the sender's context, which does a
-recursive eval — not stackless, but only taken for edge cases where
-pre-eval was skipped (e.g. rest args, oddly-shaped special forms).
+    if (state->blockLocalsPoolSize > 0) {
+        // Already has its slot table. Retained, as it is unreachable
+        // between leaving the pool and being attached to a frame: a
+        // collection while making the Call or binding the arguments
+        // would free it.
+        blockLocals = state->blockLocalsPool[--state->blockLocalsPoolSize];
+        IoObject_localsEscaped_(blockLocals, 0);
+        IoState_stackRetain_(state, blockLocals);
+        bslots = IoObject_slots(blockLocals);
+        PHash_clean(bslots);
+    } else {
+        blockLocals = IOCLONE(state->localsProto);
+        IoObject_isLocals_(blockLocals, 1);
+        IoObject_localsEscaped_(blockLocals, 0);
+        IoObject_createSlotsIfNeeded(blockLocals);
+        bslots = IoObject_slots(blockLocals);
+    }
+
+    IoCall *callObject;
+    if (state->callPoolSize > 0) {
+        callObject = state->callPool[--state->callPoolSize];
+        IoState_stackRetain_(state, callObject);
+    } else {
+        callObject = IOCLONE(state->callProto);
+    }
+    {
+        IoCallData *cd = (IoCallData *)IoObject_dataPointer(callObject);
+        // no barrier: the Call is regrayed once filled, below
+        cd->sender = sender;
+        cd->target = target;
+        cd->message = m;
+        cd->slotContext = slotContext;
+        cd->activated = block;
+        cd->coroutine = state->currentCoroutine;
+        cd->stopStatus = MESSAGE_STOP_STATUS_NORMAL;
+        cd->senderMadeTailCall = senderMadeTailCall;
+    }
+
+    PHash_at_put_(bslots, state->callSymbol, callObject);
+    PHash_at_put_(bslots, state->selfSymbol,
+                  blockData->scope ? blockData->scope : target);
+    PHash_at_put_(bslots, state->updateSlotSymbol,
+                  state->localsUpdateSlotCFunc);
+    // Both were filled without the write barrier, and making the Call
+    // (or the locals) may have run a marking step that traversed the
+    // other: have them traversed again.
+    Collector_regrayIfMarking_(state->collector, blockLocals);
+    Collector_regrayIfMarking_(state->collector, callObject);
+
+    *callOut = callObject;
+    return blockLocals;
+}
+
+/*cdoc State IoState_bindBlockArgs_(state, blockLocals, block, m, sender, argValues, argValueCount)
+Sets each of block's argument names in blockLocals to the value of the
+matching argument of m, or nil if m has fewer. A value the eval loop
+has already evaluated (argValues, argValueCount of them, NULL where it
+has none) is used as it is; any other is evaluated in sender, which
+runs a nested eval loop. That is the case for a block activated from C
+(IoBlock_activate passes no values) and for the few calls whose
+arguments were not evaluated beforehand.
+*/
+void IoState_bindBlockArgs_(IoState *state, IoObject *blockLocals,
+                            IoBlock *block, IoMessage *m, IoObject *sender,
+                            IoObject **argValues, int argValueCount) {
+    List *argNames = ((IoBlockData *)IoObject_dataPointer(block))->argNames;
+    int argCount = IoMessage_argCount(m);
+
+    LIST_FOREACH(argNames, i, name,
+                 IoObject *arg;
+                 if ((int)i >= argCount) {
+                     arg = state->ioNil;
+                 } else if (argValues && (int)i < argValueCount &&
+                            argValues[(int)i] != NULL) {
+                     arg = argValues[(int)i];
+                 } else {
+                     arg = IoMessage_locals_valueArgAt_(m, sender, (int)i);
+                 }
+                 IoObject_setSlot_to_(blockLocals, name, arg););
+}
+
+/*cdoc State IoState_activateBlock_(state, callerFrame)
+Activates the Block a message in callerFrame found, and pushes a frame
+for its body. The locals and Call come from IoState_activationLocals_,
+and the arguments, which the eval loop has usually evaluated already
+(callerFd->argValues), are bound by IoState_bindBlockArgs_. A
+retain-pool mark is recorded on the new frame so every temporary
+created during the body is released when the block returns.
 */
 static void IoState_activateBlock_(IoState *state, IoEvalFrame *callerFrame) {
     IoEvalFrameData *callerFd = FRAME_DATA(callerFrame);
@@ -2868,95 +2961,13 @@ static void IoState_activateBlock_(IoState *state, IoEvalFrame *callerFrame) {
     // the ioStack so GC can collect unreferenced objects.
     uintptr_t retainPoolMark = IoState_pushRetainPool(state);
 
-    // Create or reuse block locals
-    IoObject *blockLocals;
-    PHash *bslots;
-    if (state->blockLocalsPoolSize > 0) {
-        // Reuse pooled blockLocals (already has PHash allocated)
-        blockLocals = state->blockLocalsPool[--state->blockLocalsPoolSize];
-        IoObject_localsEscaped_(blockLocals, 0);
-        // Push onto ioStack so GC can reach it. Without this,
-        // the blockLocals is unreachable between pool removal and
-        // frame attachment — any GC triggered by IoCall_with or
-        // argument evaluation would sweep it.
-        IoState_stackRetain_(state, blockLocals);
-        bslots = IoObject_slots(blockLocals);
-        PHash_clean(bslots);
-    } else {
-        blockLocals = IOCLONE(state->localsProto);
-        IoObject_isLocals_(blockLocals, 1);
-        IoObject_localsEscaped_(blockLocals, 0);
-        IoObject_createSlotsIfNeeded(blockLocals);
-        bslots = IoObject_slots(blockLocals);
-    }
-
-
-    // Determine scope
-    IoObject *scope =
-        blockData->scope ? blockData->scope : callerFd->target;
-
-    // Create or reuse Call object
     IoCall *callObject;
-    if (state->callPoolSize > 0) {
-        // Reuse pooled Call (already a valid collector object with
-        // allocated IoCallData). Just reset the fields.
-        callObject = state->callPool[--state->callPoolSize];
-        IoState_stackRetain_(state, callObject);
-    } else {
-        // Allocate new Call via IOCLONE
-        callObject = IOCLONE(state->callProto);
-    }
-    {
-        IoCallData *cd = (IoCallData *)IoObject_dataPointer(callObject);
-        // no barrier: the Call is regrayed once filled, below
-        cd->sender = callerFd->locals;
-        cd->target = callerFd->target;
-        cd->message = callerFd->message;
-        cd->slotContext = callerFd->slotContext;
-        cd->activated = block;
-        cd->coroutine = state->currentCoroutine;
-        cd->stopStatus = MESSAGE_STOP_STATUS_NORMAL;
-        cd->senderMadeTailCall = 0;
-    }
-
-    PHash_at_put_(bslots, state->callSymbol, callObject);
-    PHash_at_put_(bslots, state->selfSymbol, scope);
-    PHash_at_put_(bslots, state->updateSlotSymbol,
-                  state->localsUpdateSlotCFunc);
-    // Both were filled without the write barrier, and making the Call
-    // (or the locals) may have run a marking step that traversed the
-    // other: have them traversed again.
-    Collector_regrayIfMarking_(state->collector, blockLocals);
-    Collector_regrayIfMarking_(state->collector, callObject);
-
-
-    // Bind arguments
-    // Named formal parameters are pre-evaluated by the eval loop
-    // (stored in callerFd->argValues). This eliminates C stack
-    // re-entrancy for the common case.
-    List *argNames = blockData->argNames;
-    IoMessage *m = callerFd->message;
-    int argCount = IoMessage_argCount(m);
-
-    LIST_FOREACH(argNames, i, name,
-                 IoObject *arg;
-                 if ((int)i < argCount) {
-                     // Use pre-evaluated value if available
-                     if (callerFd->argValues &&
-                         (int)i < callerFd->argCount &&
-                         callerFd->argValues[(int)i] != NULL) {
-                         arg = callerFd->argValues[(int)i];
-                     } else {
-                         // Fallback: evaluate in sender's context (recursive)
-                         arg = IoMessage_locals_valueArgAt_(
-                             m, callerFd->locals, (int)i);
-                     }
-                 } else {
-                     // Unbound params (fewer args than params) default to nil
-                     arg = state->ioNil;
-                 }
-                 IoObject_setSlot_to_(blockLocals, name, arg););
-
+    IoObject *blockLocals = IoState_activationLocals_(
+        state, block, callerFd->locals, callerFd->target, callerFd->message,
+        callerFd->slotContext, 0, &callObject);
+    IoState_bindBlockArgs_(state, blockLocals, block, callerFd->message,
+                           callerFd->locals, callerFd->argValues,
+                           callerFd->argCount);
 
     // Push new frame for block body evaluation
     IoEvalFrame *blockFrame = IoState_pushFrame_(state);
@@ -3009,82 +3020,16 @@ static void IoState_activateBlockTCO_(IoState *state, IoEvalFrame *blockFrame) {
     // The locals of the method making the call (blockFd->blockLocals)
     // stay as they are: the new Call below has them as its sender.
 
-    // Create or reuse block locals for the tail-called block
-    IoObject *blockLocals;
-    PHash *bslots;
-    if (state->blockLocalsPoolSize > 0) {
-        blockLocals = state->blockLocalsPool[--state->blockLocalsPoolSize];
-        IoObject_localsEscaped_(blockLocals, 0);
-        IoState_stackRetain_(state, blockLocals);
-        bslots = IoObject_slots(blockLocals);
-        PHash_clean(bslots);
-    } else {
-        blockLocals = IOCLONE(state->localsProto);
-        IoObject_isLocals_(blockLocals, 1);
-        IoObject_localsEscaped_(blockLocals, 0);
-        IoObject_createSlotsIfNeeded(blockLocals);
-        bslots = IoObject_slots(blockLocals);
-    }
-
-    // Determine scope
-    IoObject *scope =
-        blockData->scope ? blockData->scope : blockFd->target;
-
-    // Create or reuse Call object
+    // The sender is finished once this call is made: see
+    // IoState_releaseTailCallers_
     IoCall *callObject;
-    if (state->callPoolSize > 0) {
-        callObject = state->callPool[--state->callPoolSize];
-        IoState_stackRetain_(state, callObject);
-    } else {
-        callObject = IOCLONE(state->callProto);
-    }
-    {
-        IoCallData *cd = (IoCallData *)IoObject_dataPointer(callObject);
-        // no barrier: the Call is regrayed once filled, below
-        cd->sender = blockFd->locals;
-        cd->target = blockFd->target;
-        cd->message = blockFd->message;
-        cd->slotContext = blockFd->slotContext;
-        cd->activated = block;
-        cd->coroutine = state->currentCoroutine;
-        cd->stopStatus = MESSAGE_STOP_STATUS_NORMAL;
-        // The sender is finished once this call is made: see
-        // IoState_releaseTailCallers_
-        cd->senderMadeTailCall = (blockFd->locals == blockFd->blockLocals);
-    }
-
-    PHash_at_put_(bslots, state->callSymbol, callObject);
-    PHash_at_put_(bslots, state->selfSymbol, scope);
-    PHash_at_put_(bslots, state->updateSlotSymbol,
-                  state->localsUpdateSlotCFunc);
-    // Both were filled without the write barrier, and making the Call
-    // (or the locals) may have run a marking step that traversed the
-    // other: have them traversed again.
-    Collector_regrayIfMarking_(state->collector, blockLocals);
-    Collector_regrayIfMarking_(state->collector, callObject);
-
-    // Bind arguments (same as activateBlock_)
-    List *argNames = blockData->argNames;
-    IoMessage *m = blockFd->message;
-    int argCount = IoMessage_argCount(m);
-
-    LIST_FOREACH(argNames, i, name,
-                 IoObject *arg;
-                 if ((int)i < argCount) {
-                     if (blockFd->argValues &&
-                         (int)i < blockFd->argCount &&
-                         blockFd->argValues[(int)i] != NULL) {
-                         arg = blockFd->argValues[(int)i];
-                     } else {
-                         arg = IoMessage_locals_valueArgAt_(
-                             m, blockFd->locals, (int)i);
-                     }
-                 } else {
-                     // Unbound params (fewer args than params) default to nil
-                     arg = state->ioNil;
-                 }
-                 IoObject_setSlot_to_(blockLocals, name, arg););
-
+    IoObject *blockLocals = IoState_activationLocals_(
+        state, block, blockFd->locals, blockFd->target, blockFd->message,
+        blockFd->slotContext, blockFd->locals == blockFd->blockLocals,
+        &callObject);
+    IoState_bindBlockArgs_(state, blockLocals, block, blockFd->message,
+                           blockFd->locals, blockFd->argValues,
+                           blockFd->argCount);
 
     // REUSE the current frame: replace context with the tail-called block
     blockFd->message = blockData->message;

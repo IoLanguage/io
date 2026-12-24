@@ -50,6 +50,18 @@ IOVM_API IoObject *IoState_evalLoop_(IoState *self);
 IOVM_API IoObject *IoState_pushFrame_(IoState *self);
 IOVM_API void IoState_popFrame_(IoState *self);
 IOVM_API void IoState_clearFrame_(IoState *self, IoObject *frame);
+// Block activation (IoState_iterative.c): its locals and Call, and its
+// arguments. block is an IoBlock; *callOut is set to the IoCall.
+IOVM_API IoObject *IoState_activationLocals_(IoState *self, IoObject *block,
+                                             IoObject *sender,
+                                             IoObject *target, IoObject *m,
+                                             IoObject *slotContext,
+                                             int senderMadeTailCall,
+                                             IoObject **callOut);
+IOVM_API void IoState_bindBlockArgs_(IoState *self, IoObject *blockLocals,
+                                     IoObject *block, IoObject *m,
+                                     IoObject *sender, IoObject **argValues,
+                                     int argValueCount);
 IOVM_API int IoState_isInNoSliceMethod(IoState *self);
 IOVM_API void IoState_profilerCharge_(IoState *self, IoObject *fromFrame);
 IOVM_API void IoState_profilerSkip_(IoState *self);
