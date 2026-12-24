@@ -1,6 +1,6 @@
 {
   "title": "Collector",
-  "subtitle": "Thin Io-facing wrapper around the underlying C Collector (see\nbasekit/source/Collector.c). There is no dedicated IoCollector struct —\nthe proto is just an IoObject carrying a method table; every method\nforwards to Collector_* on IOSTATE->collector. Because of that, the\nfile has no tag/newTag/rawClone/free/mark functions: lifecycle of the\ncollector itself is owned by IoState. The Io-level methods exposed\nhere (collect, setMarksPerAlloc, allObjects, dirtyObjects, etc.) let\nscripts tune and inspect the incremental tri-color mark-sweep at\nruntime. COLLECTOR_FOREACH iterates every live marker and is used by\nthe introspection methods.",
+  "subtitle": "Thin Io-facing wrapper around the underlying C Collector (see\nbasekit/source/Collector.c). There is no dedicated IoCollector struct —\nthe proto is just an IoObject carrying a method table; every method\nforwards to Collector_* on IOSTATE->collector. Because of that, the\nfile has no tag/newTag/rawClone/free/mark functions: lifecycle of the\ncollector itself is owned by IoState. The Io-level methods exposed\nhere (collect, setMarksPerAlloc, allObjects, dirtyObjects, etc.) let\nscripts tune and inspect the incremental tri-color mark-sweep at\nruntime (COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP in Collector.h turns\nincremental marking off, to tell whether a bug comes from it). COLLECTOR_FOREACH iterates every live marker and is used by\nthe introspection methods.",
   "content": [
     {
       "type": "ContentClassDoc",

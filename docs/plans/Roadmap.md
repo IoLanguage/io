@@ -1128,6 +1128,12 @@ Housekeeping:
     lookup cache in messages (its comment said no barrier was needed
     because the collector was not incremental), and a JS Promise's
     result stored into its Future (found by the Node tests crashing).
+    An audit of the C source by a subagent found more, all fixed: the
+    for-loop counter (the slot store that every slot write goes through
+    now has the barrier), the JS handle table, continuation copies and
+    `fromMap`, activation outside the eval loop (`IoBlock_activate`,
+    `callcc`, `IoCall_with`), message shuffling, `setArgumentNames`,
+    and `IOREF` calls whose holder was not the `self` the macro uses.
   - **Check mode.** `Collector setChecking(true)`, or
     `IO_COLLECTOR_CHECK=1` from startup: before each cycle frees
     anything, every marked object is traversed again, and anything
