@@ -149,9 +149,23 @@ void IoState_new_atAddress(void *address) {
     IoState_pushCollectorPause(self);
 
     Collector_setMarkFunc_(self->collector, (CollectorMarkFunc *)IoObject_mark);
+#ifdef COLLECTOR_USE_REFCOUNT
+    // IoObject_willFree does nothing in other builds, and the collector
+    // would walk every object it frees to call it.
     Collector_setWillFreeFunc_(self->collector,
                                (CollectorWillFreeFunc *)IoObject_willFree);
+#endif
     Collector_setFreeFunc_(self->collector, (CollectorFreeFunc *)IoObject_free);
+    Collector_setRescanFunc_(self->collector, IoState_collectorRescan_, self);
+    Collector_setMissedFunc_(self->collector, IoState_collectorMissed_);
+    // Check mode from the start, so that it covers loading the standard
+    // library too: IO_COLLECTOR_CHECK=1 (see Collector setChecking).
+    {
+        const char *check = getenv("IO_COLLECTOR_CHECK");
+        if (check && *check && *check != '0') {
+            Collector_setChecking_(self->collector, 1);
+        }
+    }
 
     self->mainArgs = MainArgs_new();
     self->primitives = PointerHash_new();

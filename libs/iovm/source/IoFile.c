@@ -211,7 +211,7 @@ a directory without cloning the proto each time.
 */
 IoFile *IoFile_cloneWithPath_(IoFile *self, IoSymbol *path) {
     IoFile *f = IOCLONE(self);
-    DATA(f)->path = IOREF(path);
+    DATA(f)->path = IoObject_addingRef_(f, path);
     return f;
 }
 
@@ -353,8 +353,8 @@ IO_METHOD(IoFile, standardInput) {
     */
 
     IoFile *newFile = IoFile_new(IOSTATE);
-    DATA(newFile)->path = IOREF(IOSYMBOL("<standard input>"));
-    DATA(newFile)->mode = IOREF(IOSYMBOL("r"));
+    DATA(newFile)->path = IoObject_addingRef_(newFile, IOSYMBOL("<standard input>"));
+    DATA(newFile)->mode = IoObject_addingRef_(newFile, IOSYMBOL("r"));
     DATA(newFile)->stream = stdin;
     DATA(newFile)->flags = IOFILE_FLAGS_NONE;
     return newFile;
@@ -366,8 +366,8 @@ IO_METHOD(IoFile, standardOutput) {
     */
 
     IoFile *newFile = IoFile_new(IOSTATE);
-    DATA(newFile)->path = IOREF(IOSYMBOL("<standard output>"));
-    DATA(newFile)->mode = IOREF(IOSYMBOL("w"));
+    DATA(newFile)->path = IoObject_addingRef_(newFile, IOSYMBOL("<standard output>"));
+    DATA(newFile)->mode = IoObject_addingRef_(newFile, IOSYMBOL("w"));
     DATA(newFile)->stream = stdout;
     DATA(newFile)->flags = IOFILE_FLAGS_NONE;
     return newFile;
@@ -379,8 +379,8 @@ IO_METHOD(IoFile, standardError) {
     */
 
     IoFile *newFile = IoFile_new(IOSTATE);
-    DATA(newFile)->path = IOREF(IOSYMBOL("<standard error>"));
-    DATA(newFile)->mode = IOREF(IOSYMBOL("w"));
+    DATA(newFile)->path = IoObject_addingRef_(newFile, IOSYMBOL("<standard error>"));
+    DATA(newFile)->mode = IoObject_addingRef_(newFile, IOSYMBOL("w"));
     DATA(newFile)->stream = stderr;
     DATA(newFile)->flags = IOFILE_FLAGS_NONE;
     return newFile;

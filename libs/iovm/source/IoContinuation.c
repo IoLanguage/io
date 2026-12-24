@@ -149,6 +149,26 @@ void IoContinuation_mark(IoContinuation *self) {
 
 static IoEvalFrame *copyFrameChain_(IoState *state, IoEvalFrame *src);
 
+/*cdoc Continuation IoContinuation_regray_(self)
+Its captured frames, and their locals, are filled by memcpy and direct
+stores, without the write barrier, and making each one is an allocation
+that can run a step of incremental marking. So once they are filled,
+the continuation, each frame and each frame's locals are traversed
+again if a cycle is marking.
+*/
+static void IoContinuation_regray_(IoContinuation *self) {
+    Collector *collector = IOSTATE->collector;
+    IoEvalFrame *frame;
+    if (!Collector_isMarking(collector)) return;
+    Collector_regray_(collector, self);
+    for (frame = DATA(self)->capturedFrame; frame;
+         frame = FRAME_DATA(frame)->parent) {
+        Collector_regray_(collector, frame);
+        Collector_regray_(collector, FRAME_DATA(frame)->locals);
+        Collector_regray_(collector, FRAME_DATA(frame)->blockLocals);
+    }
+}
+
 /*cdoc Continuation IoContinuation_captureFrameStack_(self, frame, locals)
 Deep-copies the current frame chain into the continuation and stores
 the capturing block's locals. Deep copy is mandatory: IoState pops
@@ -164,6 +184,7 @@ void IoContinuation_captureFrameStack_(IoContinuation *self,
     DATA(self)->capturedFrame = copyFrameChain_(state, frame);
     DATA(self)->capturedLocals = locals;
     DATA(self)->invoked = 0;
+    IoContinuation_regray_(self);
 }
 
 /*cdoc Continuation copyFrameChain_(state, src)
@@ -310,6 +331,7 @@ IO_METHOD(IoContinuation, copy) {
     }
     DATA(newCont)->capturedLocals = DATA(self)->capturedLocals;
     DATA(newCont)->invoked = 0;
+    IoContinuation_regray_(newCont);
 
     return newCont;
 }
@@ -955,6 +977,7 @@ IO_METHOD(IoContinuation, fromMap) {
 	if (childFrame) {
 		DATA(self)->capturedLocals = FRAME_DATA(childFrame)->locals;
 	}
+	IoContinuation_regray_(self);
 
 	return self;
 }
@@ -1025,6 +1048,9 @@ IO_METHOD(IoObject, callcc) {
     PHash_at_put_(bslots, state->callSymbol, callObject);
     PHash_at_put_(bslots, state->selfSymbol, scope);
     PHash_at_put_(bslots, state->updateSlotSymbol, state->localsUpdateSlotCFunc);
+    // Filled without the write barrier, after IoCall_with allocated
+    Collector_regrayIfMarking_(state->collector, blockLocals);
+    Collector_regrayIfMarking_(state->collector, callObject);
 
     IoObject_isReferenced_(blockLocals, 0);
     IoObject_isReferenced_(callObject, 0);

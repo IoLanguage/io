@@ -42,7 +42,8 @@ turned out.
 
 Updated 2026-12-23. Everything on master is released as `2026.12.15`,
 except the sort whose block can wait, the first pass over what waits
-cost, the profiler, and the collector's pacing (see "Recently done").
+cost, the profiler, the collector's pacing and its incremental marking
+(see "Recently done").
 Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
@@ -1108,6 +1109,62 @@ Housekeeping:
 
 ### Recently done
 
+- **The collector is incremental again** (not yet released;
+  2026-12-23). Steve, on why this matters: "I wanted Io to be usable
+  for user interfaces, and that's a situation where any pause would be
+  frustrating." Direction.md has it as goal 13. Io's collector was
+  built incremental; Steve turned that off in April 2009 "until we can
+  track down a bug in it" (f19d4284), and it stayed off, while the
+  plans went on calling it incremental. Steve, 2026-12-23: re-enable
+  it, and turn it off only to hunt a bug.
+  - **What it needed beyond the define.** The stackless evaluator
+    changes frames, the running coroutine, and pooled locals and Call
+    objects without the write barrier. At the start and the end of a
+    cycle the running coroutine and its frames are grayed again
+    (`IoState_collectorRescan_`); a coroutine that stops running while
+    a cycle is marking is grayed with its frames; a block's locals and
+    Call are grayed after they are filled; `become` grays the object.
+    Stores that skipped the barrier were found and fixed: the slot
+    lookup cache in messages (its comment said no barrier was needed
+    because the collector was not incremental), and a JS Promise's
+    result stored into its Future (found by the Node tests crashing).
+  - **Check mode.** `Collector setChecking(true)`, or
+    `IO_COLLECTOR_CHECK=1` from startup: before each cycle frees
+    anything, every marked object is traversed again, and anything
+    still referred to that was about to be freed is kept, reported and
+    counted (`Collector missedCount`). With the barrier switched off on
+    purpose it found 60,220 such objects in the suite, which then
+    passed; with it on, the suite, startup, six workloads and the Node
+    tests find none. A test can only find a missed store that it
+    happens to reach, so this is evidence, not proof.
+  - **Ending a cycle.** Objects made during a cycle start unmarked;
+    the ones kept are reached through the frames, so ending a cycle
+    grays the frames and marks within a budget, and goes on marking in
+    later steps if more is left. A cycle starts after half as many
+    allocations as were alive, so the heap still peaks near twice the
+    live set. The no-op will-free callback, which walked every freed
+    object, is registered only in the reference-counting build.
+  - **Longest pause, wasmtime, all at once and incremental:** a map
+    growing to 200,000 entries 72 and 6 ms; 300,000 objects kept while
+    2 million more are made 33 and 21 ms; the rest 4.5 ms or less
+    either way. Run times are the same or a little lower. Memory is
+    higher where a lot is alive: 261 MB against 180 for the 300,000
+    objects.
+  - Tests: `CollectorTest.io` (now 8): objects stored into old ones
+    while marking survive; lists, maps and futures the same; check mode
+    finds nothing missed; pauses can be timed. Checks: the Io suite, the
+    suite in check mode, the C suite, the bad-argument sweep, 69 Node
+    tests (and the Node tests in check mode) and 86 in headless
+    Chromium.
+  - **What is left** (Claude's notes, not agreed): the 21 ms is freeing
+    1.1 million dead objects at the end of a cycle, all at once.
+    Freeing them a step at a time needs care, since the symbol table
+    and weak links can find an object between its condemnation and its
+    freeing. The memory gap wants a look. And every store of an object
+    reference should go through one setter that includes the barrier;
+    at present many write `DATA(self)->field` directly, which is why
+    missed stores have to be found by audit.
+
 - **The collector paces itself by what is alive** (not yet released;
   2026-12-23). Measuring why a long tail recursion was slow showed the
   time going to the collector, not the language, and Steve asked for a
@@ -1983,7 +2040,7 @@ Housekeeping:
 
 **Memory**: Use WASM's `memory.grow` for dynamic heap expansion in 64KB pages rather than a static allocation. Start with ~16-32MB, grow on demand, no artificial ceiling.
 
-**Garbage Collector**: Keep Io's existing `libgarbagecollector` — an incremental tricolor Baker Treadmill collector — as the primary collector. Do **not** switch to WASM GC, whose nominal type system is a poor fit for Io's dynamic prototype-based object model.
+**Garbage Collector**: Keep Io's existing `libgarbagecollector` — an incremental tricolor Baker Treadmill collector (incremental marking was off from 2009 until 2026-12-23) — as the primary collector. Do **not** switch to WASM GC, whose nominal type system is a poor fit for Io's dynamic prototype-based object model.
 
 **External references** (browser target): Use `externref` for holding JS/DOM object references from within WASM. Use `FinalizationRegistry` on the JS side as a safety net, with Io's existing object `free` hook as the primary eager cleanup path. Use `WeakRef` for non-owning JS->WASM references to avoid cycles.
 

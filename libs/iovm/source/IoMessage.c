@@ -275,8 +275,9 @@ IoMessage *IoMessage_deepCopyOf_(IoMessage *self) {
     /*printf("deep copying: %s\n",
      * UArray_asCString(IoMessage_description(self)));*/
     for (i = 0; i < IoMessage_argCount(self); i++) {
-        List_append_(DATA(child)->args, IOREF(IoMessage_deepCopyOf_(
-                                            LIST_AT_(DATA(self)->args, i))));
+        List_append_(DATA(child)->args,
+                     IoObject_addingRef_(child, IoMessage_deepCopyOf_(
+                                     LIST_AT_(DATA(self)->args, i))));
     }
 
     IoMessage_rawSetName_(child, DATA(self)->name);

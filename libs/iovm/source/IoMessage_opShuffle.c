@@ -307,6 +307,11 @@ void Level_finish(Level *self) {
                 List_copy_(IoMessage_rawArgList(self->message),
                            IoMessage_rawArgList(arg));
                 List_removeAll(IoMessage_rawArgList(arg));
+                // The arguments are now held only through self->message,
+                // which incremental marking may have traversed already
+                Collector_regrayIfMarking_(
+                    ((IoState *)IoObject_tag(self->message)->state)->collector,
+                    self->message);
             }
         }
     }
@@ -725,6 +730,8 @@ void Levels_attach(Levels *self, IoMessage *msg, List *expressions) {
             List_copy_(IoMessage_rawArgList(brackets),
                        IoMessage_rawArgList(msg));
             List_removeAll(IoMessage_rawArgList(msg));
+            // held only through brackets now, made after msg was
+            Collector_regrayIfMarking_(state->collector, brackets);
 
             // Insert the brackets message between msg and its next message
             IoMessage_rawSetNext_(brackets, DATA(msg)->next);

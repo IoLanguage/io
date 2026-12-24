@@ -17,7 +17,11 @@ extern "C" {
     COLLECTMARKER_FOREACH(self->blacks, v, code;);
 
 #define COLLECTOR_RECYCLE_FREED 1
-#define COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP 1
+// The collector is incremental: it marks a little at a time as the
+// program allocates, so no single pause has to mark everything alive.
+// Define this to go back to marking everything at once, for instance
+// to tell whether a bug comes from incremental marking.
+// #define COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP 1
 
 typedef enum {
     COLLECTOR_INITIAL_WHITE,
@@ -30,6 +34,7 @@ typedef int(CollectorMarkFunc)(void *);
 typedef void(CollectorWillFreeFunc)(void *);
 typedef void(CollectorFreeFunc)(void *);
 typedef int(CollectorCheckFunc)(void *);
+typedef void(CollectorMissedFunc)(void *parent, void *child);
 
 typedef struct {
     List *retainedValues;
@@ -63,14 +68,38 @@ typedef struct {
     int debugOn;
     int safeMode;
 
-#ifdef COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP
     // Allocations since the last collection, and the least number that
     // starts the next one. The number that does is the larger of
     // allocsPerSweep and liveAfterSweep: see Collector_shouldCollect_.
     int newMarkerCount;
     int allocsPerSweep;
     size_t liveAfterSweep; // objects alive after the last collection
-#endif
+
+    // Incremental marking. marking is set while a cycle is in progress:
+    // between its start and the sweep that ends it, black objects exist
+    // and a reference stored into one must go through the write barrier
+    // (Collector_value_addingRefTo_). rescanFunc is called with
+    // rescanContext when a cycle starts and before it ends, to gray
+    // again what the program changes without the barrier: for Io, the
+    // running coroutines and their frames.
+    int marking;
+    int sweeping; // in sweepPhase, whose callbacks pop pauses
+    int finishAttempts; // tries to end this cycle within a step
+    CollectorDoFunc *rescanFunc;
+    void *rescanContext;
+
+    // Check mode (Collector setChecking): before freeing, look at every
+    // black object for a reference to a white one, which would mean a
+    // store the write barrier missed. Such objects are kept, counted and
+    // reported. Slow: it marks everything alive again.
+    int checking;
+    size_t missedCount;
+    CollectorMissedFunc *missedFunc;
+
+    // Pause timing (Collector setTimesPauses): the longest time spent in
+    // one call into the collector from the program.
+    int timePauses;
+    double longestPause;
 
 #ifdef COLLECTOR_USE_REFCOUNT
     CollectorMarker **rcFreeList;
@@ -110,10 +139,22 @@ COLLECTOR_API float Collector_marksPerAlloc(Collector *self);
 COLLECTOR_API void Collector_setAllocatedStep_(Collector *self, float n);
 COLLECTOR_API float Collector_allocatedStep(Collector *self);
 
-#ifdef COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP
 COLLECTOR_API void Collector_setAllocsPerSweep_(Collector *self, int n);
 COLLECTOR_API float Collector_allocsPerSweep(Collector *self);
-#endif
+
+// incremental marking
+
+COLLECTOR_API void Collector_setRescanFunc_(Collector *self,
+                                            CollectorDoFunc *func,
+                                            void *context);
+COLLECTOR_API int Collector_isMarking(Collector *self);
+COLLECTOR_API void Collector_setMissedFunc_(Collector *self,
+                                            CollectorMissedFunc *func);
+COLLECTOR_API void Collector_setChecking_(Collector *self, int b);
+COLLECTOR_API size_t Collector_missedCount(Collector *self);
+COLLECTOR_API void Collector_setTimesPauses_(Collector *self, int b);
+COLLECTOR_API double Collector_longestPause(Collector *self);
+COLLECTOR_API void Collector_resetLongestPause(Collector *self);
 
 // debug
 

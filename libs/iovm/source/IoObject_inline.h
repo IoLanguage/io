@@ -256,10 +256,13 @@ IOINLINE void IoObject_lookupChanged(IoObject *self) {
 
 // Writes straight into self's slot table (which is `slots`), for code that
 // has the table in hand. Everything that sets a slot ends up here or in
-// IoObject_inlineSetSlot_to_, which calls it.
+// IoObject_inlineSetSlot_to_, which calls it, so the write barrier is
+// here: self may already have been traversed by incremental marking.
 IOINLINE void IoObject_slots_at_put_(IoObject *self, PHash *slots, void *k,
                                      void *v) {
     unsigned int count = PHash_count(slots);
+    Collector_barrier_(IOCOLLECTOR, self, k);
+    Collector_barrier_(IOCOLLECTOR, self, v);
     PHash_at_put_(slots, k, v);
     if (IoObject_isProto(self) && PHash_count(slots) != count) {
         IoObject_lookupChanged(self); // a new slot on a proto

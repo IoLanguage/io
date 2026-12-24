@@ -4,16 +4,23 @@
 // metadoc Collector category Core
 /*metadoc Collector description
 A singleton containing methods related to Io's garbage collector.
-Io uses a non-moving mark and sweep collector based on the tri-color
-(black/gray/white) algorithm. A collection marks every object
-reachable from the roots and frees the rest.
+Io uses a non-moving, incremental mark and sweep collector based on the
+tri-color (black/gray/white) algorithm. A cycle marks every object
+reachable from the roots and frees the rest, but the marking is done a
+little at a time as the program allocates, so the program is not
+stopped while everything alive is marked. Only the end of a cycle,
+which frees what was not marked, is done all at once.
 <p>
-The collector starts a collection by itself once the number of objects
-allocated since the last one exceeds both allocsPerSweep and the number
-of objects that were alive after the last one. So the heap grows to
-about twice what is alive between collections, and the time spent
-collecting stays about the same per allocation however much is alive.
-<tt>Collector collect</tt> starts one at once.
+A cycle starts once the number of objects allocated since the last one
+exceeds both allocsPerSweep and half the number of objects that were
+alive after the last one. So the heap grows to about twice what is
+alive, and the time spent collecting stays about the same per
+allocation however much is alive. <tt>Collector collect</tt> finishes
+a cycle at once.
+<p>
+setTimesPauses and longestPause measure how long the program is
+stopped. setChecking turns on a check that the collector frees nothing
+still in use, for tests.
 */
 
 /*cmetadoc Collector description
@@ -25,7 +32,8 @@ file has no tag/newTag/rawClone/free/mark functions: lifecycle of the
 collector itself is owned by IoState. The Io-level methods exposed
 here (collect, setMarksPerAlloc, allObjects, dirtyObjects, etc.) let
 scripts tune and inspect the incremental tri-color mark-sweep at
-runtime. COLLECTOR_FOREACH iterates every live marker and is used by
+runtime (COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP in Collector.h turns
+incremental marking off, to tell whether a bug comes from it). COLLECTOR_FOREACH iterates every live marker and is used by
 the introspection methods.
 */
 
@@ -251,8 +259,6 @@ IO_METHOD(IoCollector, checkObjectPointers) {
     return self;
 }
 
-#ifdef COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP
-
 IO_METHOD(IoCollector, setAllocsPerSweep) {
     /*doc Collector setAllocsPerSweep(aNumber)
     Sets the least number of allocations between two collections the
@@ -277,7 +283,59 @@ IO_METHOD(IoCollector, allocsPerSweep) {
     return IONUMBER(Collector_allocsPerSweep(IOSTATE->collector));
 }
 
-#endif
+IO_METHOD(IoCollector, setChecking) {
+    /*doc Collector setChecking(aBool)
+    Turns check mode on or off. In check mode, before each collection
+    frees anything, the collector traverses every object it has marked
+    again, looking for a reference to an object it was about to free:
+    one stored without telling the collector, which would otherwise
+    leave the program holding freed memory. Each one found is kept,
+    reported on standard error and counted in missedCount. It makes
+    every collection as long as marking everything alive; it is for
+    tests. Returns self.
+    */
+    IoObject *aBool = IoMessage_locals_valueArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    Collector_setChecking_(IOSTATE->collector, ISTRUE(aBool));
+    return self;
+}
+
+IO_METHOD(IoCollector, missedCount) {
+    /*doc Collector missedCount
+    Returns how many objects check mode has found that the collector
+    would have freed while still referred to. See setChecking.
+    */
+    return IONUMBER((double)Collector_missedCount(IOSTATE->collector));
+}
+
+IO_METHOD(IoCollector, setTimesPauses) {
+    /*doc Collector setTimesPauses(aBool)
+    Turns on or off timing of the collector's pauses: each time the
+    collector runs between two steps of the program, how long it took.
+    See longestPause. Returns self.
+    */
+    IoObject *aBool = IoMessage_locals_valueArgAt_(m, locals, 0);
+    if (IOSTATE->errorRaised) return IONIL(self);
+    Collector_setTimesPauses_(IOSTATE->collector, ISTRUE(aBool));
+    return self;
+}
+
+IO_METHOD(IoCollector, longestPause) {
+    /*doc Collector longestPause
+    Returns the longest pause, in seconds, since timing was turned on
+    with setTimesPauses or since resetLongestPause. A collection the
+    program asks for with collect is not counted.
+    */
+    return IONUMBER(Collector_longestPause(IOSTATE->collector));
+}
+
+IO_METHOD(IoCollector, resetLongestPause) {
+    /*doc Collector resetLongestPause
+    Sets longestPause back to zero. Returns self.
+    */
+    Collector_resetLongestPause(IOSTATE->collector);
+    return self;
+}
 
 /*cdoc Collector IoCollector_proto(state)
 Builds the Collector singleton: a plain IoObject with a "type" slot of
@@ -310,10 +368,13 @@ IoObject *IoCollector_proto(void *state) {
         {"cleanAllObjects", IoCollector_cleanAllObjects},
         {"checkMemory", IoCollector_checkMemory},
         {"setSafeModeOn", IoCollector_setSafeModeOn},
-#ifdef COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP
         {"setAllocsPerSweep", IoCollector_setAllocsPerSweep},
         {"allocsPerSweep", IoCollector_allocsPerSweep},
-#endif
+        {"setChecking", IoCollector_setChecking},
+        {"missedCount", IoCollector_missedCount},
+        {"setTimesPauses", IoCollector_setTimesPauses},
+        {"longestPause", IoCollector_longestPause},
+        {"resetLongestPause", IoCollector_resetLongestPause},
         {NULL, NULL},
     };
 

@@ -1074,13 +1074,16 @@ IoObject *IoState_evalLoop_(IoState *state) {
             if (!slotValue && !notInLocals) {
                 slotValue = IoObject_rawGetSlot_context_(fd->target, messageName,
                                                         &slotContext);
-                // The message marks both objects (IoMessage_mark). The
-                // collector is not incremental, so storing them needs no
-                // write barrier.
+                // The message marks both objects (IoMessage_mark), so
+                // storing them goes through the write barrier.
                 if (slotValue && slotContext != fd->target &&
                     targetProtos[0] && targetProtos[1] == NULL) {
                     lookupMd->inlineCacheProto = targetProtos[0];
                     lookupMd->inlineCacheContext = slotContext;
+                    Collector_value_addingRefTo_(state->collector,
+                                                 fd->message, targetProtos[0]);
+                    Collector_value_addingRefTo_(state->collector,
+                                                 fd->message, slotContext);
                     lookupMd->inlineCacheVersion = state->slotVersion;
                 } else if (!slotValue && IoObject_isLocals(fd->target) &&
                            targetProtos[0] == state->localsProto &&
@@ -2789,6 +2792,11 @@ static void IoState_activateBlock_(IoState *state, IoEvalFrame *callerFrame) {
     PHash_at_put_(bslots, state->selfSymbol, scope);
     PHash_at_put_(bslots, state->updateSlotSymbol,
                   state->localsUpdateSlotCFunc);
+    // Both were filled without the write barrier, and making the Call
+    // (or the locals) may have run a marking step that traversed the
+    // other: have them traversed again.
+    Collector_regrayIfMarking_(state->collector, blockLocals);
+    Collector_regrayIfMarking_(state->collector, callObject);
 
 
     // Bind arguments
@@ -2918,6 +2926,11 @@ static void IoState_activateBlockTCO_(IoState *state, IoEvalFrame *blockFrame) {
     PHash_at_put_(bslots, state->selfSymbol, scope);
     PHash_at_put_(bslots, state->updateSlotSymbol,
                   state->localsUpdateSlotCFunc);
+    // Both were filled without the write barrier, and making the Call
+    // (or the locals) may have run a marking step that traversed the
+    // other: have them traversed again.
+    Collector_regrayIfMarking_(state->collector, blockLocals);
+    Collector_regrayIfMarking_(state->collector, callObject);
 
     // Bind arguments (same as activateBlock_)
     List *argNames = blockData->argNames;

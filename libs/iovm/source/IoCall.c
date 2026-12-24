@@ -137,6 +137,9 @@ IoCall *IoCall_with(void *state, IoObject *sender, IoObject *target,
     DATA(self)->activated = activated;
     DATA(self)->coroutine = coroutine;
     DATA(self)->stopStatus = MESSAGE_STOP_STATUS_NORMAL;
+    // Set without the write barrier, and making self may have run a
+    // step of incremental marking that traversed it
+    Collector_regrayIfMarking_(IOCOLLECTOR, self);
     return self;
 }
 

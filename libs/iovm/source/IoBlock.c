@@ -322,6 +322,8 @@ IoObject *IoBlock_activate(IoBlock *self, IoObject *target, IoObject *locals,
         PHash_at_put_(bslots, state->updateSlotSymbol,
                       state->localsUpdateSlotCFunc);
     }
+    // Filled without the write barrier, after IoCall_with allocated
+    Collector_regrayIfMarking_(state->collector, blockLocals);
 
     IoObject_isReferenced_(blockLocals, 0);
     IoObject_isReferenced_(callObject, 0);
@@ -542,6 +544,9 @@ IO_METHOD(IoBlock, argumentNames_) {
         IOASSERT(ISSYMBOL(((IoObject *)v)), "argument names must be Strings"););
 
     List_copy_(DATA(self)->argNames, IoList_rawList(newArgNames));
+    // The names are now held through self, which marking may have
+    // traversed already
+    Collector_regrayIfMarking_(IOCOLLECTOR, self);
     return self;
 }
 

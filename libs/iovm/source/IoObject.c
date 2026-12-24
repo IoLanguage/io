@@ -2425,6 +2425,9 @@ IO_METHOD(IoObject, become) {
     IoObject_incrementMarkerCount(v);
     IoObject_dealloc(self);
     CollectorMarker_setObject_(self, IoObject_deref(v));
+    // self now reaches what v reaches; if self was traversed already,
+    // traverse it again
+    Collector_regrayIfMarking_(IOCOLLECTOR, self);
     return self;
 }
 

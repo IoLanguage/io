@@ -158,7 +158,7 @@ have attached to the parent Directory object.
 */
 IoDirectory *IoDirectory_cloneWithPath_(IoDirectory *self, IoSymbol *path) {
     IoDirectory *d = IOCLONE(self);
-    DATA(d)->path = IOREF(path);
+    DATA(d)->path = IoObject_addingRef_(d, path);
     return d;
 }
 
