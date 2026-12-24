@@ -1405,10 +1405,13 @@ IoObject *IoState_evalLoop_(IoState *state) {
                             fd->argValues = (IoObject **)io_calloc(preEvalCount, sizeof(IoObject *));
                         }
 
-                        // Fast path: check if ALL args are simple cached literals
+                        // Fast path: check if all of these args are simple
+                        // cached literals. Only the first preEvalCount: a
+                        // Block can be called with more args than it names,
+                        // and argValues has no room for those.
                         int allCached = 1;
                         int i;
-                        for (i = 0; i < msgArgCount; i++) {
+                        for (i = 0; i < preEvalCount; i++) {
                             IoMessage *argMsg = IoMessage_rawArgAt_(fd->message, i);
                             if (argMsg) {
                                 IoMessageData *argMd = IOMESSAGEDATA(argMsg);
@@ -1425,13 +1428,13 @@ IoObject *IoState_evalLoop_(IoState *state) {
 
                         if (allCached) {
                             // All args were cached literals - done
-                            fd->currentArgIndex = msgArgCount;
+                            fd->currentArgIndex = preEvalCount;
                         } else {
                             // Slow path: evaluate args iteratively via EVAL_ARGS
                             // Reset to evaluate from the first non-cached arg
                             fd->currentArgIndex = 0;
                             // Clear fast-path partial results
-                            memset(fd->argValues, 0, msgArgCount * sizeof(IoObject *));
+                            memset(fd->argValues, 0, preEvalCount * sizeof(IoObject *));
                             fd->state = FRAME_STATE_EVAL_ARGS;
                             break;
                         }

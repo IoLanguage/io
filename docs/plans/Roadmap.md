@@ -1178,6 +1178,17 @@ Housekeeping:
 
 ### Recently done
 
+- **More arguments than a method names no longer overwrite memory**
+  (not yet released; found 2026-12-24 while reading the activation code,
+  fixed at Steve's "Yes, please"). Arguments are evaluated into a buffer
+  sized by the method's named arguments, and the eval loop filled and
+  cleared it by the number passed. With `m := method(a, a)`,
+  `m(1,2,3,4,5,6)` answered nil, twelve arguments ended the program with
+  no message, and a method naming five called with 24 trapped. It dates
+  from the stackless evaluator's pooled frames (2026-02-28), so
+  `2026.12.15` has it. Tests: `ExtraArgsTest.io` (7), five of which fail
+  without the fix.
+
 - **A cleanup of the C code** (not yet released; 2026-12-23). Asked
   what Claude thought of the C code's quality, then: "Yes, let's go with
   your cleanup recommendations. Also, I'm not sure if all the if-defs
