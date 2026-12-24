@@ -176,7 +176,8 @@ How choices are made while building it.
    which gives first-class continuations, portable coroutines and
    exception unwinding with no `setjmp`/`longjmp`. New evaluator work
    builds on this and does not reintroduce C-stack recursion.
-   *(CLAUDE.md; FAQ.)*
+   *(CLAUDE.md; FAQ.)* Continuations (`callcc`) are built for testing
+   only, not deployed. *(Steve, 2026-12-24.)*
 6. **Reach the host through bridges, not addons.** What native addons used
    to provide now comes from the host: Io calls JavaScript and JavaScript
    calls Io, the same way everywhere that host runs. *(FAQ; README.)*
