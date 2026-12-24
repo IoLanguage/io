@@ -96,7 +96,7 @@ IO_SOURCES  := $(wildcard libs/iovm/io/*.io)
 
 # --- Targets ---
 
-.PHONY: all test check check-sweep check-collector check-variants check-leaks clean regenerate browser serve check-browser check-browser-node npm-package check-npm-package component check-component embed check-embed check-embed-python embed-bindings
+.PHONY: all test check check-sweep check-collector check-variants check-leaks check-callcc clean regenerate browser serve check-browser check-browser-node npm-package check-npm-package component check-component embed check-embed check-embed-python embed-bindings
 
 all: $(BINDIR)/io_static
 
@@ -119,6 +119,7 @@ check: $(BINDIR)/io_static $(BINDIR)/test_iterative_eval
 	@$(MAKE) --no-print-directory check-collector
 	@$(MAKE) --no-print-directory check-variants
 	@$(MAKE) --no-print-directory check-leaks
+	@$(MAKE) --no-print-directory check-callcc
 	@# A call through a pointer to a function of another type traps in
 	@# WebAssembly; with LTO the linker replaces such a call with a trap
 	@# stub named ..._bitcast_invalid
@@ -185,6 +186,25 @@ check-variants: $(VERSION_HEADER)
 		for f in $(BASEKIT_SRCS) $(GC_SRCS) $(IOVM_SRCS); do \
 		$(CC) $(CFLAGS) -D$$flag -fsyntax-only -Wno-everything $$f || exit 1; \
 		done; echo "variant compiles: $$flag"; done
+
+# The VM built with IO_CALLCC, which deployed builds leave out (Steve,
+# 2026-12-24: on for testing, not when deployed): the C tests (callcc's
+# are compiled only then), the Io suite, and the callcc tests, all in
+# collector check mode
+CALLCC_BUILD := $(BUILD)/callcc
+check-callcc:
+	@$(MAKE) --no-print-directory BUILD=$(CALLCC_BUILD) LTO= CC="$(CC) -DIO_CALLCC" \
+		$(CALLCC_BUILD)/bin/io_static $(CALLCC_BUILD)/bin/test_iterative_eval >/dev/null
+	@wasmtime $(CALLCC_BUILD)/bin/test_iterative_eval >$(CALLCC_BUILD)/c.txt 2>&1 \
+		|| { tail -20 $(CALLCC_BUILD)/c.txt; exit 1; }
+	@for suite in correctness callcc; do \
+		wasmtime --env IO_COLLECTOR_CHECK=1 --dir=. --dir=/tmp $(CALLCC_BUILD)/bin/io_static \
+		libs/iovm/tests/$$suite/run.io >$(CALLCC_BUILD)/$$suite.txt 2>&1 \
+		|| { tail -20 $(CALLCC_BUILD)/$$suite.txt; exit 1; }; \
+		if grep -q '^Collector check' $(CALLCC_BUILD)/$$suite.txt; then \
+		echo "FAIL: the collector missed stores in the callcc build ($$suite):"; \
+		grep '^Collector check' $(CALLCC_BUILD)/$$suite.txt | sort | uniq -c; exit 1; fi; done
+	@echo "callcc build OK: C tests, Io suite, callcc tests"
 
 # The VM built with IO_CHECK_ALLOC, which records every block it allocates
 # and lists those still allocated after the VM is freed; the Io suite run

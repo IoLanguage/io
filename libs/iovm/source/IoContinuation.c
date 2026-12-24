@@ -278,8 +278,22 @@ IO_METHOD(IoContinuation, invoke) {
 
     DATA(self)->invoked = 1;
 
-    // Replace the entire frame stack.
-    // Old frames become GC garbage (nothing references them).
+    // Replace the frame stack. The frames this eval loop owns, from the
+    // top down to its nested-eval root, will not run again: end them as
+    // popping would, so what they borrowed (a lexicalDo's proto) is given
+    // back and they hold nothing. They are not pooled: the eval loop still
+    // stores this call's result into the top one. Frames below the root
+    // belong to C code that called into Io and still refers to them.
+    {
+        IoEvalFrame *old = state->currentFrame;
+        while (old) {
+            IoEvalFrame *next = FRAME_DATA(old)->parent;
+            int isRoot = FRAME_DATA(old)->isNestedEvalRoot;
+            IoState_clearFrame_(state, old);
+            if (isRoot) break;
+            old = next;
+        }
+    }
     state->currentFrame = DATA(self)->capturedFrame;
     DATA(self)->capturedFrame = NULL;  // one-shot transfer
 

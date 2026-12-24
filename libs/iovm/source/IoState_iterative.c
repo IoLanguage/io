@@ -284,7 +284,7 @@ static void IoState_profilerEnter_(IoState *state, IoEvalFrame *callerFrame,
 static void IoState_profilerLeave_(IoState *state, IoEvalFrame *frame) {
     IoEvalFrameData *fd = FRAME_DATA(frame);
     IoBlockData *bd = IoState_profilerBlockOf_(frame);
-    (void)state;
+    (void)state; // for symmetry with popFrame; not needed yet
     if (bd) bd->profTotalTime += fd->profAccum - fd->profBlockStart;
     fd->profBlockStart = fd->profAccum;
 }
@@ -366,9 +366,28 @@ contents.
 void IoState_popFrame_(IoState *state) {
     IoEvalFrame *frame = state->currentFrame;
     if (frame) {
-        IoEvalFrameData *fd = FRAME_DATA(frame);
-        state->currentFrame = fd->parent;
+        state->currentFrame = FRAME_DATA(frame)->parent;
         state->frameDepth--;
+        IoState_clearFrame_(state, frame);
+
+        // Return to pool if space available
+        if (state->framePoolCount < FRAME_POOL_SIZE) {
+            state->framePool[state->framePoolCount++] = frame;
+        }
+        // else: frame stays in collector, GC reclaims when unreferenced
+    }
+}
+
+/*cdoc State IoState_clearFrame_(state, frame)
+Ends a frame that will not run again: undoes what it has borrowed (a
+lexicalDo's proto), frees its heap argValues, and clears its pointer
+fields and state. Popping a frame does this before pooling it; invoking
+a continuation does it to the frames it abandons.
+*/
+void IoState_clearFrame_(IoState *state, IoObject *frame) {
+    (void)state; // for symmetry with popFrame; not needed yet
+    {
+        IoEvalFrameData *fd = FRAME_DATA(frame);
 
         // A frame unwound by an error while its lexicalDo code was still
         // running: take the borrowed proto off here instead.
@@ -406,12 +425,6 @@ void IoState_popFrame_(IoState *state) {
         // Reset state so GC mark function won't walk stale controlFlow pointers.
         // This is cheaper than memset of the ~80-byte controlFlow union.
         fd->state = FRAME_STATE_START;
-
-        // Return to pool if space available
-        if (state->framePoolCount < FRAME_POOL_SIZE) {
-            state->framePool[state->framePoolCount++] = frame;
-        }
-        // else: frame stays in collector, GC reclaims when unreferenced
     }
 }
 

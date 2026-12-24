@@ -16,6 +16,7 @@ make check-sweep # call every primitive with bad arguments (libs/iovm/tests/swee
 make check-collector # stores that skip the write barrier; the Io suite in collector check mode (part of make check)
 make check-variants  # the builds switched off by default still compile: non-incremental collector, callcc, allocation tracking (part of make check)
 make check-leaks     # the Io suite on a VM that tracks allocations: nothing may be left once it is freed (part of make check)
+make check-callcc    # the C tests, the Io suite and libs/iovm/tests/callcc on a VM built with callcc, in collector check mode (part of make check)
 make component  # build build/bin/io_component.wasm (WASI 0.2 component, wasm32-wasip2)
 make check-component # run the Io test suite against the component
 make embed      # build build/bin/io_embed.wasm (the VM as a component other languages call)
@@ -79,7 +80,7 @@ agents/               — Subplans and design docs
 
 ## Branches and plans
 
-`master` is the only maintained branch: the stackless evaluator (heap-allocated frames instead of C stack recursion) targeting WASM. It gives first-class continuations, portable coroutines, and no setjmp/longjmp, ucontext or fibers. The `native` branch is unmaintained; `stackless`, `continuations` and `wasm` are history.
+`master` is the only maintained branch: the stackless evaluator (heap-allocated frames instead of C stack recursion) targeting WASM. It gives portable coroutines, first-class continuations (`callcc`, in test builds only: `make check-callcc`; deployed builds leave it out), and no setjmp/longjmp, ucontext or fibers. The `native` branch is unmaintained; `stackless`, `continuations` and `wasm` are history.
 
 The plans are in three levels:
 - `docs/plans/Direction.md` — principles, goals, what is not a goal. Changes rarely.

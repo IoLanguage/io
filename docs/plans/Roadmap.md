@@ -1163,10 +1163,19 @@ Housekeeping:
     frames, block locals, Calls). If profiling shows allocation costing
     real time, Claude's suggestion is free lists of data blocks and slot
     tables by size, initialised in full like fresh memory.
-  - **Open, Steve's call:** callcc is compiled out by default
-    (`IO_CALLCC`), though CLAUDE.md and the FAQ describe first-class
-    continuations as one of the stackless evaluator's gains. It now
-    compiles in `make check-variants`, but nothing runs it.
+  - **callcc: on for testing, off when deployed.** "You can turn it on
+    for testing but I don't want it turned on when deployed" (Steve,
+    2026-12-24). `make check-callcc` (part of `make check`) builds a VM
+    with `IO_CALLCC` and runs the C tests (callcc's had never run), the
+    Io suite and new callcc tests (`libs/iovm/tests/callcc`), in
+    collector check mode. That found that invoking a continuation
+    abandoned the old frames without ending them: escaping from inside
+    a `lexicalDo` left its borrowed proto on the object for good, and
+    the dropped frames kept pointers the collector check reported.
+    `invoke` now ends the frames its eval loop owns as popping does
+    (`IoState_clearFrame_`). Still unsafe, and why it stays out of
+    deployed builds: invoking a continuation from inside C code that
+    called Io (a nested eval loop) leaves that C code's frames behind.
 
 - **The collector is incremental again** (not yet released;
   2026-12-23). Steve, on why this matters: "I wanted Io to be usable
