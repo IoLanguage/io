@@ -6,11 +6,7 @@
         key pointers are assumed unique
 */
 
-#ifdef PHASH_C
-#define IO_IN_C_FILE
-#endif
 #include "Common_inline.h"
-#ifdef IO_DECLARE_INLINES
 
 #define Records_recordAt_(records, pos)                                        \
     (PHashRecord *)(records + (pos * sizeof(PHashRecord)))
@@ -161,5 +157,3 @@ IOINLINE void PHash_clean(PHash *self)
 }
 */
 
-#undef IO_IN_C_FILE
-#endif

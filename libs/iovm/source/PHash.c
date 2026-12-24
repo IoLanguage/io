@@ -3,9 +3,7 @@
 // metadoc PHash notes Suggestion to use cuckoo hash and original implementation
 // by Marc Fauconneau
 
-#define PHASH_C
 #include "PHash.h"
-#undef PHASH_C
 #include "IoObject.h"
 #include <stdlib.h>
 #include <stdio.h>

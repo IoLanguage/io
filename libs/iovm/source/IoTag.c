@@ -16,7 +16,6 @@ regardless of how many primitive subtypes the VM defines.
 
 #define IOTAG_C 1
 #include "IoTag.h"
-#undef IOTAG_C
 
 #include "IoObject.h"
 #include "IoState.h"

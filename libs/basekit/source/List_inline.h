@@ -5,12 +5,8 @@ List is an array of void pointers.
 The List is not responsible for io_freeing its elements.
 */
 
-#ifdef LIST_C
-#define IO_IN_C_FILE
-#endif
 #include "Common_inline.h"
 #include "PortableSorting.h"
-#ifdef IO_DECLARE_INLINES
 
 #define LIST_FOREACH(list, index, value, code)                                 \
     {                                                                          \
@@ -333,5 +329,3 @@ IOINLINE void *List_last(List *self) {
     return List_at_(self, List_size(self) - 1);
 }
 
-#undef IO_IN_C_FILE
-#endif

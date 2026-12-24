@@ -3,9 +3,7 @@
 // metadoc CHash notes Suggestion to use cuckoo hash and original implementation
 // by Marc Fauconneau
 
-#define CHASH_C
 #include "CHash.h"
-#undef CHASH_C
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>

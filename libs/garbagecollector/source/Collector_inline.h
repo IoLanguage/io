@@ -1,11 +1,7 @@
 // metadoc Collector copyright Steve Dekorte 2002
 // metadoc Collector license BSD revised
 
-#ifdef COLLECTOR_C
-#define IO_IN_C_FILE
-#endif
 #include "Common_inline.h"
-#ifdef IO_DECLARE_INLINES
 
 // inspecting markers -------------------
 
@@ -84,5 +80,3 @@ IOINLINE void *Collector_value_addingRefTo_(Collector *self, void *v,
 #define Collector_barrier_(self, v, ref)                                       \
     Collector_value_addingRefTo_(self, v, ref)
 
-#undef IO_IN_C_FILE
-#endif

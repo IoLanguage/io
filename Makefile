@@ -30,10 +30,18 @@ HOST_CC     := cc
 CC          := $(WASI_SDK)/bin/clang
 AR          := $(WASI_SDK)/bin/llvm-ar
 
+# Link-time optimisation: the compiler inlines across files when linking.
+# About 5% faster (bench/micro.io 1.81 -> 1.71 s); a one-file rebuild
+# takes about 4 s instead of 0.3. `make LTO=` turns it off while
+# iterating. Objects built one way can't be linked the other: after
+# switching, rebuild with `make -B`.
+LTO         ?= 1
+LTO_FLAGS   := $(if $(LTO),-flto,)
+
 CFLAGS      := --sysroot=$(WASI_SDK)/share/wasi-sysroot \
                -D__wasi__ -DUSE_BUILTIN_NAN -D__STDC_IEC_559__ \
                -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_SIGNAL \
-               -fno-exceptions -O2 \
+               -fno-exceptions -O2 $(LTO_FLAGS) \
                -msimd128 \
                -Werror=incompatible-pointer-types -Werror=int-conversion \
                -Werror=implicit-function-declaration -Werror=return-type \
@@ -44,7 +52,7 @@ CFLAGS      := --sysroot=$(WASI_SDK)/share/wasi-sysroot \
                -Ideps/parson \
                -Ideps/libtommath
 
-LDFLAGS     := -lwasi-emulated-process-clocks -lwasi-emulated-signal -static
+LDFLAGS     := $(LTO_FLAGS) -O2 -lwasi-emulated-process-clocks -lwasi-emulated-signal -static
 
 # --- Version ---
 #
@@ -103,6 +111,12 @@ check: $(BINDIR)/io_static $(BINDIR)/test_iterative_eval
 		echo "FAIL: an uncaught exception exited with $$status, not 1"; exit 1; fi
 	@$(MAKE) --no-print-directory check-collector
 	@$(MAKE) --no-print-directory check-variants
+	@# A call through a pointer to a function of another type traps in
+	@# WebAssembly; with LTO the linker replaces such a call with a trap
+	@# stub named ..._bitcast_invalid
+	@if strings $(BINDIR)/io_static | grep -q 'bitcast_invalid'; then \
+		echo "FAIL: a function is called through a pointer of another type:"; \
+		strings $(BINDIR)/io_static | grep -o '[A-Za-z_0-9]*bitcast_invalid' | sort -u; exit 1; fi
 	@wasmtime $(BINDIR)/io_static -e 'try(Exception raise("caught")); System exit(3)' >/dev/null 2>&1; \
 		status=$$?; if [ $$status -ne 3 ]; then \
 		echo "FAIL: System exit(3) exited with $$status"; exit 1; fi

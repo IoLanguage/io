@@ -6,11 +6,7 @@
         key pointers are assumed unique
 */
 
-#ifdef POINTERHASH_C
-#define IO_IN_C_FILE
-#endif
 #include "Common_inline.h"
-#ifdef IO_DECLARE_INLINES
 
 #define PointerHashRecords_recordAt_(records, pos)                             \
     (PointerHashRecord *)(records + (pos * sizeof(PointerHashRecord)))
@@ -144,5 +140,3 @@ IOINLINE void PointerHash_clean(PointerHash *self) {
         }                                                                      \
     }
 
-#undef IO_IN_C_FILE
-#endif

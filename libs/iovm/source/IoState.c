@@ -21,7 +21,6 @@ must leave un-pre-evaluated (if/while/for/callcc/method/block/do/foreach/
 
 #define IOSTATE_C 1
 #include "IoState.h"
-#undef IOSTATE_C
 
 #include "IoObject.h"
 #include "IoCall.h"

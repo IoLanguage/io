@@ -2,11 +2,7 @@
 // metadoc Message copyright Steve Dekorte 2002
 // metadoc Message license BSD revised
 
-#ifdef IOMESSAGE_C
-#define IO_IN_C_FILE
-#endif
 #include "Common_inline.h"
-#ifdef IO_DECLARE_INLINES
 
 /*
 #include "IoObject.h"
@@ -45,5 +41,3 @@ IOINLINE IoObject *IoMessage_name(self)
 
 */
 
-#undef IO_IN_C_FILE
-#endif

@@ -43,9 +43,7 @@ build and rewrite trees without running the perform machinery.
 */
 
 #include "IoObject.h"
-#define IOMESSAGE_C
 #include "IoMessage.h"
-#undef IOMESSAGE_C
 #include "IoSeq.h"
 #include "IoMap.h"
 #include "IoNumber.h"
@@ -448,9 +446,12 @@ List *IoMessage_rawArgList(IoMessage *self) { return DATA(self)->args; }
 
 /*cdoc Message IoMessage_isNotCached(self)
 Predicate: true if `self` has no cached result — i.e. evaluating it
-will hit the normal slot-lookup path.
+will hit the normal slot-lookup path. A ListDetectCallback, so its type
+is exactly that one: in WebAssembly a call through a pointer to a
+function of another type traps.
 */
-unsigned char IoMessage_isNotCached(IoMessage *self) {
+static int IoMessage_isNotCached(void *message) {
+    IoMessage *self = (IoMessage *)message;
     return !(DATA(self)->cachedResult);
 }
 
@@ -463,7 +464,7 @@ constant.
 unsigned char IoMessage_needsEvaluation(IoMessage *self) {
     List *args = DATA(self)->args;
     int a =
-        List_detect_(args, (ListDetectCallback *)IoMessage_isNotCached) != NULL;
+        List_detect_(args, IoMessage_isNotCached) != NULL;
 
     if (a) {
         return 1;

@@ -2,9 +2,7 @@
 // metadoc Date copyright Steve Dekorte 2002
 // metadoc Date license BSD revised
 
-#define DATE_C
 #include "Date.h"
-#undef DATE_C
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>

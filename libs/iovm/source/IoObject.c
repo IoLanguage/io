@@ -26,9 +26,7 @@ annotated below.
 */
 
 #include "IoState.h"
-#define IOOBJECT_C
 #include "IoObject.h"
-#undef IOOBJECT_C
 #include "IoCoroutine.h"
 #ifdef IO_CALLCC
 #include "IoContinuation.h"

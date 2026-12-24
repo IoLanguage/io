@@ -1,6 +1,4 @@
-#define COLLECTOR_C
 #include "Collector.h"
-#undef COLLECTOR_C
 
 #include <assert.h>
 #include <time.h>

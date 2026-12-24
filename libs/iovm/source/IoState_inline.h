@@ -2,11 +2,7 @@
 // metadoc State copyright Steve Dekorte 2002
 // metadoc State license BSD revised
 
-#ifdef IOSTATE_C
-#define IO_IN_C_FILE
-#endif
 #include "Common_inline.h"
-#ifdef IO_DECLARE_INLINES
 
 // booleans --------------------------------------------------------
 
@@ -291,5 +287,3 @@ IOINLINE int IoState_stopStatusNumber(IoState *self, IoObject *obj) {
     return MESSAGE_STOP_STATUS_NORMAL;
 }
 
-#undef IO_IN_C_FILE
-#endif

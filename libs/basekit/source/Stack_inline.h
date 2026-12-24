@@ -6,11 +6,7 @@
  all stack items above it are popped as well
  */
 
-#ifdef STACK_C
-#define IO_IN_C_FILE
-#endif
 #include "Common_inline.h"
-#ifdef IO_DECLARE_INLINES
 
 IOINLINE void Stack_do_(const Stack *self, StackDoCallback *callback) {
     void **itemP = self->top;
@@ -120,5 +116,3 @@ IOINLINE void *Stack_at_(const Stack *self, int i) {
     return self->items[i + 1];
 }
 
-#undef IO_IN_C_FILE
-#endif

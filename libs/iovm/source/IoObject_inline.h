@@ -2,11 +2,7 @@
 // metadoc Object copyright Steve Dekorte 2002
 // metadoc Object license BSD revised
 
-#ifdef IOOBJECT_C
-#define IO_IN_C_FILE
-#endif
 #include "Common_inline.h"
-#ifdef IO_DECLARE_INLINES
 
 #include "IoVMApi.h"
 #include "IoState.h"
@@ -465,5 +461,3 @@ IOINLINE IO_METHOD(IoObject, perform) {
     return IoObject_forward(self, locals, m);
 }
 
-#undef IO_IN_C_FILE
-#endif

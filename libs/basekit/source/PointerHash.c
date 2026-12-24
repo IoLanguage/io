@@ -3,9 +3,7 @@
 // metadoc PointerHash notes Suggestion to use cuckoo hash and original
 // implementation by Marc Fauconneau
 
-#define POINTERHASH_C
 #include "PointerHash.h"
-#undef POINTERHASH_C
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
