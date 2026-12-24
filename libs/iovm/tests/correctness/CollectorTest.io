@@ -86,12 +86,13 @@ CollectorTest := UnitTest clone do(
 	// keeps and counts anything still referred to that marking missed
 	testCheckModeFindsNothingMissed := method(
 		before := Collector missedCount
+		wasChecking := Collector isChecking
 		Collector setChecking(true)
 		e := try(
 			testWhatIsStoredIntoOldObjectsWhileMarkingSurvives
 			testTheSameForListsMapsAndCoroutines
 		)
-		Collector setChecking(false)
+		Collector setChecking(wasChecking)
 		e pass
 		assertEquals(before, Collector missedCount)
 	)

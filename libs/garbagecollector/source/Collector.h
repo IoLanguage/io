@@ -142,6 +142,7 @@ COLLECTOR_API int Collector_isMarking(Collector *self);
 COLLECTOR_API void Collector_setMissedFunc_(Collector *self,
                                             CollectorMissedFunc *func);
 COLLECTOR_API void Collector_setChecking_(Collector *self, int b);
+COLLECTOR_API int Collector_isChecking(Collector *self);
 COLLECTOR_API size_t Collector_missedCount(Collector *self);
 COLLECTOR_API void Collector_setTimesPauses_(Collector *self, int b);
 COLLECTOR_API double Collector_longestPause(Collector *self);

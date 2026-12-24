@@ -87,8 +87,15 @@ IOINLINE void IoState_addValue_(IoState *self, IoObject *v) {
     IoState_unreferencedStackRetain_(self, v);
 }
 
+// For what a clone function returned (see IOCLONE). That is usually a new
+// object, white already, and adding it again only counts it towards the
+// next marking step. But it may be one that exists: a Sequence clones a
+// symbol as itself. If the collector has already marked that one, moving
+// it back to the whites would free it at the end of the cycle while still
+// referred to, so only a white object is added.
 IOINLINE void IoState_addValueIfNecessary_(IoState *self, IoObject *v) {
-    if (v->prev) {
+    if (v->prev &&
+        Collector_markerIsWhite_(self->collector, (CollectorMarker *)v)) {
         Collector_addValue_(self->collector, v);
     }
     IoState_unreferencedStackRetain_(self, v);

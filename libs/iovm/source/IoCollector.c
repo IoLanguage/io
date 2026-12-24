@@ -301,6 +301,13 @@ IO_METHOD(IoCollector, setChecking) {
     return self;
 }
 
+IO_METHOD(IoCollector, isChecking) {
+    /*doc Collector isChecking
+    Returns true if check mode is on. See setChecking.
+    */
+    return IOBOOL(self, Collector_isChecking(IOSTATE->collector));
+}
+
 IO_METHOD(IoCollector, missedCount) {
     /*doc Collector missedCount
     Returns how many objects check mode has found that the collector
@@ -372,6 +379,7 @@ IoObject *IoCollector_proto(void *state) {
         {"setAllocsPerSweep", IoCollector_setAllocsPerSweep},
         {"allocsPerSweep", IoCollector_allocsPerSweep},
         {"setChecking", IoCollector_setChecking},
+        {"isChecking", IoCollector_isChecking},
         {"missedCount", IoCollector_missedCount},
         {"setTimesPauses", IoCollector_setTimesPauses},
         {"longestPause", IoCollector_longestPause},

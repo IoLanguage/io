@@ -350,6 +350,8 @@ void Collector_setChecking_(Collector *self, int b) {
     self->checking = b ? 1 : 0;
 }
 
+int Collector_isChecking(Collector *self) { return self->checking; }
+
 size_t Collector_missedCount(Collector *self) { return self->missedCount; }
 
 void Collector_setTimesPauses_(Collector *self, int b) {
