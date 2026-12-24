@@ -277,8 +277,8 @@ IOINLINE void IoObject_inlineSetSlot_to_(IoObject *self, IoSymbol *slotName,
     IoObject *oldValue = (IoObject *)PHash_at_(IoObject_slots(self), slotName);
 #endif
 
-    IoObject_slots_at_put_(self, IoObject_slots(self), IOREF(slotName),
-                           IOREF(value));
+    IoObject_slots_at_put_(self, IoObject_slots(self), IOREF(self, slotName),
+                           IOREF(self, value));
 
 #ifdef COLLECTOR_USE_REFCOUNT
     if (oldValue && oldValue != value) {

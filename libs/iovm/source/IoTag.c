@@ -97,7 +97,7 @@ caller's string need not remain live. Called by IoTag_newWithName_
 and whenever a tag is renamed (rare — mostly during bootstrap).
 */
 void IoTag_name_(IoTag *self, const char *name) {
-    self->name = strcpy((char *)io_realloc(self->name, strlen(name) + 1), name);
+    self->name = strcpy( /* no barrier: a C string */(char *)io_realloc(self->name, strlen(name) + 1), name);
 }
 
 const char *IoTag_name(IoTag *self) { return self->name; }

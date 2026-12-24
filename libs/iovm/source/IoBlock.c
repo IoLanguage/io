@@ -63,19 +63,19 @@ graft parsed code onto a freshly allocated Block; kept live because
 store/persistence work may re-enable it.
 */
 void IoBlock_copy_(IoBlock *self, IoBlock *other) {
-    DATA(self)->message = IOREF(DATA(other)->message);
+    IOSET(self, DATA(self)->message, DATA(other)->message);
 
     {
         List *l1 = DATA(self)->argNames;
         List_removeAll(l1);
-        LIST_FOREACH(DATA(other)->argNames, i, v, List_append_(l1, IOREF(v)););
+        LIST_FOREACH(DATA(other)->argNames, i, v, List_append_(l1, IOREF(self, v)););
     }
 
     if (DATA(other)->scope) {
-        IOREF(DATA(other)->scope);
+        IOREF(self, DATA(other)->scope);
     }
 
-    DATA(self)->scope = DATA(other)->scope;
+    IOSET(self, DATA(self)->scope, DATA(other)->scope);
 }
 
 /*
@@ -168,7 +168,7 @@ IoBlock *IoBlock_proto(void *vState) {
 
     IoObject_setDataPointer_(self, io_calloc(1, sizeof(IoBlockData)));
     IoObject_tag_(self, IoBlock_newTag(state));
-    DATA(self)->message = IOSTATE->nilMessage;
+    IOSET(self, DATA(self)->message, IOSTATE->nilMessage);
     DATA(self)->argNames = List_new();
     DATA(self)->scope = NULL;
     IoState_registerProtoWithId_((IoState *)state, self, protoId);
@@ -189,9 +189,9 @@ IoBlock *IoBlock_rawClone(IoBlock *proto) {
     IoObject *self = IoObject_rawClonePrimitive(proto);
     IoObject_setDataPointer_(self, io_calloc(1, sizeof(IoBlockData)));
     IoObject_tag_(self, IoObject_tag(proto));
-    DATA(self)->message = IoMessage_deepCopyOf_(protoData->message);
+    IOSET(self, DATA(self)->message, IoMessage_deepCopyOf_(protoData->message));
     DATA(self)->argNames = List_clone(protoData->argNames);
-    DATA(self)->scope = protoData->scope;
+    IOSET(self, DATA(self)->scope, protoData->scope);
     IoObject_isActivatable_(self, IoObject_isActivatable(proto));
     DATA(self)->passStops = DATA(proto)->passStops;
     DATA(self)->noSlice = DATA(proto)->noSlice;
@@ -248,7 +248,7 @@ Setter used by IoBlock_method and setMessage; IOREFs through the
 Block so the new message tree stays live.
 */
 void IoBlock_message_(IoBlock *self, IoMessage *m) {
-    DATA(self)->message = IOREF(m);
+    IOSET(self, DATA(self)->message, m);
 }
 
 // calling --------------------------------------------------------
@@ -340,7 +340,7 @@ IoObject *IoBlock_activate(IoBlock *self, IoObject *target, IoObject *locals,
                                          blockLocals);
 
     if (DATA(self)->passStops == 0) {
-        state->returnValue = result;
+        state->returnValue = result; // no barrier: state is not an object
         state->stopStatus = IoCall_rawStopStatus(callObject);
     }
 
@@ -397,13 +397,13 @@ IoObject *IoBlock_method(IoObject *target, IoObject *locals, IoMessage *m) {
         (nargs > 0) ? IoMessage_rawArgAt_(m, nargs - 1) : IOSTATE->nilMessage;
     int i;
 
-    DATA(self)->message = IOREF(message);
+    IOSET(self, DATA(self)->message, message);
     IoObject_isActivatable_(self, 1);
 
     for (i = 0; i < nargs - 1; i++) {
         IoMessage *argMessage = IoMessage_rawArgAt_(m, i);
         IoSymbol *name = IoMessage_name(argMessage);
-        List_append_(DATA(self)->argNames, IOREF(name));
+        List_append_(DATA(self)->argNames, IOREF(self, name));
     }
 
     return self;
@@ -424,7 +424,7 @@ IoObject *IoObject_block(IoObject *target, IoObject *locals, IoMessage *m) {
           */
 
     IoBlock *self = (IoBlock *)IoBlock_method(target, locals, m);
-    DATA(self)->scope = IOREF(locals);
+    IOSET(self, DATA(self)->scope, locals);
     IoObject_isActivatable_(self, 0);
     return self;
 }
@@ -488,7 +488,7 @@ IO_METHOD(IoBlock, code_) {
         IoMessage_newFromText_label_(IOSTATE, s, "[IoBlock_code_]");
 
     if (newM) {
-        DATA(self)->message = IOREF(newM);
+        IOSET(self, DATA(self)->message, newM);
     } else {
         IoState_error_(IOSTATE, m, "no messages found in compile string");
         return IONIL(self);
@@ -512,7 +512,7 @@ IO_METHOD(IoBlock, setMessage) {
 
     IoMessage *message = IoMessage_locals_messageArgAt_(m, locals, 0);
     if (IOSTATE->errorRaised) return IONIL(self);
-    DATA(self)->message = IOREF(message);
+    IOSET(self, DATA(self)->message, message);
     return self;
 }
 
@@ -568,7 +568,7 @@ IO_METHOD(IoBlock, setScope_) {
     */
 
     IoObject *scope = IoMessage_locals_valueArgAt_(m, locals, 0);
-    DATA(self)->scope = ISNIL(scope) ? NULL : IOREF(scope);
+    DATA(self)->scope = ISNIL(scope) ? NULL : IOREF(self, scope);
     return self;
 }
 

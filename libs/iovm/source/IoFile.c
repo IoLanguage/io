@@ -151,8 +151,8 @@ IoFile *IoFile_proto(void *state) {
     IoObject_tag_(self, IoFile_newTag(state));
 
     IoObject_setDataPointer_(self, io_calloc(1, sizeof(IoFileData)));
-    DATA(self)->path = IOSYMBOL("");
-    DATA(self)->mode = IOSYMBOL("r+");
+    IOSET(self, DATA(self)->path, IOSYMBOL(""));
+    IOSET(self, DATA(self)->mode, IOSYMBOL("r+"));
     DATA(self)->flags = IOFILE_FLAGS_NONE;
     IoState_registerProtoWithId_((IoState *)state, self, protoId);
 
@@ -191,7 +191,7 @@ opened; callers open with the desired mode afterward.
 */
 IoFile *IoFile_newWithPath_(void *state, IoSymbol *path) {
     IoFile *self = IoFile_new(state);
-    DATA(self)->path = IOREF(path);
+    IOSET(self, DATA(self)->path, path);
     return self;
 }
 
@@ -211,7 +211,7 @@ a directory without cloning the proto each time.
 */
 IoFile *IoFile_cloneWithPath_(IoFile *self, IoSymbol *path) {
     IoFile *f = IOCLONE(self);
-    DATA(f)->path = IoObject_addingRef_(f, path);
+    IOSET(f, DATA(f)->path, path);
     return f;
 }
 
@@ -263,10 +263,10 @@ void *IoFile_readFromStream_(IoFile *self, BStream *stream) {
     IoSymbol *mode;
     IoSymbol *path = IoState_symbolWithUArray_copy_(
         IOSTATE, BStream_readTaggedUArray(stream), 1);
-    DATA(self)->path = IOREF(path);
+    IOSET(self, DATA(self)->path, path);
     mode = IoState_symbolWithUArray_copy_(IOSTATE,
                                           BStream_readTaggedUArray(stream), 1);
-    DATA(self)->mode = IOREF(mode);
+    IOSET(self, DATA(self)->mode, mode);
     return self;
 }
 
@@ -353,8 +353,8 @@ IO_METHOD(IoFile, standardInput) {
     */
 
     IoFile *newFile = IoFile_new(IOSTATE);
-    DATA(newFile)->path = IoObject_addingRef_(newFile, IOSYMBOL("<standard input>"));
-    DATA(newFile)->mode = IoObject_addingRef_(newFile, IOSYMBOL("r"));
+    IOSET(newFile, DATA(newFile)->path, IOSYMBOL("<standard input>"));
+    IOSET(newFile, DATA(newFile)->mode, IOSYMBOL("r"));
     DATA(newFile)->stream = stdin;
     DATA(newFile)->flags = IOFILE_FLAGS_NONE;
     return newFile;
@@ -366,8 +366,8 @@ IO_METHOD(IoFile, standardOutput) {
     */
 
     IoFile *newFile = IoFile_new(IOSTATE);
-    DATA(newFile)->path = IoObject_addingRef_(newFile, IOSYMBOL("<standard output>"));
-    DATA(newFile)->mode = IoObject_addingRef_(newFile, IOSYMBOL("w"));
+    IOSET(newFile, DATA(newFile)->path, IOSYMBOL("<standard output>"));
+    IOSET(newFile, DATA(newFile)->mode, IOSYMBOL("w"));
     DATA(newFile)->stream = stdout;
     DATA(newFile)->flags = IOFILE_FLAGS_NONE;
     return newFile;
@@ -379,8 +379,8 @@ IO_METHOD(IoFile, standardError) {
     */
 
     IoFile *newFile = IoFile_new(IOSTATE);
-    DATA(newFile)->path = IoObject_addingRef_(newFile, IOSYMBOL("<standard error>"));
-    DATA(newFile)->mode = IoObject_addingRef_(newFile, IOSYMBOL("w"));
+    IOSET(newFile, DATA(newFile)->path, IOSYMBOL("<standard error>"));
+    IOSET(newFile, DATA(newFile)->mode, IOSYMBOL("w"));
     DATA(newFile)->stream = stderr;
     DATA(newFile)->flags = IOFILE_FLAGS_NONE;
     return newFile;
@@ -394,7 +394,7 @@ IO_METHOD(IoFile, setPath) {
 
     IoSymbol *path = IoMessage_locals_symbolArgAt_(m, locals, 0);
     if (IOSTATE->errorRaised) return IONIL(self);
-    DATA(self)->path = IOREF(path);
+    IOSET(self, DATA(self)->path, path);
     return self;
 }
 
@@ -463,7 +463,7 @@ IO_METHOD(IoFile, openForReading) {
         if (IOSTATE->errorRaised) return IONIL(self);
     }
 
-    DATA(self)->mode = IOREF(IOSYMBOL("r"));
+    IOSET(self, DATA(self)->mode, IOSYMBOL("r"));
     return IoFile_open(self, locals, m);
 }
 
@@ -481,7 +481,7 @@ IO_METHOD(IoFile, openForUpdating) {
         if (IOSTATE->errorRaised) return IONIL(self);
     }
 
-    DATA(self)->mode = IOREF(IOSYMBOL("r+"));
+    IOSET(self, DATA(self)->mode, IOSYMBOL("r+"));
     return IoFile_open(self, locals, m);
 }
 
@@ -497,7 +497,7 @@ IO_METHOD(IoFile, openForAppending) {
         if (IOSTATE->errorRaised) return IONIL(self);
     }
 
-    DATA(self)->mode = IOREF(IOSYMBOL("a+"));
+    IOSET(self, DATA(self)->mode, IOSYMBOL("a+"));
     return IoFile_open(self, locals, m);
 }
 
@@ -513,7 +513,7 @@ IO_METHOD(IoFile, open) {
     if (IoMessage_argCount(m) > 0) {
         IoSymbol *path = IoMessage_locals_symbolArgAt_(m, locals, 0);
         if (IOSTATE->errorRaised) return IONIL(self);
-        DATA(self)->path = IOREF(path);
+        IOSET(self, DATA(self)->path, path);
     }
 
     DATA(self)->flags = IOFILE_FLAGS_NONE;
@@ -561,9 +561,9 @@ IO_METHOD(IoFile, reopen) {
 
     mode = IoMessage_locals_valueArgAt_(m, locals, 1);
     if (ISSEQ(mode)) {
-        DATA(self)->mode = IOREF(mode);
+        IOSET(self, DATA(self)->mode, mode);
     } else {
-        DATA(self)->mode = IOREF(IoSeq_newWithUArray_copy_(
+        DATA(self)->mode = IOREF(self, IoSeq_newWithUArray_copy_(
             IOSTATE, (UArray *)DATA(DATA(otherFile)->mode), 1));
     }
 
@@ -596,7 +596,7 @@ IO_METHOD(IoFile, popen) {
     if (IoMessage_argCount(m) > 0) {
         IoSymbol *path = IoMessage_locals_symbolArgAt_(m, locals, 0);
         if (IOSTATE->errorRaised) return IONIL(self);
-        DATA(self)->path = IOREF(path);
+        IOSET(self, DATA(self)->path, path);
     }
 
     DATA(self)->flags = IOFILE_FLAGS_PIPE;
@@ -605,7 +605,7 @@ IO_METHOD(IoFile, popen) {
         IoFile_justClose(self);
     }
 
-    DATA(self)->mode = IOREF(IOSYMBOL("r"));
+    IOSET(self, DATA(self)->mode, IOSYMBOL("r"));
     DATA(self)->stream = popen(UTF8CSTRING(DATA(self)->path), "r");
     if (DATA(self)->stream == NULL) {
         IoState_error_(IOSTATE, m, "error executing file path '%s'",

@@ -276,7 +276,7 @@ static void IoState_profilerEnter_(IoState *state, IoEvalFrame *callerFrame,
     IoBlockData *bd = (IoBlockData *)IoObject_dataPointer(block);
     IoState_profilerCharge_(state, callerFrame);
     bd->profCalls++;
-    if (m) bd->profName = IoMessage_name(m);
+    if (m) IOSET(block, bd->profName, IoMessage_name(m));
 }
 
 // The block running in this frame is done with it: it returns, or
@@ -619,8 +619,8 @@ IoObject *IoState_evalLoop_(IoState *state) {
                         // is the end of that chain now.
                         if (resumer) {
                             IoCoroutineData *pd = (IoCoroutineData *)IoObject_dataPointer(parent);
-                            pd->resumedBy = resumer;
-                            pd->resumedAs = resumedAs;
+                            IOSET(parent, pd->resumedBy, resumer);
+                            IOSET(parent, pd->resumedAs, resumedAs);
                         }
                     }
                 }
@@ -1078,6 +1078,7 @@ IoObject *IoState_evalLoop_(IoState *state) {
                 // storing them goes through the write barrier.
                 if (slotValue && slotContext != fd->target &&
                     targetProtos[0] && targetProtos[1] == NULL) {
+                    // no barrier: Collector_value_addingRefTo_ just below
                     lookupMd->inlineCacheProto = targetProtos[0];
                     lookupMd->inlineCacheContext = slotContext;
                     Collector_value_addingRefTo_(state->collector,
@@ -1328,7 +1329,7 @@ IoObject *IoState_evalLoop_(IoState *state) {
                             if (state->profilerOn) {
                                 // Counted; its time stays with the caller
                                 blockData->profCalls++;
-                                blockData->profName = IoMessage_name(fd->message);
+                                IOSET(slotValue, blockData->profName, IoMessage_name(fd->message));
                             }
                             fd->result = CACHED_LITERAL_RESULT(bodyMsg);
                             fd->state = FRAME_STATE_CONTINUE_CHAIN;
@@ -1582,7 +1583,7 @@ IoObject *IoState_evalLoop_(IoState *state) {
                 }
                 // If parent is waiting for a block to return, store result
                 else if (pd->state == FRAME_STATE_ACTIVATE) {
-                    pd->result = result;
+                    pd->result = result; // no barrier: a frame in the running chain
                     pd->state = FRAME_STATE_CONTINUE_CHAIN;
                 }
                 // If parent is in a control flow state or waiting for result, store it
@@ -1604,7 +1605,7 @@ IoObject *IoState_evalLoop_(IoState *state) {
 #endif
                          pd->state == FRAME_STATE_DO_WAIT ||
                          pd->state == FRAME_STATE_CONTINUE_CHAIN) {
-                    pd->result = result;
+                    pd->result = result; // no barrier: a frame in the running chain
                     // State already set by parent before pushing child, don't change it
                 }
             }
@@ -1627,7 +1628,7 @@ IoObject *IoState_evalLoop_(IoState *state) {
                 }
                 if (callStopStatus != MESSAGE_STOP_STATUS_NORMAL) {
                     state->stopStatus = callStopStatus;
-                    state->returnValue = result;
+                    state->returnValue = result; // no barrier: state is not an object
                 }
             }
 
@@ -1656,7 +1657,8 @@ IoObject *IoState_evalLoop_(IoState *state) {
                 // Clear pointer fields for GC safety (pooled objects
                 // are marked, so stale pointers would keep dead objects alive)
                 IoCallData *cd = (IoCallData *)IoObject_dataPointer(fd->call);
-                cd->sender = state->ioNil;
+                // no barrier: nil is a root
+        cd->sender = state->ioNil;
                 cd->target = state->ioNil;
                 cd->message = state->ioNil;
                 cd->slotContext = state->ioNil;
@@ -2779,6 +2781,7 @@ static void IoState_activateBlock_(IoState *state, IoEvalFrame *callerFrame) {
     }
     {
         IoCallData *cd = (IoCallData *)IoObject_dataPointer(callObject);
+        // no barrier: the Call is regrayed once filled, below
         cd->sender = callerFd->locals;
         cd->target = callerFd->target;
         cd->message = callerFd->message;
@@ -2913,6 +2916,7 @@ static void IoState_activateBlockTCO_(IoState *state, IoEvalFrame *blockFrame) {
     }
     {
         IoCallData *cd = (IoCallData *)IoObject_dataPointer(callObject);
+        // no barrier: the Call is regrayed once filled, below
         cd->sender = blockFd->locals;
         cd->target = blockFd->target;
         cd->message = blockFd->message;

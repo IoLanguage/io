@@ -154,7 +154,7 @@ IO_METHOD(IoObject, Future_label) {
 IO_METHOD(IoObject, Future_setLabel) {
 	IoObject *label = IoMessage_locals_valueArgAt_(m, locals, 0);
 	if (IOSTATE->errorRaised) return IONIL(self);
-	DATA(self)->label = IOREF(label);
+	IOSET(self, DATA(self)->label, label);
 	return self;
 }
 
@@ -220,7 +220,7 @@ void IoFuture_resolve(IoObject *self, IoObject *value) {
 	IoFutureData *data = DATA(self);
 	if (data->state != FUTURE_PENDING) return;
 	data->state = FUTURE_RESOLVED;
-	data->value = IOREF(value);
+	IOSET(self, data->value, value);
 	IoFuture_wakeWaiters(self);
 }
 
@@ -228,7 +228,7 @@ void IoFuture_reject(IoObject *self, IoObject *error) {
 	IoFutureData *data = DATA(self);
 	if (data->state != FUTURE_PENDING) return;
 	data->state = FUTURE_REJECTED;
-	data->value = IOREF(error);
+	IOSET(self, data->value, error);
 	IoFuture_wakeWaiters(self);
 }
 

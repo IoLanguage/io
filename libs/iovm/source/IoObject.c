@@ -552,7 +552,7 @@ void IoObject_rawAppendProto_(IoObject *self, IoObject *p) {
         IoObject_protos_(self, io_realloc(oldProtos,
                                           (count + 2) * sizeof(IoObject *)));
     }
-    IoObject_protos(self)[count] = IOREF(p);
+    IoObject_protos(self)[count] = IOREF(self, p);
     IoObject_protos(self)[count + 1] = NULL;
     if (p) IoObject_isProto_(p, 1);
     IoObject_lookupChanged(self);
@@ -583,7 +583,7 @@ void IoObject_rawPrependProto_(IoObject *self, IoObject *p) {
         memmove(dst, src, oldSize);
     }
 
-    IoObject_protoAtPut_(self, 0, IOREF(p));
+    IoObject_protoAtPut_(self, 0, IOREF(self, p));
     if (p) IoObject_isProto_(p, 1);
     IoObject_lookupChanged(self);
 }
@@ -650,7 +650,7 @@ a caller that gives an existing object a new proto must.
 */
 void IoObject_rawSetProto_(IoObject *self, IoObject *proto) {
     IoObject_rawRemoveAllProtos(self);
-    IoObject_protos(self)[0] = IOREF(proto);
+    IoObject_protos(self)[0] = IOREF(self, proto);
     if (proto && !IoObject_isProto(proto)) IoObject_isProto_(proto, 1);
 }
 
@@ -2441,7 +2441,7 @@ IOVM_API IoObject *IoObject_hasDirtySlot_(IoObject *self, IoObject *locals,
     // IoSymbol *slotName = IoMessage_locals_symbolArgAt_(m, locals, 0);
     int result =
         PHash_hasDirtyKey_(IoObject_slots(self),
-                           IOREF(IoMessage_locals_symbolArgAt_(m, locals, 0)));
+                           IOREF(self, IoMessage_locals_symbolArgAt_(m, locals, 0)));
     return IOBOOL(self, result);
 }
 

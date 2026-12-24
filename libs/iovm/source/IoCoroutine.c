@@ -265,9 +265,9 @@ lives in DATA(self)->ioStack, so it isn't copied here.
 */
 // Save coroutine state from IoState
 void IoCoroutine_saveState_(IoCoroutine *self, IoState *state) {
-    DATA(self)->frameStack = state->currentFrame;
+    DATA(self)->frameStack = state->currentFrame; // no barrier: grayed again when a coroutine stops running
     DATA(self)->stopStatus = state->stopStatus;
-    DATA(self)->returnValue = state->returnValue;
+    DATA(self)->returnValue = state->returnValue; // no barrier: not marked; read right after the switch
     DATA(self)->frameDepth = state->frameDepth;
     // ioStack is already per-coroutine
 }
@@ -282,7 +282,7 @@ target the right coroutine.
 void IoCoroutine_restoreState_(IoCoroutine *self, IoState *state) {
     state->currentFrame = DATA(self)->frameStack;
     state->stopStatus = DATA(self)->stopStatus;
-    state->returnValue = DATA(self)->returnValue;
+    state->returnValue = DATA(self)->returnValue; // no barrier: state is not an object
     state->currentIoStack = DATA(self)->ioStack;
     state->frameDepth = DATA(self)->frameDepth;
 }
@@ -1149,8 +1149,8 @@ IoObject *IoCoroutine_rawResume(IoCoroutine *self) {
             // hands control back to it.
             callerFd->controlFlow.coroInfo.childCoroutine = self;
         }
-        DATA(self)->resumedBy = current;
-        DATA(self)->resumedAs = self;
+        IOSET(self, DATA(self)->resumedBy, current);
+        IOSET(self, DATA(self)->resumedAs, self);
 
         // Save current coroutine's state
         IoCoroutine_saveState_(current, state);

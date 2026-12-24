@@ -15,7 +15,24 @@ extern "C" {
 #endif
 
 #define IoObject_clean(self) PHash_clean(IoObject_slots(self));
-#define IOREF(value) IoObject_addingRef_((IoObject *)self, (IoObject *)value)
+// holder now refers to value: tells the collector (the write barrier of
+// incremental marking), and marks value as escaped if it is a block's
+// locals, so that it is not recycled when its frame returns. Returns value.
+// Every store of an object reference into another object goes through
+// this, or through IOSET, which uses it; see docs on IOSET for the
+// exceptions.
+#define IOREF(holder, value)                                                   \
+    IoObject_addingRef_((IoObject *)(holder), (IoObject *)(value))
+
+// Stores value into field, a field of holder's data, through IOREF:
+//   IOSET(self, DATA(self)->scope, locals);
+// The exceptions, which store directly and are traversed again instead
+// (Collector_regray_): frames and the running coroutine, which the
+// evaluator changes constantly and the collector rescans; and objects
+// filled in bulk right after they are made or taken from a pool (a
+// block's locals and Call, continuation copies), regrayed once filled.
+#define IOSET(holder, field, value)                                            \
+    ((field) = (void *)IOREF((holder), (value)))
 //#define IOALLOCREF(value) IoObject_isReferenced_(value, 1)
 
 #ifdef COLLECTOR_USE_REFCOUNT

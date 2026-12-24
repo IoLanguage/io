@@ -86,7 +86,7 @@ IO_SOURCES  := $(wildcard libs/iovm/io/*.io)
 
 # --- Targets ---
 
-.PHONY: all test check check-sweep clean regenerate browser serve check-browser check-browser-node npm-package check-npm-package component check-component embed check-embed check-embed-python embed-bindings
+.PHONY: all test check check-sweep check-collector clean regenerate browser serve check-browser check-browser-node npm-package check-npm-package component check-component embed check-embed check-embed-python embed-bindings
 
 all: $(BINDIR)/io_static
 
@@ -99,6 +99,7 @@ check: $(BINDIR)/io_static $(BINDIR)/test_iterative_eval
 	@wasmtime $(BINDIR)/io_static -e 'Exception raise("expected")' >/dev/null 2>&1; \
 		status=$$?; if [ $$status -ne 1 ]; then \
 		echo "FAIL: an uncaught exception exited with $$status, not 1"; exit 1; fi
+	@$(MAKE) --no-print-directory check-collector
 	@wasmtime $(BINDIR)/io_static -e 'try(Exception raise("caught")); System exit(3)' >/dev/null 2>&1; \
 		status=$$?; if [ $$status -ne 3 ]; then \
 		echo "FAIL: System exit(3) exited with $$status"; exit 1; fi
@@ -136,6 +137,22 @@ check: $(BINDIR)/io_static $(BINDIR)/test_iterative_eval
 # Calls every primitive with bad arguments; see the script. Its "." is a
 # folder under build/ that it empties itself, since some primitives create
 # files.
+# The collector marks incrementally, so a store of an object reference
+# must tell it (IOSET/IOREF). tools/check_stores.py finds stores in the C
+# source that don't; then the Io suite runs in check mode, which reports
+# any object the collector would have freed while still referred to.
+check-collector: $(BINDIR)/io_static
+	@python3 tools/check_stores.py
+	@mkdir -p $(BUILD)
+	@wasmtime --env IO_COLLECTOR_CHECK=1 --dir=. --dir=/tmp $(BINDIR)/io_static \
+		libs/iovm/tests/correctness/run.io >$(BUILD)/collector-check.txt 2>&1; \
+		status=$$?; \
+		if grep -q '^Collector check' $(BUILD)/collector-check.txt; then \
+		echo "FAIL: the collector missed stores:"; \
+		grep '^Collector check' $(BUILD)/collector-check.txt | sort | uniq -c; exit 1; fi; \
+		if [ $$status -ne 0 ]; then tail -20 $(BUILD)/collector-check.txt; exit 1; fi; \
+		echo "collector check OK: nothing missed"
+
 check-sweep: $(BINDIR)/io_static
 	@mkdir -p $(BUILD)/sweep/work
 	@wasmtime --dir=$(BUILD)/sweep/work::. --dir=libs/iovm/tests/sweep::/sweep $(BINDIR)/io_static \

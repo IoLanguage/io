@@ -336,7 +336,7 @@ void Level_attach(Level *self, IoMessage *msg) {
         break;
 
     case NEW:
-        self->message = msg;
+        self->message = msg; // no barrier: a C struct, not an object
         break;
 
     case UNUSED:
@@ -352,7 +352,7 @@ a Level as the shuffler walks a chain of non-operator messages.
 void Level_attachAndReplace(Level *self, IoMessage *msg) {
     Level_attach(self, msg);
     self->type = ATTACH;
-    self->message = msg;
+    self->message = msg; // no barrier: a C struct, not an object
 }
 
 /*cdoc Message Level_setAwaitingFirstArg(self, msg, precedence)
@@ -362,13 +362,13 @@ precedence is what Levels_popDownTo compares against to unwind.
 */
 void Level_setAwaitingFirstArg(Level *self, IoMessage *msg, int precedence) {
     self->type = ARG;
-    self->message = msg;
+    self->message = msg; // no barrier: a C struct, not an object
     self->precedence = precedence;
 }
 
 void Level_setAlreadyHasArgs(Level *self, IoMessage *msg) {
     self->type = ATTACH;
-    self->message = msg;
+    self->message = msg; // no barrier: a C struct, not an object
 }
 
 /*cdoc Message Levels_levelForOp(self, messageName, messageSymbol, msg)
@@ -543,7 +543,7 @@ static int Levels_splitOperatorMinus(Levels *self, IoMessage *msg) {
     }
 
     IoMessage_rawCopySourceLocation(minus, msg);
-    DATA(msg)->name = IoObject_addingRef_(msg, opName);
+    IOSET(msg, DATA(msg)->name, opName);
     IoMessage_rawSetNext_(msg, minus);
     return 1;
 }
@@ -642,7 +642,7 @@ void Levels_attach(Levels *self, IoMessage *msg, List *expressions) {
         }
 
         // a("a") := b ;  ->  setSlot("a") := b ;
-        DATA(attaching)->name = IoObject_addingRef_(attaching, setSlotName);
+        IOSET(attaching, DATA(attaching)->name, setSlotName);
 
         currentLevel->type = ATTACH;
 

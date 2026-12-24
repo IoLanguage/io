@@ -154,7 +154,7 @@ IoWeakLink_rawSetLink instead so collection notification fires.
 */
 IoObject *IoWeakLink_newWithValue_(void *state, IoObject *v) {
     IoObject *self = IoWeakLink_new(state);
-    DATA(self)->link = v;
+    DATA(self)->link = v; // no barrier: a weak link is not marked
     return self;
 }
 
@@ -196,7 +196,7 @@ void IoWeakLink_rawSetLink(IoWeakLink *self, IoObject *v) {
     if (ISNIL(v)) {
         DATA(self)->link = NULL;
     } else {
-        DATA(self)->link = v; // no IOREF needed since this is a weak link
+        DATA(self)->link = v; // no barrier: a weak link is not marked
         IoObject_addListener_(v, self);
     }
 }

@@ -181,6 +181,7 @@ IoMessage *IoMessage_proto(void *state) {
 
     IoObject_tag_(self, IoMessage_newTag(state));
     d->args = List_new();
+    // no barrier: made inside the pause of IoMessage_new, before any marking step
     d->name = IOSYMBOL("[unnamed]");
     d->label = IOSYMBOL("[unlabeled]");
     // d->charNumber = -1;
@@ -240,7 +241,7 @@ void IoMessage_copy_(IoMessage *self, IoMessage *other) {
         List_removeAll(l1);
 
         for (i = 0; i < max; i++) {
-            List_append_(l1, IOREF(List_rawAt_(l2, i)));
+            List_append_(l1, IOREF(self, List_rawAt_(l2, i)));
         }
     }
 
@@ -391,14 +392,14 @@ alive across collections. Reading back via DATA()->cachedResult is
 the fast-path the evaluator checks before running the normal perform.
 */
 void IoMessage_rawSetCachedResult_(IoMessage *self, IoObject *v) {
-    DATA(self)->cachedResult = v ? IOREF(v) : NULL;
+    DATA(self)->cachedResult = v ? IOREF(self, v) : NULL;
 }
 
 /*cdoc Message IoMessage_rawSetName_(self, v)
 Installs the message's name symbol with IOREF retention.
 */
 void IoMessage_rawSetName_(IoMessage *self, IoObject *v) {
-    DATA(self)->name = v ? IOREF(v) : NULL;
+    DATA(self)->name = v ? IOREF(self, v) : NULL;
     // The lookup cache is for the old name
     DATA(self)->inlineCacheProto = NULL;
     DATA(self)->localsMissVersion = 0;
@@ -409,7 +410,7 @@ Installs the source label symbol with IOREF retention. Paired with
 IoMessage_label_ which also recurses into children.
 */
 void IoMessage_rawSetLabel_(IoMessage *self, IoObject *v) {
-    DATA(self)->label = v ? IOREF(v) : NULL;
+    DATA(self)->label = v ? IOREF(self, v) : NULL;
 }
 
 /*cdoc Message IoMessage_label_(self, ioSymbol)
@@ -514,7 +515,7 @@ void IoMessage_setCachedArg_toInt_(IoMessage *self, int n, int anInt) {
     IoMessage *arg = NULL;
 
     while (!(arg = List_at_(DATA(self)->args, n))) {
-        List_append_(DATA(self)->args, IOREF(IoMessage_new(IOSTATE)));
+        List_append_(DATA(self)->args, IOREF(self, IoMessage_new(IOSTATE)));
     }
 
     IoMessage_rawSetCachedResult_(arg, IONUMBER(anInt));
@@ -1072,11 +1073,11 @@ so parent-lookup stays consistent. Called from the parser and
 opShuffler to splice chain nodes without running perform.
 */
 void IoMessage_rawSetNext_(IoMessage *self, IoMessage *m) {
-    DATA(self)->next = m ? IOREF(m) : NULL;
+    DATA(self)->next = m ? IOREF(self, m) : NULL;
 
 #ifdef IOMESSAGE_HASPREV
     if (m) {
-        DATA(m)->previous = self;
+        DATA(m)->previous = self; // no barrier: previous is not marked
     }
 #endif
 }
@@ -1222,10 +1223,10 @@ the reverse-chain feature is disabled at compile time.
 */
 void IoMessage_rawSetPrevious(IoMessage *self, IoMessage *m) {
 #ifdef IOMESSAGE_HASPREV
-    DATA(self)->previous = m ? IOREF(m) : NULL;
+    DATA(self)->previous = m ? IOREF(self, m) : NULL;
 
     if (m) {
-        DATA(m)->next = self;
+        IOSET(m, DATA(m)->next, self);
     }
 #endif
 }
@@ -1279,7 +1280,7 @@ IO_METHOD(IoMessage, setArguments) {
 
     LIST_FOREACH(
         newArgs, i, argMessage,
-        List_append_(DATA(self)->args, IOREF((IoMessage *)argMessage)););
+        List_append_(DATA(self)->args, IOREF(self, (IoMessage *)argMessage)););
 
     return self;
 }
@@ -1440,7 +1441,7 @@ every tree builder (parser, opShuffler, C extensions) ultimately
 calls through.
 */
 void IoMessage_addArg_(IoMessage *self, IoMessage *m) {
-    List_append_(DATA(self)->args, IOREF(m));
+    List_append_(DATA(self)->args, IOREF(self, m));
 }
 
 // -------------------------------

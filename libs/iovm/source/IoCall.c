@@ -49,6 +49,7 @@ function would otherwise dereference garbage.
 */
 void IoCall_initSlots(IoCall *self) {
     IoObject *ioNil = IOSTATE->ioNil;
+    // no barrier: nil is a root
     DATA(self)->sender = ioNil;
     DATA(self)->message = ioNil;
     DATA(self)->slotContext = ioNil;
@@ -130,6 +131,7 @@ IoCall *IoCall_with(void *state, IoObject *sender, IoObject *target,
                     IoObject *activated, IoObject *coroutine) {
     IoCall *self = IoCall_new(state);
 
+    // no barrier: self is regrayed once filled, below
     DATA(self)->sender = sender;
     DATA(self)->target = target;
     DATA(self)->message = message;

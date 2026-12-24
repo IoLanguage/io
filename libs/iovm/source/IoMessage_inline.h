@@ -20,7 +20,7 @@ IOINLINE IoSymbol *IoMessage_name(IoMessage *self)
 
 IOINLINE void IoMessage_addArg_(IoMessage *self, IoMessage *m)
 {
-        List_append_(IOMESSAGEDATA(self)->args, IOREF(m));
+        List_append_(IOMESSAGEDATA(self)->args, IOREF(self, m));
 }
 
 IOINLINE IoMessage *IoMessage_rawArgAt_(IoMessage *self, int n)

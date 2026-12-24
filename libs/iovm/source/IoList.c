@@ -252,7 +252,7 @@ Low-level element set used from C. IOREFs the value so the GC keeps
 it alive through this List, and marks the List dirty for persistence.
 */
 void IoList_rawAt_put_(IoList *self, int i, IoObject *v) {
-    List_at_put_(DATA(self), i, IOREF(v));
+    List_at_put_(DATA(self), i, IOREF(self, v));
     IoObject_isDirty_(self, 1);
 }
 
@@ -262,12 +262,12 @@ value is being threaded through internal machinery and IoMessage
 dispatch would be wasteful.
 */
 void IoList_rawAppend_(IoList *self, IoObject *v) {
-    List_append_(DATA(self), IOREF(v));
+    List_append_(DATA(self), IOREF(self, v));
     IoObject_isDirty_(self, 1);
 }
 
 void IoList_rawRemove_(IoList *self, IoObject *v) {
-    List_remove_(DATA(self), IOREF(v));
+    List_remove_(DATA(self), IOREF(self, v));
     IoObject_isDirty_(self, 1);
 }
 
@@ -278,7 +278,7 @@ that already hold a basekit List pointer.
 */
 void IoList_rawAddBaseList_(IoList *self, List *otherList) {
     List *list = DATA(self);
-    LIST_FOREACH(otherList, i, v, List_append_(list, IOREF((IoObject *)v)););
+    LIST_FOREACH(otherList, i, v, List_append_(list, IOREF(self, (IoObject *)v)););
     IoObject_isDirty_(self, 1);
 }
 
@@ -727,7 +727,7 @@ IO_METHOD(IoList, appendIfAbsent) {
 
         if (IoList_rawIndexOf_(self, v) == -1) {
             IoState_stackRetain_(IOSTATE, v);
-            List_append_(DATA(self), IOREF(v));
+            List_append_(DATA(self), IOREF(self, v));
             IoObject_isDirty_(self, 1);
         }
     }
@@ -764,7 +764,7 @@ IO_METHOD(IoList, appendSeq) {
 
             for (i = 0; i < max; i++) {
                 IoObject *v = List_at_(otherList, i);
-                List_append_(selfList, IOREF(v));
+                List_append_(selfList, IOREF(self, v));
             }
             IoObject_isDirty_(self, 1);
         }
@@ -788,7 +788,7 @@ IO_METHOD(IoList, append) {
 
     for (n = 0; n < IoMessage_argCount(m); n++) {
         IoObject *v = IoMessage_locals_valueArgAt_(m, locals, n);
-        List_append_(DATA(self), IOREF(v));
+        List_append_(DATA(self), IOREF(self, v));
     }
 
     IoObject_isDirty_(self, 1);
@@ -807,7 +807,7 @@ IO_METHOD(IoList, prepend) {
 
     for (n = 0; n < IoMessage_argCount(m); n++) {
         IoObject *v = IoMessage_locals_valueArgAt_(m, locals, n);
-        List_at_insert_(DATA(self), 0, IOREF(v));
+        List_at_insert_(DATA(self), 0, IOREF(self, v));
     }
 
     IoObject_isDirty_(self, 1);
@@ -905,7 +905,7 @@ IO_METHOD(IoList, atInsert) {
 
     if (IoList_checkIndex(self, m, 1, index, "List atInsert"))
         return IONIL(self);
-    List_at_insert_(DATA(self), index, IOREF(v));
+    List_at_insert_(DATA(self), index, IOREF(self, v));
     IoObject_isDirty_(self, 1);
     return self;
 }
@@ -938,7 +938,7 @@ void IoList_rawAtPut(IoList *self, int i, IoObject *v) {
         List_append_(DATA(self), IONIL(self));
     }
 
-    List_at_put_(DATA(self), i, IOREF(v));
+    List_at_put_(DATA(self), i, IOREF(self, v));
     IoObject_isDirty_(self, 1);
 }
 
@@ -1078,7 +1078,7 @@ IO_METHOD(IoList, sortInPlace) {
         MSortContext sc;
         MSortContext *sortContext = &sc;
         sortContext->state = IOSTATE;
-        sortContext->locals = locals;
+        sortContext->locals = locals; // no barrier: a C struct
         sortContext->exp = IoMessage_rawArgAt_(m, 0);
 
         List_qsort_r(DATA(self), sortContext,
@@ -1122,7 +1122,7 @@ IO_METHOD(IoList, rawSortInPlaceWithKeys) {
         pairs = io_calloc(n, sizeof(KeyedItem));
         for (i = 0; i < n; i++) {
             pairs[i].key = List_at_(keyItems, i);
-            pairs[i].value = List_at_(items, i);
+            pairs[i].value = List_at_(items, i); // no barrier: a C struct
         }
         portable_qsort_r(pairs, n, sizeof(KeyedItem), NULL, KeyedItem_compare);
         for (i = 0; i < n; i++) {
@@ -1181,7 +1181,7 @@ IO_METHOD(IoList, sortInPlaceBy) {
     SortContext sc;
     SortContext *sortContext = &sc;
     sc.state = IOSTATE;
-    sc.locals = locals;
+    sc.locals = locals; // no barrier: a C struct
     sc.block = IoMessage_locals_blockArgAt_(m, locals, 0);
     if (IOSTATE->errorRaised) return IONIL(self);
 

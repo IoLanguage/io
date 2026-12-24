@@ -324,7 +324,7 @@ void IoState_new_atAddress(void *address) {
         IoObject_setSlot_to_(core, SIOSYMBOL("Locals"), self->localsProto);
 
         self->stopStatus = MESSAGE_STOP_STATUS_NORMAL;
-        self->returnValue = self->ioNil;
+        self->returnValue = self->ioNil; // no barrier: state is not an object
 
         // Initialize iterative evaluation frame stack
         self->currentFrame = NULL;

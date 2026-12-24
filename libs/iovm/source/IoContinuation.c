@@ -181,6 +181,7 @@ void IoContinuation_captureFrameStack_(IoContinuation *self,
                                         IoEvalFrame *frame,
                                         IoObject *locals) {
     IoState *state = IOSTATE;
+    // no barrier: IoContinuation_regray_ once filled, below
     DATA(self)->capturedFrame = copyFrameChain_(state, frame);
     DATA(self)->capturedLocals = locals;
     DATA(self)->invoked = 0;
@@ -329,6 +330,7 @@ IO_METHOD(IoContinuation, copy) {
         DATA(newCont)->capturedFrame =
             copyFrameChain_(state, DATA(self)->capturedFrame);
     }
+    // no barrier: IoContinuation_regray_ once filled, below
     DATA(newCont)->capturedLocals = DATA(self)->capturedLocals;
     DATA(newCont)->invoked = 0;
     IoContinuation_regray_(newCont);
@@ -972,10 +974,11 @@ IO_METHOD(IoContinuation, fromMap) {
 		childFrame = frame;
 	}
 
+	// no barrier: IoContinuation_regray_ once filled, below
 	DATA(self)->capturedFrame = childFrame;
 
 	if (childFrame) {
-		DATA(self)->capturedLocals = FRAME_DATA(childFrame)->locals;
+		DATA(self)->capturedLocals = FRAME_DATA(childFrame)->locals; // no barrier: regrayed below
 	}
 	IoContinuation_regray_(self);
 
