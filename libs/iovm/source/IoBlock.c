@@ -290,9 +290,7 @@ sender's scope. The body is evaluated via IoMessage_locals_performOn_
 — under the iterative evaluator this redirects into the frame state
 machine rather than recursing on the C stack. On return, if passStops
 is clear, the block's return/continue/break status propagates through
-state->returnValue/stopStatus. The IO_BLOCK_LOCALS_RECYCLING path
-manually frees the Call and blockLocals when neither got captured,
-reclaiming the common case immediately instead of waiting for GC.
+state->returnValue/stopStatus.
 */
 IoObject *IoBlock_activate(IoBlock *self, IoObject *target, IoObject *locals,
                            IoMessage *m, IoObject *slotContext) {
@@ -346,26 +344,6 @@ IoObject *IoBlock_activate(IoBlock *self, IoObject *target, IoObject *locals,
 
     IoState_stackRetain_(state, result);
 
-#ifdef IO_BLOCK_LOCALS_RECYCLING
-#ifndef STACK_POP_CALLBACK
-    if (!IoObject_isReferenced(blockLocals) &&
-        !IoObject_isReferenced(callObject)) {
-        CollectorMarker_remove((CollectorMarker *)blockLocals);
-        IoObject_free(blockLocals);
-
-        CollectorMarker_remove((CollectorMarker *)callObject);
-        IoObject_free(callObject);
-        // IoObject_freeIfUnreferenced(blockLocals);
-        // IoObject_freeIfUnreferenced(callObject);
-    } else
-#endif
-    {
-        // since the callObject doesn't IOREF its blockLocals pointer
-        if (IoObject_isReferenced(callObject)) {
-            IoObject_isReferenced_(blockLocals, 1);
-        }
-    }
-#endif
 
     return result;
 }

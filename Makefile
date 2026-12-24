@@ -70,7 +70,7 @@ DEPFLAGS    = -MMD -MP
 
 BASEKIT_SRCS := $(wildcard libs/basekit/source/*.c)
 GC_SRCS      := $(wildcard libs/garbagecollector/source/*.c)
-IOVM_SRCS    := $(filter-out %/IoState_iterative_fast.c, $(wildcard libs/iovm/source/*.c))
+IOVM_SRCS    := $(wildcard libs/iovm/source/*.c)
 PARSON_SRCS  := deps/parson/parson.c
 TOMMATH_SRCS := $(wildcard deps/libtommath/*.c)
 
@@ -86,7 +86,7 @@ IO_SOURCES  := $(wildcard libs/iovm/io/*.io)
 
 # --- Targets ---
 
-.PHONY: all test check check-sweep check-collector clean regenerate browser serve check-browser check-browser-node npm-package check-npm-package component check-component embed check-embed check-embed-python embed-bindings
+.PHONY: all test check check-sweep check-collector check-variants clean regenerate browser serve check-browser check-browser-node npm-package check-npm-package component check-component embed check-embed check-embed-python embed-bindings
 
 all: $(BINDIR)/io_static
 
@@ -100,6 +100,7 @@ check: $(BINDIR)/io_static $(BINDIR)/test_iterative_eval
 		status=$$?; if [ $$status -ne 1 ]; then \
 		echo "FAIL: an uncaught exception exited with $$status, not 1"; exit 1; fi
 	@$(MAKE) --no-print-directory check-collector
+	@$(MAKE) --no-print-directory check-variants
 	@wasmtime $(BINDIR)/io_static -e 'try(Exception raise("caught")); System exit(3)' >/dev/null 2>&1; \
 		status=$$?; if [ $$status -ne 3 ]; then \
 		echo "FAIL: System exit(3) exited with $$status"; exit 1; fi
@@ -152,6 +153,14 @@ check-collector: $(BINDIR)/io_static
 		grep '^Collector check' $(BUILD)/collector-check.txt | sort | uniq -c; exit 1; fi; \
 		if [ $$status -ne 0 ]; then tail -20 $(BUILD)/collector-check.txt; exit 1; fi; \
 		echo "collector check OK: nothing missed"
+
+# Builds that are switched off by default still have to compile:
+# non-incremental marking (to hunt a bug) and callcc. Syntax only.
+check-variants: $(VERSION_HEADER)
+	@for flag in COLLECTOR_USE_NONINCREMENTAL_MARK_SWEEP IO_CALLCC; do \
+		for f in $(BASEKIT_SRCS) $(GC_SRCS) $(IOVM_SRCS); do \
+		$(CC) $(CFLAGS) -D$$flag -fsyntax-only -Wno-everything $$f || exit 1; \
+		done; echo "variant compiles: $$flag"; done
 
 check-sweep: $(BINDIR)/io_static
 	@mkdir -p $(BUILD)/sweep/work

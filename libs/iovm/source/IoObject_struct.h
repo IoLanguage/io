@@ -140,13 +140,8 @@ struct IoObjectData {
 #define IoObject_localsEscaped_(self, v) IoObject_deref(self)->localsEscaped = v;
 #define IoObject_localsEscaped(self) (IoObject_deref(self)->localsEscaped)
 
-#ifdef IO_BLOCK_LOCALS_RECYCLING
-#define IoObject_isReferenced_(self, v) IoObject_deref(self)->isReferenced = v;
-#define IoObject_isReferenced(self) (IoObject_deref(self)->isReferenced)
-#else
 #define IoObject_isReferenced_(self, v)
 #define IoObject_isReferenced(self) 0
-#endif
 
 typedef IoObject *(IoMethodFunc)(IoObject *, IoObject *, IoObject *);
 

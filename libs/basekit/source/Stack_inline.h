@@ -80,10 +80,6 @@ IOINLINE void *Stack_pop(Stack *self) {
     void *top = *(self->top);
 
     if (self->items != self->top) {
-#ifdef STACK_POP_CALLBACK
-        if (self->popCallback)
-            self->popCallback(*(self->top));
-#endif
         self->top--;
     }
 
@@ -91,10 +87,6 @@ IOINLINE void *Stack_pop(Stack *self) {
 }
 
 IOINLINE void Stack_popMark(Stack *self) {
-#ifdef STACK_POP_CALLBACK
-    if (self->popCallback)
-        Stack_doUntilMark_(self, self->popCallback);
-#endif
 
     self->top = self->items + self->lastMark - 1;
 

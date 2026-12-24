@@ -121,11 +121,10 @@ IO_METHOD(IoCollector, marksPerAlloc) {
 
 IO_METHOD(IoCollector, setAllocatedStep) {
     /*doc Collector setAllocatedStep(aNumber)
-    Sets the allocatedStep (can have a fractional component,
-    but must be larger than 1). A collector sweep is forced when the
-    number of allocated objects exceeds the allocatedSweepLevel.
-    After a sweep, the allocatedSweepLevel is set to the allocated
-    object count times the allocatedStep. Returns self.
+    Sets the allocatedStep (can have a fractional component, but must be
+    larger than 1). It has no effect: the collector it tuned was
+    replaced. It is kept so that code which sets it still runs.
+    Returns self.
     */
 
     float n = IoMessage_locals_floatArgAt_(m, locals, 0);
@@ -145,7 +144,9 @@ IO_METHOD(IoCollector, allocatedStep) {
 
 IO_METHOD(IoCollector, timeUsed) {
     /*doc Collector timeUsed
-    Return the time used so far by the collector in seconds.
+    Returns the seconds the collector has spent collecting while its
+    time was being measured: while the Profiler runs, or after
+    setTimesPauses(true).
     */
 
     return IONUMBER(Collector_timeUsed(IOSTATE->collector));

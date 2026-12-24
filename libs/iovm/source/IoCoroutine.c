@@ -91,9 +91,6 @@ IoCoroutine *IoCoroutine_proto(void *state) {
     IoObject_tag_(self, IoCoroutine_newTag(state));
     IoObject_setDataPointer_(self, io_calloc(1, sizeof(IoCoroutineData)));
     DATA(self)->ioStack = Stack_new();
-#ifdef STACK_POP_CALLBACK
-    Stack_popCallback_(DATA(self)->ioStack, IoObject_freeIfUnreferenced);
-#endif
     IoState_registerProtoWithId_((IoState *)state, self, protoId);
 
     // Main coroutine: frameStack is NULL (its frames live in state->currentFrame)
@@ -149,9 +146,6 @@ IoCoroutine *IoCoroutine_rawClone(IoCoroutine *proto) {
     IoObject *self = IoObject_rawClonePrimitive(proto);
     IoObject_setDataPointer_(self, io_calloc(1, sizeof(IoCoroutineData)));
     DATA(self)->ioStack = Stack_new();
-#ifdef STACK_POP_CALLBACK
-    Stack_popCallback_(DATA(self)->ioStack, IoObject_freeIfUnreferenced);
-#endif
     DATA(self)->frameStack = NULL;
     DATA(self)->stopStatus = MESSAGE_STOP_STATUS_NORMAL;
     DATA(self)->returnValue = NULL;

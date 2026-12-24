@@ -215,13 +215,6 @@ IOINLINE void IoObject_freeIfUnreferenced(IoObject *self) {
 }
 
 IOINLINE IoObject *IoObject_addingRef_(IoObject *self, IoObject *ref) {
-#ifdef IO_BLOCK_LOCALS_RECYCLING
-    // printf("IoObject_addingRef_\n");
-    if (IoObject_isLocals(self)) {
-        // printf("IoObject_isReferenced_\n");
-        IoObject_isReferenced_(ref, 1);
-    }
-#endif
 
     // A block's locals object is recycled when its frame returns (see the
     // RETURN handler in IoState_iterative.c). Once a reference to one is
@@ -273,21 +266,10 @@ IOINLINE void IoObject_inlineSetSlot_to_(IoObject *self, IoSymbol *slotName,
                                          IoObject *value) {
     IoObject_createSlotsIfNeeded(self);
 
-#ifdef COLLECTOR_USE_REFCOUNT
-    IoObject *oldValue = (IoObject *)PHash_at_(IoObject_slots(self), slotName);
-#endif
 
     IoObject_slots_at_put_(self, IoObject_slots(self), IOREF(self, slotName),
                            IOREF(self, value));
 
-#ifdef COLLECTOR_USE_REFCOUNT
-    if (oldValue && oldValue != value) {
-        Collector_value_removingRefTo_(IOCOLLECTOR, oldValue);
-        // Don't drain here — the caller may still be using 'self' and
-        // draining could free objects unsafely. The for-loop fast paths
-        // drain explicitly where it's safe.
-    }
-#endif
 
     IoObject_isDirty_(self, 1);
 }

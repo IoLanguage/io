@@ -149,12 +149,6 @@ void IoState_new_atAddress(void *address) {
     IoState_pushCollectorPause(self);
 
     Collector_setMarkFunc_(self->collector, (CollectorMarkFunc *)IoObject_mark);
-#ifdef COLLECTOR_USE_REFCOUNT
-    // IoObject_willFree does nothing in other builds, and the collector
-    // would walk every object it frees to call it.
-    Collector_setWillFreeFunc_(self->collector,
-                               (CollectorWillFreeFunc *)IoObject_willFree);
-#endif
     Collector_setFreeFunc_(self->collector, (CollectorFreeFunc *)IoObject_free);
     Collector_setRescanFunc_(self->collector, IoState_collectorRescan_, self);
     Collector_setMissedFunc_(self->collector, IoState_collectorMissed_);

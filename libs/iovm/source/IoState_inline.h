@@ -134,9 +134,6 @@ IOINLINE void IoState_popRetainPool_(void *self, uintptr_t mark) {
 
 IOINLINE void IoState_popRetainPoolExceptFor_(void *state, void *obj) {
     IoState *self = (IoState *)state;
-#ifdef STACK_POP_CALLBACK
-    IoObject_isReferenced_(((IoObject *)obj), 1);
-#endif
     IoState_popRetainPool(self);
     IoState_stackRetain_(self, (IoObject *)obj);
 }

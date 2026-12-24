@@ -16,7 +16,6 @@ extern "C" {
     COLLECTMARKER_FOREACH(self->grays, v, code;);                              \
     COLLECTMARKER_FOREACH(self->blacks, v, code;);
 
-#define COLLECTOR_RECYCLE_FREED 1
 // The collector is incremental: it marks a little at a time as the
 // program allocates, so no single pause has to mark everything alive.
 // Define this to go back to marking everything at once, for instance
@@ -51,15 +50,13 @@ typedef struct {
     float queuedMarks;
 
     size_t allocated;
-    size_t allocatedSweepLevel;
     float allocatedStep;
 
     CollectorMarkFunc *markFunc;
     CollectorWillFreeFunc *willFreeFunc;
     CollectorFreeFunc *freeFunc;
 
-    long clocksUsed;
-    // Seconds spent in Collector_collect while timeCollections was set.
+    // Seconds spent collecting while timeCollections or timePauses was set.
     // The Io Profiler sets it, to report collection apart from the code
     // that happened to be allocating when one ran.
     int timeCollections;
@@ -101,12 +98,6 @@ typedef struct {
     int timePauses;
     double longestPause;
 
-#ifdef COLLECTOR_USE_REFCOUNT
-    CollectorMarker **rcFreeList;
-    size_t rcFreeCount;
-    size_t rcFreeCapacity;
-    int inSweep;
-#endif
 } Collector;
 
 COLLECTOR_API Collector *Collector_new(void);
@@ -175,9 +166,7 @@ COLLECTOR_API void Collector_addValue_(Collector *self, void *v);
 // collection
 
 COLLECTOR_API void Collector_initPhase(Collector *self);
-COLLECTOR_API size_t Collector_sweep(Collector *self);
 COLLECTOR_API size_t Collector_sweepPhase(Collector *self);
-COLLECTOR_API void Collector_markPhase(Collector *self);
 
 COLLECTOR_API size_t Collector_collect(Collector *self);
 COLLECTOR_API size_t Collector_freeAllValues(Collector *self);
@@ -208,10 +197,6 @@ COLLECTOR_API double Collector_timeUsed(Collector *self);
 COLLECTOR_API void Collector_setTimesCollections_(Collector *self, int b);
 COLLECTOR_API double Collector_collectSeconds(Collector *self);
 
-#ifdef COLLECTOR_USE_REFCOUNT
-COLLECTOR_API void Collector_rcEnqueue_(Collector *self, CollectorMarker *m);
-COLLECTOR_API void Collector_rcDrainFreeList_(Collector *self);
-#endif
 
 #include "Collector_inline.h"
 

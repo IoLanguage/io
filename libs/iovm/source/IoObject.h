@@ -33,13 +33,6 @@ extern "C" {
 // block's locals and Call, continuation copies), regrayed once filled.
 #define IOSET(holder, field, value)                                            \
     ((field) = (void *)IOREF((holder), (value)))
-//#define IOALLOCREF(value) IoObject_isReferenced_(value, 1)
-
-#ifdef COLLECTOR_USE_REFCOUNT
-#define IOUNREF(value) Collector_value_removingRefTo_(IOCOLLECTOR, (void *)(value))
-#else
-#define IOUNREF(value)
-#endif
 
 #define IOOBJECT_ISTYPE(self, typeName)                                        \
     IoObject_hasCloneFunc_(self, (IoTagCloneFunc *)Io##typeName##_rawClone)
@@ -71,7 +64,6 @@ IOVM_API void IoObject_addTaglessMethodTable_(IoObject *self,
                                               IoMethodTable *methodTable);
 
 IOVM_API void IoObject_dealloc(IoObject *self);
-IOVM_API void IoObject_willFree(IoObject *self);
 IOVM_API void IoObject_free(IoObject *self);
 
 // inheritance

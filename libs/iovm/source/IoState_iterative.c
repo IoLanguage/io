@@ -2046,10 +2046,6 @@ IoObject *IoState_evalLoop_(IoState *state) {
                 if (fd->controlFlow.forInfo.counterName) {
                 int numRetains = Stack_count(state->currentIoStack);
                 IoObject *num = IoState_numberWithDouble_(state, i);
-#ifdef COLLECTOR_USE_REFCOUNT
-                // Opt-in to RC tracking for for-loop counter Numbers
-                ((CollectorMarker *)num)->refCount = 1;
-#endif
                 IoObject_setSlot_to_(fd->locals,
                     fd->controlFlow.forInfo.counterName, num);
                 // Counter is now reachable via PHash slot; drop its retain
@@ -2080,26 +2076,14 @@ IoObject *IoState_evalLoop_(IoState *state) {
                             fd->controlFlow.forInfo.currentValue += loopIncr;
                             continue;
                         }
-#ifdef COLLECTOR_USE_REFCOUNT
-                        IoObject *oldCtr1 = (IoObject *)PHash_at_(localSlots, ctrName);
-#endif
                         {
                         int ctrRetains1 = Stack_count(state->currentIoStack);
                         IoObject *newCtr1 = IoState_numberWithDouble_(state, li);
-#ifdef COLLECTOR_USE_REFCOUNT
-                        ((CollectorMarker *)newCtr1)->refCount = 1;
-#endif
                         IoObject_slots_at_put_(fd->locals, localSlots, ctrName, newCtr1);
                         // Counter is in PHash slot; drop its retain to
                         // prevent unbounded ioStack growth
                         IoState_dropNumberRetain_(state, newCtr1, ctrRetains1);
                         }
-#ifdef COLLECTOR_USE_REFCOUNT
-                        if (oldCtr1) {
-                            Collector_value_removingRefTo_(state->collector, oldCtr1);
-                            Collector_rcDrainFreeList_(state->collector);
-                        }
-#endif
                         fd->controlFlow.forInfo.currentValue += loopIncr;
                     }
                     fd->result = cachedBody;
@@ -2185,24 +2169,12 @@ IoObject *IoState_evalLoop_(IoState *state) {
                         fd->controlFlow.forInfo.currentValue += incr;
                         continue;
                     }
-#ifdef COLLECTOR_USE_REFCOUNT
-                    IoObject *oldCtr2 = (IoObject *)PHash_at_(localSlots, counterName);
-#endif
                     {
                     int ctrRetains2 = Stack_count(state->currentIoStack);
                     IoObject *newCtr2 = IoState_numberWithDouble_(state, i);
-#ifdef COLLECTOR_USE_REFCOUNT
-                    ((CollectorMarker *)newCtr2)->refCount = 1;
-#endif
                     IoObject_slots_at_put_(fd->locals, localSlots, counterName, newCtr2);
                     IoState_dropNumberRetain_(state, newCtr2, ctrRetains2);
                     }
-#ifdef COLLECTOR_USE_REFCOUNT
-                    if (oldCtr2) {
-                        Collector_value_removingRefTo_(state->collector, oldCtr2);
-                        Collector_rcDrainFreeList_(state->collector);
-                    }
-#endif
                     FOR_LEAVE_IF_HOST_POLL_DUE();
                     fd->controlFlow.forInfo.currentValue += incr;
                 }
@@ -2229,21 +2201,10 @@ IoObject *IoState_evalLoop_(IoState *state) {
             if (fd->controlFlow.forInfo.counterName) {
             int numRetains = Stack_count(state->currentIoStack);
             IoObject *num = IoState_numberWithDouble_(state, i);
-#ifdef COLLECTOR_USE_REFCOUNT
-            ((CollectorMarker *)num)->refCount = 1;
-            IoObject *oldCtr3 = (IoObject *)PHash_at_(IoObject_slots(fd->locals),
-                fd->controlFlow.forInfo.counterName);
-#endif
             IoObject_slots_at_put_(fd->locals, IoObject_slots(fd->locals),
                 fd->controlFlow.forInfo.counterName, num);
             // Counter is now reachable via PHash slot; drop its retain
             IoState_dropNumberRetain_(state, num, numRetains);
-#ifdef COLLECTOR_USE_REFCOUNT
-            if (oldCtr3) {
-                Collector_value_removingRefTo_(state->collector, oldCtr3);
-                Collector_rcDrainFreeList_(state->collector);
-            }
-#endif
             }
 
             // Push body frame for next iteration
