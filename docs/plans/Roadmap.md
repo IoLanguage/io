@@ -1202,11 +1202,26 @@ Housekeeping:
     token leak on each parse error and a Number-data leak on each VM
     freed (each `Sandbox`). `IoTag.h` says what a type's clone, mark and
     free functions may do.
-  - **Not done yet:** merging the two block activation paths, splitting
-    `IoState_iterative.c`, and one pool mechanism for block locals,
-    Call objects and perhaps frames. They waited for the work on what a
-    call recycles, which changed the same code; it is merged into this
-    work now (2026-12-24), so they are next.
+  - **Block activation, the eval loop's file, and the pools**
+    (2026-12-24, "Please continue with the cleanup work", Steve). They
+    had waited for the work on what a call recycles, which changed the
+    same code.
+    - Every block activation (a call from the eval loop, a tail call, a
+      block activated from C, callcc) makes its locals and Call in
+      `IoState_activationLocals_` and binds arguments in
+      `IoState_bindBlockArgs_`; there were four copies.
+    - The frame states of if, while, loop, for, foreach and sorting are
+      in `IoState_controlFlow.c`, one function per primitive.
+      `IoState_iterative.c` goes from 3,136 to 2,290 lines. Called,
+      those functions made while 10% slower, so link-time optimisation
+      inlines them (`always_inline`); loops are within about 1% of
+      before.
+    - Frames, block locals and Calls share one kind of pool,
+      `IoObjectPool`.
+    - The `isReferenced` flag, which nothing read, is gone.
+    - The eval loop itself is still one function of about 1,250 lines.
+      Splitting the message states (send, look up, activate, return)
+      would cost more: they are the hot path, and share its locals.
   - **Object recycling stays removed**, and so do `System
     maxRecycledObjects`, `setMaxRecycledObjects` and
     `recycledObjectCount`, which did nothing once it went ("Ok, let's
