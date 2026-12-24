@@ -2957,9 +2957,6 @@ static void IoState_activateBlock_(IoState *state, IoEvalFrame *callerFrame) {
                  }
                  IoObject_setSlot_to_(blockLocals, name, arg););
 
-    // Mark these as unreferenced for potential recycling
-    IoObject_isReferenced_(blockLocals, 0);
-    IoObject_isReferenced_(callObject, 0);
 
     // Push new frame for block body evaluation
     IoEvalFrame *blockFrame = IoState_pushFrame_(state);
@@ -3088,8 +3085,6 @@ static void IoState_activateBlockTCO_(IoState *state, IoEvalFrame *blockFrame) {
                  }
                  IoObject_setSlot_to_(blockLocals, name, arg););
 
-    IoObject_isReferenced_(blockLocals, 0);
-    IoObject_isReferenced_(callObject, 0);
 
     // REUSE the current frame: replace context with the tail-called block
     blockFd->message = blockData->message;

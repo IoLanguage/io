@@ -323,8 +323,6 @@ IoObject *IoBlock_activate(IoBlock *self, IoObject *target, IoObject *locals,
     // Filled without the write barrier, after IoCall_with allocated
     Collector_regrayIfMarking_(state->collector, blockLocals);
 
-    IoObject_isReferenced_(blockLocals, 0);
-    IoObject_isReferenced_(callObject, 0);
 
     LIST_FOREACH(argNames, i, name,
                  IoObject *arg =

@@ -1069,8 +1069,6 @@ IO_METHOD(IoObject, callcc) {
     Collector_regrayIfMarking_(state->collector, blockLocals);
     Collector_regrayIfMarking_(state->collector, callObject);
 
-    IoObject_isReferenced_(blockLocals, 0);
-    IoObject_isReferenced_(callObject, 0);
 
     // Set state BEFORE capturing so restored frame is in correct state
     fd->state = FRAME_STATE_CALLCC_EVAL_BLOCK;
