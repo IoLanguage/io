@@ -306,9 +306,14 @@ void Level_finish(Level *self) {
                 IoMessage_rawNext(arg) == NULL) {
                 List_copy_(IoMessage_rawArgList(self->message),
                            IoMessage_rawArgList(arg));
-                List_removeAll(IoMessage_rawArgList(arg));
-                // The arguments are now held only through self->message,
-                // which incremental marking may have traversed already
+                // arg keeps its list too. When the source has doubled
+                // parentheses, as in 3 * ((1 + 2)), arg is still waiting on
+                // IoMessage_opShuffle's worklist, and what is inside it is
+                // shuffled when its turn comes. Shuffling works in place,
+                // so self->message sees the result.
+                //
+                // Incremental marking may have traversed self->message
+                // already
                 Collector_regrayIfMarking_(
                     ((IoState *)IoObject_tag(self->message)->state)->collector,
                     self->message);
