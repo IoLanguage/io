@@ -1162,6 +1162,26 @@ Housekeeping:
 
 ### Recently done
 
+- **Random programs with known results found three evaluator bugs**
+  (not yet released; 2026-12-24, part of the plan Steve approved that
+  day). A generator writes Io programs and works out what each should
+  print from a small model of Io, so wrong answers show as well as
+  crashes. It is not in the repo yet. Fixed:
+  - **Doubled parentheses.** `3 * ((1 + 2))` and `if(((1 == 2)), 5, 6)`
+    raised an error: the operator inside was called with no argument. The
+    fault dates from the first commit (2007). Tests:
+    `OperatorTableTest.io`.
+  - **`perform` ran its arguments twice**, so their side effects
+    happened twice, and it ran ones the method never asked for. This came
+    with the stackless evaluator. Tests: `RunsOnceTest.io`.
+  - **`perform` of a missing slot lost its arguments**, so `forward` saw
+    none.
+
+  Also changed: `aBlock call(a, b)` evaluates only the arguments the
+  block names, as a method does and as the recursive VM did. The
+  stackless evaluator had evaluated all of them, and one again when the
+  block asked for it with `call evalArgAt`. (Steve agreed, 2026-12-24.)
+
 - **More arguments than a method names no longer overwrite memory**
   (not yet released; found 2026-12-24 while reading the activation code,
   fixed at Steve's "Yes, please"). Arguments are evaluated into a buffer

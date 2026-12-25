@@ -1134,15 +1134,16 @@ IO_METHOD(IoObject, protoPerform) {
         IoMessage *newMessage = IoMessage_newWithName_label_(
             IOSTATE, slotName, IoMessage_rawLabel(m));
         IoMessage_rawSetLineNumber_(newMessage, IoMessage_rawLineNumber(m));
+        int i;
+        List *args = IoMessage_rawArgList(m);
+
+        // Before looking at v, so that forward sees the arguments too
+        for (i = 1; i < List_size(args); i++) {
+            IoMessage_addArg_(newMessage,
+                              IoMessage_deepCopyOf_(List_at_(args, i)));
+        }
+
         if (v) {
-            int i;
-            List *args = IoMessage_rawArgList(m);
-
-            for (i = 1; i < List_size(args); i++) {
-                IoMessage_addArg_(newMessage,
-                                  IoMessage_deepCopyOf_(List_at_(args, i)));
-            }
-
             if (IoState_evalInFrame_(IOSTATE, m, newMessage, self, locals, NULL)) {
                 return IONIL(self);
             }

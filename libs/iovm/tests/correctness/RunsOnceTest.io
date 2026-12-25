@@ -166,4 +166,49 @@ RunsOnceTest := UnitTest clone do(
 			)
 		)
 	)
+
+	// The arguments of perform ran twice: once before perform was called,
+	// as for any primitive, and once more in the method it calls.
+	testArgumentsOfPerform := method(
+		p := Probe clone
+		o := Object clone do(
+			one := method(a, a)
+			none := method(5)
+			second := method(a, call evalArgAt(1))
+			name := method(a, call argAt(1) name)
+		)
+		assertEquals(1, o perform("one", p hitValue(1)))
+		assertEquals(list(1), p hits)
+
+		// one that isn't named is left alone, as in o one(1, 2)
+		p setHits(list())
+		assertEquals(1, o perform("one", p hitValue(1), p hitValue(2)))
+		assertEquals(list(1), p hits)
+
+		p setHits(list())
+		assertEquals(5, o perform("none", p hitValue(1)))
+		assertEquals(list(), p hits)
+
+		p setHits(list())
+		assertEquals(2, o perform("second", p hitValue(1), p hitValue(2)))
+		assertEquals(list(1, 2), p hits)
+
+		assertEquals("foo", o perform("name", 1, foo bar))
+
+		// the slot name is an argument too, and runs once
+		p setHits(list())
+		assertEquals(7, o perform(p hitValue("one"), 7))
+		assertEquals(list("one"), p hits)
+
+		// a primitive
+		p setHits(list())
+		assertEquals(3, 1 perform("+", p hitValue(2)))
+		assertEquals(list(2), p hits)
+	)
+
+	testArgumentsOfPerformReachForward := method(
+		o := Object clone do(forward := method(list(call message name, call evalArgs)))
+		assertEquals(list("zork", list(1, 2)), o perform("zork", 1, 2))
+		assertEquals(list("zork", list(1, 2)), o performWithArgList("zork", list(1, 2)))
+	)
 )

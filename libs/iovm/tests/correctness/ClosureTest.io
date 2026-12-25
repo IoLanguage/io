@@ -55,13 +55,21 @@ ClosureTest := UnitTest clone do(
 		assertEquals(42, c result)
 	)
 
-	testBlockCallEvaluatesAllArguments := method(
-		// `aBlock call` evaluates every argument first, as any primitive does
+	testBlockCallEvaluatesOnlyNamedArguments := method(
+		// as a method does; the others stay messages for `call evalArgAt`
 		seen := list
 		note := method(v, seen append(v); v)
 		b := block(a, a)
 		assertEquals(1, b call(note(1), note(2)))
+		assertEquals(list(1), seen)
+
+		seen = list
+		assertEquals(2, block(a, call evalArgAt(1)) call(note(1), note(2)))
 		assertEquals(list(1, 2), seen)
+
+		seen = list
+		assertEquals(5, block(5) call(note(1)))
+		assertEquals(list, seen)
 	)
 
 	testDeepRecursionThroughCall := method(

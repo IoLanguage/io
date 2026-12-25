@@ -59,4 +59,28 @@ OperatorTableTest := UnitTest clone do(
 		m := "x := 2 + 3 * 4; y := x - 1" asMessage
 		assertEquals(m asString, "setSlot(\"x\", 2 +(3 *(4))) ;\nsetSlot(\"y\", x -(1))")
 	)
+
+	// Removing a redundant pair of parentheses used to empty them before
+	// the operators inside had been given their arguments, so ((1 + 2))
+	// called + with no argument.
+	testDoubledParentheses := method(
+		assertEquals(3, ((1 + 2)))
+		assertEquals(3, (((1 + 2))))
+		assertEquals(9, 3 * ((1 + 2)))
+		assertEquals(0, 3 -((1 + 2)))
+		assertEquals(4, ((1 + 2)) + 1)
+		assertEquals(-3, 2 - ((((1 + 2 * ((3 - 1)))))))
+		assertEquals(6, if(((1 == 2)), 5, 6))
+		assertEquals(list(3, 12), list(((1 + 2)), ((3 * 4))))
+		r := method(return ((1 - 2)))
+		assertEquals(-1, r)
+		a := ((b := 4 + 1))
+		assertEquals(list(5, 5), list(a, b))
+		assertEquals(3, ((1; 1 + 2)))
+	)
+
+	testDoubledParenthesesInAParsedMessage := method(
+		assertEquals("3 *(1 +(2))", "3 * ((1 + 2))" asMessage asString)
+		assertEquals("f((1 +(2)))", "f(((1 + 2)))" asMessage asString)
+	)
 )
