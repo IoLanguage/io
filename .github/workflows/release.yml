@@ -172,6 +172,12 @@ jobs:
           set -euo pipefail
           LOG_LIMIT=40   # keep the body readable; the compare link has the rest
           PREV="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
+          # List only commits that change what is released. Plans, site pages,
+          # benchmark records and tests on their own are left to the compare
+          # link.
+          SHIPPED=(libs browser embed tools/source deps Makefile
+                   ':(exclude)libs/iovm/tests' ':(exclude,glob)**/*.md'
+                   ':(exclude)browser/test*' ':(exclude)embed/test')
 
           {
             echo "Io ${TAG} — WebAssembly build artifacts."
@@ -205,10 +211,10 @@ jobs:
             # `git describe` walks ancestry, so PREV is the nearest tag
             # reachable from this one — it can skip tags made on side branches.
             if [ -n "$PREV" ]; then
-              TOTAL="$(git log --no-merges --oneline "${PREV}..${TAG}" | wc -l | tr -d ' ')"
+              TOTAL="$(git log --no-merges --oneline "${PREV}..${TAG}" -- "${SHIPPED[@]}" | wc -l | tr -d ' ')"
               echo "## Changes since \`${PREV}\`"
               echo
-              git log --no-merges --pretty=format:'- %s (%h)' -n "$LOG_LIMIT" "${PREV}..${TAG}"
+              git log --no-merges --pretty=format:'- %s (%h)' -n "$LOG_LIMIT" "${PREV}..${TAG}" -- "${SHIPPED[@]}"
               echo
               if [ "$TOTAL" -gt "$LOG_LIMIT" ]; then
                 echo
@@ -219,7 +225,7 @@ jobs:
             else
               echo "## Changes"
               echo
-              git log --no-merges --pretty=format:'- %s (%h)' -n "$LOG_LIMIT" "${TAG}"
+              git log --no-merges --pretty=format:'- %s (%h)' -n "$LOG_LIMIT" "${TAG}" -- "${SHIPPED[@]}"
               echo
             fi
             echo
