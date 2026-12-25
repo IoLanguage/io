@@ -90,6 +90,7 @@ The plans are in three levels:
   - `wasm/Bridge.md`, `wasm/JS_Module_Refactor.md` — the Io/JS bridge and the JS module
   - `stackless/Eval_Loop_Design.md`, `stackless/Continuations.md` — the eval loop and continuations
   - `wasm/subplans/Component.md` — Io as a component other languages can call (`embed/`): what is built, what is deferred
+  - `wasm/subplans/Compilation.md` — compiling Io to WebAssembly at run time: notes for later, and which WASM features would help
   - `WASI_ASYNC_PLAN.md` — WASI 0.3 (blocked on the toolchain)
 
 Each level takes its direction from the levels above it. When writing or updating a plan, read every level above it first, from the top down:
