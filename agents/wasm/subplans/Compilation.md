@@ -142,6 +142,29 @@ All figures are the projects' own and were not reproduced here.
 - **.NET** has a run-time WebAssembly compiler in its browser build, and is replacing it with an interpreter plus code compiled ahead of time. **CPython** is removing its native JIT, with upkeep among the reasons. The lasting cost is maintenance.
 - **[weval](https://github.com/bytecodealliance/weval)** takes another way: it specialises an interpreter for known code ahead of time, giving about 2 times on Lua and JavaScript interpreters. It needs no run-time compiler, so it would work under `wasmtime`, but only for code known at build time, such as Io's standard library. It would probably need the eval loop reshaped.
 
+## Optimizers that use an LLM
+
+To consider when this work starts (Steve, 2026-12-24). An LLM rewrites a hot function, and the rewrite is kept only if it is checked and measures faster. All figures are the authors' own.
+
+- **[Tacit Research, "Optimizing beyond the compiler"](https://tacitresearch.com/blog/proved-faster-machine-code/)** ([post on X](https://x.com/nathanrs/status/2128944454195351967)), December 2026. An agent rewrites Arm64 machine code and proves in Lean that it matches the original. Programs ran 1.33 times as fast on average: unzip 1.61, ICU 1.28, libsignal 1.13. The proofs cover memory and loops. Limits: one function at a time, every call kept in the same order, no jump tables. It doesn't state the cost or whether the code is public.
+- **[oqed](https://github.com/IgnacioSearles/oqed)**, public code. Finds a C program's hot functions and replaces them with x86-64 assembly. Gains of 5 to 27% over `clang -O3` on four real projects, none on two. It proves with Z3, not Lean, and not for code that touches memory. It reports that large functions mostly fail.
+- **NoCompiler**, by Koukyosyumei: agents optimize compiled binaries, with equivalence proved in Lean 4. Known only from a description Steve passed on; no link found yet.
+
+Read only as abstracts or search summaries:
+
+- [SuperCoder](https://arxiv.org/abs/2505.11480): a model trained to improve `gcc -O3` assembly, 1.46 times faster on average. Checked by tests only, and about 5% of its output failed them.
+- [Agentic Verified Optimization of Real-World Software](https://arxiv.org/abs/2610.30188): faster replacements for functions written in Lean, with proofs.
+- [Verified Learning for Compiler Optimization](https://arxiv.org/abs/2609.27214): a model proposes LLVM rewrites and Alive2 checks them.
+- [Verifying Compiler-Emitted WebAssembly in Lean](https://neurips.cc/virtual/2026/loc/atlanta/171445): not an optimizer, but proofs about compiled WebAssembly are what Io would need, since that is what it ships.
+
+Claude's view of how they could serve Io, not agreed:
+
+- **The original code is the specification.** Proving that a rewrite matches it needs no separate definition of what the code should do.
+- **Small hot functions first**, such as slot lookup. The eval loop is a poor target: very large, and full of jumps and calls.
+- **Rewrite the C rather than machine code.** Browsers compile our WebAssembly themselves, so instruction-level tuning may be lost, and people can still read C. Start by comparing old and new on random inputs, and add proofs if the gain is worth keeping.
+- **Templates for primitives** (see "Inlining and the primitives") have two definitions that must agree. A proof that a template and its guard match the interpreter would settle that.
+- It speeds up the work that is left, so it comes after measuring and after the changes that remove work. It is for building the VM, not for use while a program runs.
+
 ## When to look again
 
 - `func.new` reaches phase 3, or appears in a browser or wasmtime, even behind a flag.
