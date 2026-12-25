@@ -7400,9 +7400,9 @@ Notable changes in Io over the past twelve months.
 
 Io uses date-based versioning. This page collects the notable changes of the last twelve months — a period in which the VM was rewritten around a stackless evaluator and re-targeted from native binaries to WebAssembly. Entries marked *tagged* correspond to release tags in the [repository](https://github.com/IoLanguage/io); the rest are development milestones on the road between them. For the longer arc, see the [Timeline](../Timeline/index.html).
 
-## Unreleased
+## 2026.12.24 — Wrong answers and memory faults fixed; a collector that hardly pauses
 
-*On `master`, not yet tagged.*
+*Tagged `2026.12.24`.* Upgrading is recommended: earlier releases can give wrong answers, or overwrite memory, in ordinary code (the first items below). The garbage collector now works a little at a time and does far less work when a lot is alive, and method calls, sorts and waits cost less. **Three things may affect existing code:** a block, and a method called with `perform`, no longer have arguments evaluated that they do not name; a sort now writes the list once, at the end; and three `System` methods that did nothing are gone. The evaluator’s control flow and object reuse were reorganised in this release, so report anything odd.
 
 - **Doubled parentheses work** — `3 * ((1 + 2))` and `if(((1 == 2)), 5, 6)` raised an error, because the operator inside was called without its argument.
 - **`perform` evaluates its arguments once** — it evaluated them twice, so their side effects happened twice. As with an ordinary message, arguments the method does not name are now left unevaluated. When the slot does not exist, `forward` now sees the arguments.

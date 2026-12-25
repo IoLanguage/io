@@ -40,16 +40,12 @@ turned out.
 
 ### Recommended next
 
-Updated 2026-12-24. Everything on master is released as `2026.12.15`,
-except the sort whose block can wait, the first pass over what waits
-cost, the profiler, the work on what a call recycles, the collector's
-pacing and its incremental marking, and the cleanup of the C code (see
-"Recently done").
+Updated 2026-12-24. Everything on master is released as `2026.12.24`.
 Open issues: #441 (terminal half only: WASI has no signals)
 and #353 (no memory limit for a Sandbox).
 
-The item queued below is built and released, apart from the sorts
-(built since, not yet released) and `io.asyncEval`. The five items listed here on
+The item queued below is built and released, apart from
+`io.asyncEval`. The five items listed here on
 2026-11-23 are done (see "Recently done").
 
 Queued (designed with Steve from 2026-12-09 to 2026-12-12; building
@@ -1179,7 +1175,7 @@ Housekeeping:
 ### Recently done
 
 - **Random programs with known results found three evaluator bugs**
-  (not yet released; 2026-12-24, part of the plan Steve approved that
+  (released `2026.12.24`; 2026-12-24, part of the plan Steve approved that
   day). A generator writes Io programs and works out what each should
   print from a small model of Io, so wrong answers show as well as
   crashes. It is not in the repo yet. Fixed:
@@ -1199,7 +1195,7 @@ Housekeeping:
   block asked for it with `call evalArgAt`. (Steve agreed, 2026-12-24.)
 
 - **More arguments than a method names no longer overwrite memory**
-  (not yet released; found 2026-12-24 while reading the activation code,
+  (released `2026.12.24`; found 2026-12-24 while reading the activation code,
   fixed at Steve's "Yes, please"). Arguments are evaluated into a buffer
   sized by the method's named arguments, and the eval loop filled and
   cleared it by the number passed. With `m := method(a, a)`,
@@ -1209,7 +1205,7 @@ Housekeeping:
   `2026.12.15` has it. Tests: `ExtraArgsTest.io` (7), five of which fail
   without the fix.
 
-- **A cleanup of the C code** (not yet released; 2026-12-23). Asked
+- **A cleanup of the C code** (released `2026.12.24`; 2026-12-23). Asked
   what Claude thought of the C code's quality, then: "Yes, let's go with
   your cleanup recommendations. Also, I'm not sure if all the if-defs
   are still needed for multi-platform support." (Steve). Each step
@@ -1293,7 +1289,7 @@ Housekeeping:
     deployed builds: invoking a continuation from inside C code that
     called Io (a nested eval loop) leaves that C code's frames behind.
 
-- **The collector is incremental again** (not yet released;
+- **The collector is incremental again** (released `2026.12.24`;
   2026-12-23). Steve, on why this matters: "I wanted Io to be usable
   for user interfaces, and that's a situation where any pause would be
   frustrating." Direction.md has it as goal 13. Io's collector was
@@ -1355,7 +1351,7 @@ Housekeeping:
     at present many write `DATA(self)->field` directly, which is why
     missed stores have to be found by audit.
 
-- **The collector paces itself by what is alive** (not yet released;
+- **The collector paces itself by what is alive** (released `2026.12.24`;
   2026-12-23). Measuring why a long tail recursion was slow showed the
   time going to the collector, not the language, and Steve asked for a
   look at how it could do better ("Okay, would you like to investigate
@@ -1409,7 +1405,7 @@ Housekeeping:
     what the extra pointer and the second allocation cost before
     proposing it.
 
-- **Calls recycle what they should** (not yet released; 2026-12-16). It began as two small speed fixes.
+- **Calls recycle what they should** (released `2026.12.24`; 2026-12-16). It began as two small speed fixes.
   Discussion #587 proposes one contiguous block per coroutine for
   activation records, and asks first how often a method's locals
   escape. Measuring that (1% over the correctness suite) and Steve's
@@ -1482,7 +1478,7 @@ Housekeeping:
     points, but a growth costs 0.07 µs against 0.4 µs for the evaluator
     to run one slot assignment, so it is not worth adding now.
 
-- **A profiler that works** (not yet released; 2026-12-15). The first
+- **A profiler that works** (released `2026.12.24`; 2026-12-15). The first
   of the four things listed under "Waits and actor sends cost less"
   below. Steve, 2026-12-15, to building it first: "2 sounds great.
   Let's do it." The `Profiler` object was there and recorded nothing:
@@ -1523,7 +1519,7 @@ Housekeeping:
     costs two clock readings a call); a line-by-line view, which is
     what found most of the savings below.
 
-- **Waits and actor sends cost less** (not yet released; 2026-12-15).
+- **Waits and actor sends cost less** (released `2026.12.24`; 2026-12-15).
   The `2026.12.15` work made them dearer, and the release notes said
   nothing had been done to win it back. Steve, 2026-12-15, agreed to
   Claude looking at it next. A first pass, with no change to what any
@@ -1563,7 +1559,7 @@ Housekeeping:
     - A profiler that works under the stackless evaluator (built the
       same day: the entry above).
 
-- **The comparison block of a sort can wait** (not yet released;
+- **The comparison block of a sort can wait** (released `2026.12.24`;
   2026-12-15). The last of the three requests from the bridge's first
   user (their 3.1), and the last common place where Io code could not
   wait, which Direction says any method can ("Concurrency without
