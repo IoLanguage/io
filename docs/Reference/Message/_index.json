@@ -40,13 +40,13 @@
                 {"name": "nextIgnoreEndOfLines", "description": "Returns the next message in the message chain which is not an\n    EndOfLine or nil if there is no next message."},
                 {"name": "previous", "description": "Returns the previous message in the message chain or Nil if there is no\n    previous message."},
                 {"name": "removeCachedResult", "description": "Removes the cached result of the Message."},
-                {"name": "setArguments", "signature": "(aListOfMessages)", "description": "Sets the arguments of the receiver to deep copies of\n    those contained in aListOfMessages.  Returns self."},
+                {"name": "setArguments", "signature": "(aListOfMessages)", "description": "Sets the arguments of the receiver to the messages in\n    aListOfMessages (not copies of them). Returns self."},
                 {"name": "setCachedResult", "signature": "(anObject)", "description": "Sets the cached result of the message. Returns self."},
                 {"name": "setCharacterNumber", "signature": "(aNumber)", "description": "Sets the character number of the message. Returns self."},
                 {"name": "setLabel", "signature": "(aString)", "description": "Sets the label of the message and its children. Returns self."},
                 {"name": "setLineNumber", "signature": "(aNumber)", "description": "Sets the line number of the message. Returns self."},
                 {"name": "setName", "signature": "(aString)", "description": "Sets the name of the receiver. Returns self."},
-                {"name": "setNext", "signature": "(aMessageOrNil)", "description": "Sets the next message in the message chain to a deep copy of\n    aMessage or it removes the next message if aMessage is nil."},
+                {"name": "setNext", "signature": "(aMessageOrNil)", "description": "Sets the next message in the message chain to aMessage (not a copy\n    of it), or removes the next message if aMessage is nil. Returns self."},
                 {"name": "setPrevious", "signature": "(aMessageOrNil)", "description": "Sets the previous message in the message chain to a deep copy of\n    aMessage or it removes the previous message if aMessage is Nil."},
                 {"name": "union", "signature": "(other) Creates a union of the receiver and the other parameter.", "description": "Returns a new message object with the receivers message as the first argument of the returned message, \n\tand the other parameter's arguments as each successive argument to the new message.\n\t<br/>\n\t<pre>\n  Io> message(a) union(message(b))\n  ==> [unnamed](a, b)\n  </pre>"}
               ]
