@@ -425,6 +425,14 @@ Object do(
 		if(getSlot("b") isActivatable == false,
 			b
 		,
+			// An object made activatable with setIsActivatable is read by
+			// calling its activate slot
+			while(getSlot("b") getSlot("performOn") isIdenticalTo(nil),
+				ancestor = getSlot("b") contextWithSlot("activate")
+				if(ancestor isIdenticalTo(nil), return getSlot("b"))
+				b = getSlot("b") getSlot("activate")
+				if(getSlot("b") isActivatable not, return getSlot("b"))
+			)
 			getSlot("b") performOn(call sender call target, call sender, m, ancestor)
 		)
 	))
@@ -459,10 +467,17 @@ Object do(
 		)
 
 		b := ancestor getSlot(slotName)
-		if(getSlot("b") != nil,
-			getSlot("b") performOn(call sender getSlot("self"), call sender call sender, m, ancestor)
-		,
+		if(getSlot("b") isActivatable == false,
 			getSlot("b")
+		,
+			// (see super)
+			while(getSlot("b") getSlot("performOn") isIdenticalTo(nil),
+				ancestor = getSlot("b") contextWithSlot("activate")
+				if(ancestor isIdenticalTo(nil), return getSlot("b"))
+				b = getSlot("b") getSlot("activate")
+				if(getSlot("b") isActivatable not, return getSlot("b"))
+			)
+			getSlot("b") performOn(call sender getSlot("self"), call sender call sender, m, ancestor)
 		)
 	))
 

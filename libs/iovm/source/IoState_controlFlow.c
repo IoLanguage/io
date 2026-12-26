@@ -164,12 +164,6 @@ IOSTEP void IoState_stepIf_(IoState *state, IoEvalFrameData *fd) {
             // for the common pattern:
             //   method(n, if(n <= 0, acc, recurse(n - 1, acc)))
             if (!IOMESSAGEDATA(fd->message)->next) {
-                // Preserve original Call so RETURN can check its
-                // stop status even after TCO replaces fd->call
-                // (needed for relayStopStatus / ? operator)
-                if (fd->call) {
-                    fd->savedCall = fd->call;
-                }
                 fd->message = branch;
                 fd->target = fd->locals;
                 fd->cachedTarget = fd->locals;

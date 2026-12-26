@@ -539,7 +539,8 @@ Object do(
 		// A return, break or continue in the code ends the coroutine. Pass
 		// it on to the caller, so it acts on the method or loop around try.
 		ss := coro finalStopStatus
-		if(ss isReturn, call setStopStatus(ss); return coro result)
+		// (getSlot, because the result may be a method)
+		if(ss isReturn, call setStopStatus(ss); return coro getSlot("result"))
 		if(ss isBreak or ss isContinue, call setStopStatus(ss))
 		nil
 	)
@@ -550,14 +551,16 @@ Object do(
 		Installs a resumable exception handler for exceptions matching exceptionProto,
 		runs body, then removes the handler. The handlerBlock receives (exception, resume).
 		To resume at the signal site, call resume invoke(value) or simply return a value.
+		A return, break or continue in body removes the handler too, and acts on
+		the method or loop around the call, as it does with try.
 		*/
 		coro := Scheduler currentCoroutine
 		if(coro handlerStack isNil, coro setHandlerStack(list))
 		entry := list(exceptionProto, handlerBlock)
 		coro handlerStack append(entry)
-		result := call sender doMessage(call argAt(2), call sender)
+		result := call relayStopStatus(call evalArgAt(2))
 		coro handlerStack pop
-		result
+		getSlot("result")
 	)
 
 	coroFor := method(
@@ -838,7 +841,7 @@ MyErrorType := Error clone
 	_Resumption := Object clone do(
 		//doc Exception _Resumption A simple object whose invoke(v) returns v.
 		// Passed to handlers as the resume argument for API compatibility.
-		invoke := method(v, v)
+		invoke := method(v, getSlot("v"))
 	)
 
 	signal := method(error, nestedException,

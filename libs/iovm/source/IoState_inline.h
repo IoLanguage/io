@@ -213,6 +213,8 @@ IOINLINE void IoState_break(IoState *self, IoObject *v) {
 
 IOINLINE void IoState_continue(IoState *self) {
     self->stopStatus = MESSAGE_STOP_STATUS_CONTINUE;
+    // The frames it passes through take returnValue as their result
+    self->returnValue = self->ioNil;
 }
 
 IOINLINE void IoState_eol(IoState *self) {

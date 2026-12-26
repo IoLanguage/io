@@ -30,6 +30,28 @@ CollectorTest := UnitTest clone do(
 		assertTrue(allNow < live * 2 + Collector allocsPerSweep * 2)
 	)
 
+	// Looks at many moments of a collection: one look can miss that it
+	// fell behind. Each starts afresh, as the list allNow makes refers to
+	// every object and would keep the garbage alive.
+	testTheSameAtAnyMoment := method(
+		20 repeat(i,
+			live := liveNow
+			churn(30000 + i * 1777)
+			assertTrue(allNow < live * 2 + Collector allocsPerSweep * 2)
+		)
+	)
+
+	// Marking an object of a chain finds only the next one. A marking
+	// step has to go on along it until it has made all its marks.
+	testTheSameWithALongChainAlive := method(
+		first := Object clone
+		last := first
+		60000 repeat(o := Object clone; last next := o; last = o)
+		live := liveNow
+		churn(150000)
+		assertTrue(allNow < live * 2 + Collector allocsPerSweep * 2)
+	)
+
 	testWhatIsKeptIsNotFreed := method(
 		keep := list
 		60000 repeat(i, o := Object clone; o v := i; keep append(o))

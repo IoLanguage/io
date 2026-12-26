@@ -1174,6 +1174,44 @@ Housekeeping:
 
 ### Recently done
 
+- **Wider random programs: stops, coroutines, slots, and the collector's
+  pace** (2026-12-25, the next part of the plan Steve approved on
+  2026-12-24: "Yes, sounds good. Let's follow your plan."). The generator
+  now also covers coroutines, resumable exceptions, inheritance, and
+  programs that change themselves while running. It is still not in the
+  repo. Fixed, each with tests that fail without the fix:
+  - **A slot or a Map key could be stored twice.** When a key's first
+    position in the hash table was empty, its second was not checked, so
+    an old value could come back after a removal. Since 2009. Tests:
+    `SlotTableTest.io`.
+  - **`return`, `break` and `continue` in an argument.** `try(return 5)`
+    as a method's last call also ended the calling method, or the program;
+    `list(1, return 5, foo)` lost the return; `1 + (return "a")` raised.
+    Once an argument has stopped, the call it was for is not made. The
+    exceptions are `stopStatus` and assignments, which library code uses
+    to look at a stop. `Map with` passes one on; other library methods
+    that evaluate their own arguments with `call evalArgs` do not yet.
+  - **Crashes.** `continue` ending a coroutine left a NULL result that
+    the collector then followed; `try()` with no code stopped the VM.
+  - **Coroutines.** A `try` whose body waited could finish before the
+    body, and a name used in a `map` body after a switch could be looked
+    up in the wrong place.
+  - **`super` and `resend`** failed for slots that don't hold methods.
+    They take about 10% longer for it. `Block setCode` was documented
+    and missing.
+  - **The collector could fall behind and never end a cycle.** A marking
+    step made one walk along its list and dropped the marks it had not
+    used, so a chain of objects was followed one link a step. The heap
+    then grew until the collection forced after 500,000 allocations.
+    Steps now use all their marks; speed and pauses are unchanged.
+    `Collector allObjects` could also list an object twice while marking.
+
+  Found and left alone (Claude's recommendations, not yet discussed): a
+  coroutine switch inside code a C primitive is running can give a wrong
+  value, and should raise; a `withHandler` handler is also reached by
+  coroutines that only started during its body; and a handler stays on
+  while it runs, so a signal inside it comes back to it.
+
 - **Random programs with known results found three evaluator bugs**
   (released `2026.12.24`; 2026-12-24, part of the plan Steve approved that
   day). A generator writes Io programs and works out what each should

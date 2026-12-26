@@ -100,7 +100,7 @@ typedef struct IoEvalFrameData {
 
     // Call object (for introspection - created during block activation)
     IoCall *call;                // Call object for this activation (or NULL)
-    IoCall *savedCall;           // Original Call preserved across in-place if optimization
+    IoCall *savedCall;           // After a tail call: the Call of the first method in this frame that catches stops
 
     // For block activation
     IoObject *blockLocals;       // Block's local context (NULL if not a block)

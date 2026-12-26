@@ -141,6 +141,31 @@ MapTest := UnitTest clone do(
 		assertEquals(0, m size)
 	)
 	
+	testWith := method(
+		m := Map with("a", 1, "b", 2)
+		assertEquals(2, m size)
+		assertEquals(1, m at("a"))
+		assertEquals(2, m at("b"))
+		assertEquals(0, Map with size)
+		assertTrue(Map with("a") hasKey("a"))
+		assertNil(Map with("a") at("a"))
+		m := Map with("f", method(5))
+		assertEquals("Block", m at("f") type)
+	)
+
+	testStopInAnArgumentOfWith := method(
+		inValue := method(Map with("a", return 5); 6)
+		assertEquals(5, inValue)
+		inKey := method(Map with("a", 1, return 7, 2); 8)
+		assertEquals(7, inKey)
+		n := 0
+		10 repeat(i, Map with("a", if(i == 3, break)); n = n + 1)
+		assertEquals(3, n)
+		n := 0
+		10 repeat(i, Map with("a", if(i < 4, continue)); n = n + 1)
+		assertEquals(6, n)
+	)
+
 	testMergeInPlace := method(
 		m := Map clone atPut("a", 0) atPut("b", 1)
 		m mergeInPlace(Map clone atPut("a", -1) atPut("c", 2))

@@ -823,6 +823,43 @@ int test_clone_keeps_a_marked_symbol(IoState *state) {
 	return 1;
 }
 
+// Collector allObjects walks the collector's lists of white, gray and
+// black objects. Storing an object in the list it returns must not move
+// that object to one of them still to be walked. It did when the new
+// list was marked already, so marks are owed on every call here.
+int test_all_objects_lists_each_once(IoState *state) {
+    printf("Test: Collector allObjects lists each object once... ");
+
+    Collector *collector = state->collector;
+    float marksPerAlloc = Collector_marksPerAlloc(collector);
+    int whileMarking = 0;
+    int twice = 0;
+
+    for (int i = 0; i < 200000 && whileMarking < 200; i++) {
+        if (!Collector_isMarking(collector)) {
+            testEvalCode(state, "100 repeat(list(Object clone))");
+            continue;
+        }
+        whileMarking++;
+        Collector_makeBlack_(collector, (CollectorMarker *)state->currentCoroutine);
+        Collector_setMarksPerAlloc_(collector, 256);
+        IoObject *all = testEvalCode(state, "Collector allObjects");
+        Collector_setMarksPerAlloc_(collector, marksPerAlloc);
+        List *items = IoList_rawList(all);
+        void *first = List_at_(items, 0);
+        LIST_FOREACH(items, j, v, if (j > 0 && v == first) twice++;);
+    }
+
+    if (!whileMarking || twice) {
+        printf("FAILED (%i calls while marking, %i with an object twice)\n",
+               whileMarking, twice);
+        return 0;
+    }
+
+    printf("PASSED\n");
+    return 1;
+}
+
 int main(int argc, char **argv) {
     printf("=== Iterative Evaluator Tests ===\n\n");
 
@@ -872,6 +909,7 @@ int main(int argc, char **argv) {
     total++; passed += test_question_mark_continue(state);
     total++; passed += test_coro_finish_returns_to_c(state);
     total++; passed += test_clone_keeps_a_marked_symbol(state);
+    total++; passed += test_all_objects_lists_each_once(state);
 #ifdef IO_CALLCC
     total++; passed += test_continuation_asMap(state);
 #endif

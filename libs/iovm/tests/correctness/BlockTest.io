@@ -107,4 +107,10 @@ BlockTest := UnitTest clone do(
 		assertEquals(3, callCounter)
 	)
 */
+
+	testSetCode := method(
+		b := block(1)
+		getSlot("b") setCode("2 + 1")
+		assertEquals(b call, 3)
+	)
 )

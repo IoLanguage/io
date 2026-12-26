@@ -41,7 +41,7 @@
                 {"name": "resume", "description": "Yields to the receiver. Runs the receiver if it is not running yet.\n    Returns self when another coroutine resumes this one. Returns nil if\n    control came back because the receiver ran to its end with this\n    coroutine still parked here: nothing has resumed this coroutine, the\n    one it switched to has only finished."},
                 {"name": "resumeLater", "description": "Promotes receiver to the top of the yieldingCoros queue, but not yielding to it.\n\t\tWhen current coroutine yields, receiver will resume."},
                 {"name": "resumeParentCoroutine", "description": "Pauses current coroutine and resumes parent."},
-                {"name": "run", "description": "Runs receiver and returns self."},
+                {"name": "run", "description": "Runs receiver and returns its result. Raises an exception if its\n    runMessage is not a Message."},
                 {"name": "runLocals", "description": "The locals object in whose context the coroutine will send its run message."},
                 {"name": "runMessage", "description": "The message to send to the runTarget when the coroutine starts."},
                 {"name": "runTarget", "description": "The object which the coroutine will send a message to when it starts."},

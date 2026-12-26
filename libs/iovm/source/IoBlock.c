@@ -144,6 +144,7 @@ IoBlock *IoBlock_proto(void *vState) {
     IoMethodTable methodTable[] = {
         {"print", IoBlock_print},
         {"code", IoBlock_code},
+        {"setCode", IoBlock_code_},
         {"message", IoBlock_message},
         {"setMessage", IoBlock_setMessage},
         {"argumentNames", IoBlock_argumentNames},

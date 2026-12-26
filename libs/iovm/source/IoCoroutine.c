@@ -268,7 +268,11 @@ target the right coroutine.
 void IoCoroutine_restoreState_(IoCoroutine *self, IoState *state) {
     state->currentFrame = DATA(self)->frameStack;
     state->stopStatus = DATA(self)->stopStatus;
-    state->returnValue = DATA(self)->returnValue; // no barrier: state is not an object
+    // (a coroutine that has not run yet has none; the eval loop can store
+    // returnValue as a result, and a result is never NULL)
+    state->returnValue = DATA(self)->returnValue
+                             ? DATA(self)->returnValue
+                             : state->ioNil; // no barrier: state is not an object
     state->currentIoStack = DATA(self)->ioStack;
     state->frameDepth = DATA(self)->frameDepth;
 }
@@ -900,10 +904,18 @@ void IoCoroutine_rawRun(IoCoroutine *self) {
 
 IO_METHOD(IoCoroutine, run) {
     /*doc Coroutine run
-    Runs receiver and returns self.
+    Runs receiver and returns its result. Raises an exception if its
+    runMessage is not a Message.
     */
 
     IoState *state = IOSTATE;
+    IoObject *runMessage = IoCoroutine_rawRunMessage(self);
+
+    if (!runMessage || !ISMESSAGE(runMessage)) {
+        IoState_error_(state, m, "Coroutine run needs a Message to run, but runMessage is %s",
+                       runMessage ? IoObject_name(runMessage) : "missing");
+        return state->ioNil;
+    }
 #ifdef DEBUG_CORO_EVAL
     fprintf(stderr, "IoCoroutine_run: calling rawRun, currentFrame=%p\n",
             (void*)state->currentFrame);
