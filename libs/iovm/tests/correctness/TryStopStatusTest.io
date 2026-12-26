@@ -59,4 +59,15 @@ TryStopStatusTest := UnitTest clone do(
 		assertTrue(c finalStopStatus isReturn not)
 		assertTrue(c finalStopStatus isBreak not)
 	)
+
+	testReturnOfAMethodInBody := method(
+		f := method(g := method(7); try(return getSlot("g")); 2)
+		assertEquals(getSlot("f") call type, "Block")
+	)
+
+	testTryWithoutCode := method(
+		// this stopped the VM
+		e := try(try())
+		assertNotNil(e)
+	)
 )

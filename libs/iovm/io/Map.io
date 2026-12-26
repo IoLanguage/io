@@ -5,9 +5,13 @@ Map do(
 	//doc Map with(key1, value1, key2, value2, ...) Returns a new map containing the given keys and values
 	with := method(
 		m := Map clone
-		args := call message arguments
-		for(i, 0, args size - 1, 2,
-			m atPut(call evalArgAt(i), call evalArgAt(i+1))
+		for(i, 0, call argCount - 1, 2,
+			// A return, break or continue in an argument belongs to the caller
+			ss := stopStatus(k := call evalArgAt(i))
+			if(ss != Normal, call setStopStatus(ss); return getSlot("k"))
+			ss := stopStatus(v := call evalArgAt(i + 1))
+			if(ss != Normal, call setStopStatus(ss); return getSlot("v"))
+			m atPut(getSlot("k"), getSlot("v"))
 		)
 		m
 	)

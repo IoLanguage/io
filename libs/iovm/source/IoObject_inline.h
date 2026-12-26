@@ -53,6 +53,14 @@ IOINLINE void PHash_at_put_(PHash *self, void *k, void *v) {
     r = PHash_record1_(self, k);
 
     if (!r->k) {
+        // k can be in its second position while its first one is empty: the
+        // key that pushed it there may have been removed since. Storing it
+        // here as well would leave two records for one key.
+        PHashRecord *r2 = PHash_record2_(self, k);
+        if (r2->k == k) {
+            r2->v = v;
+            return;
+        }
         r->k = k;
         r->v = v;
         self->keyCount++;

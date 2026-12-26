@@ -635,6 +635,24 @@ static int IoState_unwindFramesForError_(IoState *state) {
     return 0;  // All frames popped
 }
 
+/*cdoc State IoState_callsAfterStop_(slotValue)
+Whether a call is made even though one of its arguments ended in a return,
+break or continue. Only the primitives that `stopStatus(r := aMessage)`
+is made of are: Object stopStatus is there to take the stop, and the
+assignment keeps the value that came with it. Library and user code tell
+how a message ended this way (see Call relayStopStatus).
+*/
+static int IoState_callsAfterStop_(IoObject *slotValue) {
+    IoUserFunction *func;
+
+    if (!ISCFUNCTION(slotValue)) return 0;
+    func = ((IoCFunctionData *)IoObject_dataPointer(slotValue))->func;
+    return func == (IoUserFunction *)IoObject_stopStatus ||
+           func == (IoUserFunction *)IoObject_protoSet_to_ ||
+           func == (IoUserFunction *)IoObject_protoSetSlotWithType ||
+           func == (IoUserFunction *)IoObject_protoUpdateSlot_to_;
+}
+
 /*cdoc State IoState_evalLoop_(state)
 The one and only iterative evaluator. Runs a state-machine switch
 over IoEvalFrame states until the frame chain empties or a nested
@@ -791,6 +809,21 @@ IoObject *IoState_evalLoop_(IoState *state) {
             while (parent && ISCOROUTINE(parent) &&
                    ((IoCoroutineData *)IoObject_dataPointer(parent))->frameStack == NULL) {
                 parent = IoCoroutine_rawParentCoroutine(parent);
+            }
+
+            // If that one is parked in a `run` (a `try`) of a coroutine that
+            // has not ended, it has to stay there until it does. The end of
+            // that chain gets control instead (see Coroutine innermost).
+            while (parent && ISCOROUTINE(parent)) {
+                IoEvalFrame *wf = ((IoCoroutineData *)IoObject_dataPointer(parent))->frameStack;
+                IoObject *child;
+                IoCoroutineData *childData;
+                if (!wf || FRAME_DATA(wf)->state != FRAME_STATE_CORO_WAIT_CHILD) break;
+                child = FRAME_DATA(wf)->controlFlow.coroInfo.childCoroutine;
+                if (!child || child == (IoObject *)current || !ISCOROUTINE(child)) break;
+                childData = (IoCoroutineData *)IoObject_dataPointer(child);
+                if (childData->hasFinished || !childData->frameStack) break;
+                parent = child;
             }
 
             // Check if this is a child coro started via coro swap that has
@@ -1106,6 +1139,15 @@ IoObject *IoState_evalLoop_(IoState *state) {
             // Entered from FRAME_STATE_ACTIVATE when args need pre-evaluation.
             IoMessage *argMsg;
 
+            // An argument ended in a return, break or continue: it acts on
+            // the code the argument is written in, so the other arguments
+            // are not evaluated and the call is not made.
+            if (state->stopStatus != MESSAGE_STOP_STATUS_NORMAL &&
+                !IoState_callsAfterStop_(fd->slotValue)) {
+                fd->state = FRAME_STATE_CONTINUE_CHAIN;
+                break;
+            }
+
             if (fd->currentArgIndex >= fd->argCount) {
                 // All arguments evaluated, return to ACTIVATE to call the function
                 fd->state = FRAME_STATE_ACTIVATE;
@@ -1264,6 +1306,22 @@ IoObject *IoState_evalLoop_(IoState *state) {
                     IoObject *forwardContext = NULL;
                     IoObject *forwardSlot = IoObject_rawGetSlot_context_(
                         fd->target, state->forwardSymbol, &forwardContext);
+
+                    // The context that map, select and detect run their body
+                    // in inherits from the sender's locals without being
+                    // locals itself, so it gets the locals' forward. Look
+                    // the name up on self here, as for locals above.
+                    if (forwardSlot && ISCFUNCTION(forwardSlot) &&
+                        ((IoCFunctionData *)IoObject_dataPointer(forwardSlot))->func ==
+                            (IoUserFunction *)IoObject_localsForward) {
+                        IoObject *scope = PHash_at_(IoObject_slots(fd->target),
+                                                    state->selfSymbol);
+                        if (scope && scope != fd->target) {
+                            fd->target = scope;
+                            goto lookup_slot;
+                        }
+                    }
+
                     if (forwardSlot && ISBLOCK(forwardSlot) &&
                         IoObject_isActivatable(forwardSlot)) {
                         fd->slotValue = forwardSlot;
@@ -1749,17 +1807,19 @@ IoObject *IoState_evalLoop_(IoState *state) {
             // back to state->stopStatus. This is how Io-level code like
             // relayStopStatus (which does call setStopStatus(ss)) gets
             // its stop status propagated to the eval loop.
-            if (fd->blockLocals && !fd->passStops) {
-                int callStopStatus = MESSAGE_STOP_STATUS_NORMAL;
-                if (fd->call) {
-                    callStopStatus = IoCall_rawStopStatus((IoCall *)fd->call);
+            //
+            // When the method made a tail call, the frame has been another
+            // method's since, and that one's stop status is not for the
+            // caller of the first: the first would have caught it, as any
+            // method does, and returned. What it passes on is only the
+            // status of its own Call (savedCall).
+            if (fd->savedCall) {
+                state->stopStatus = IoCall_rawStopStatus(fd->savedCall);
+                if (state->stopStatus != MESSAGE_STOP_STATUS_NORMAL) {
+                    state->returnValue = result; // no barrier: state is not an object
                 }
-                // Also check savedCall: when in-place if optimization
-                // fires and then TCO replaces fd->call, the original
-                // Call (with stop status set by relayStopStatus) is here.
-                if (callStopStatus == MESSAGE_STOP_STATUS_NORMAL && fd->savedCall) {
-                    callStopStatus = IoCall_rawStopStatus((IoCall *)fd->savedCall);
-                }
+            } else if (fd->blockLocals && !fd->passStops && fd->call) {
+                int callStopStatus = IoCall_rawStopStatus((IoCall *)fd->call);
                 if (callStopStatus != MESSAGE_STOP_STATUS_NORMAL) {
                     state->stopStatus = callStopStatus;
                     state->returnValue = result; // no barrier: state is not an object
@@ -2184,6 +2244,12 @@ static void IoState_activateBlockTCO_(IoState *state, IoEvalFrame *blockFrame) {
     IoState_bindBlockArgs_(state, blockLocals, block, blockFd->message,
                            blockFd->locals, blockFd->argValues,
                            blockFd->argCount);
+
+    // The first method in the frame that catches stops decides what its
+    // caller sees of them (see FRAME_STATE_RETURN)
+    if (!blockFd->savedCall && !blockFd->passStops) {
+        blockFd->savedCall = blockFd->call; // no barrier: a frame in the running chain
+    }
 
     // REUSE the current frame: replace context with the tail-called block
     blockFd->message = blockData->message;

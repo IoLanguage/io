@@ -164,4 +164,41 @@ CoroFinishTest := UnitTest clone do(
 		assertEquals("ends a", a exception error)
 		assertEquals(0, Scheduler yieldingCoros size)
 	)
+
+	testAContinueThatEndsACoroutine := method(
+		// its result was a NULL pointer, which the collector then followed
+		c := coroFor(continue)
+		c resume
+		Collector collect
+		Collector collect
+		assertNil(c result)
+	)
+
+	testATryWaitsForItsBodyWhenNobodyIsLeftToResume := method(
+		// c ends after r, which resumed it, has ended. This coroutine, in
+		// its try, is not the one to go to: the body of the try is.
+		r := nil; c := nil; log := list()
+		c = coroFor(r resume; log append("c end"))
+		r = coroFor(yield; c resume; log append("r end"))
+		Scheduler yieldingCoros append(r)
+		yield
+		e := try(yield; log append("body end"); Exception raise("from the body"))
+		assertEquals(log, list("r end", "c end", "body end"))
+		assertNotNil(e)
+		assertEquals(e error, "from the body")
+	)
+
+	testTwoCoroutinesYieldInMapBodies := method(
+		// the name is found on self, not on the locals map runs its body in
+		o := Object clone do(
+			work := method(v, yield; v)
+			go := method(l, list(l) map(v, work(v)))
+		)
+		ra := nil; rb := nil
+		a := coroFor(ra = o go("a")); b := coroFor(rb = o go("b"))
+		Scheduler yieldingCoros append(a) append(b)
+		Scheduler waitForCorosToComplete
+		assertEquals(ra, list("a"))
+		assertEquals(rb, list("b"))
+	)
 )

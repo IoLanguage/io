@@ -230,4 +230,26 @@ ObjectTest := UnitTest clone do(
 		sender := 6
 		assertEquals(list(5, 6), list(call, sender))
 	)
+
+	testSuperAndResendToAValue := method(
+		a := Object clone do(x := 5; n := nil)
+		b := a clone do(
+			x := method(resend + 1)
+			y := method(super(x) + 1)
+			n := method(resend)
+		)
+		assertEquals(b x, 6)
+		assertEquals(b y, 6)
+		assertNil(b n)
+	)
+
+	testSuperAndResendToAnActivatableObject := method(
+		a := Object clone
+		a setSlot("k", Object clone do(activate := method(7)) setIsActivatable(true))
+		b := a clone do(k := method(super(k)))
+		c := a clone do(k := method(resend))
+		assertEquals(a k, 7)
+		assertEquals(b k, 7)
+		assertEquals(c k, 7)
+	)
 )

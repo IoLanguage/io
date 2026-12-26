@@ -98,4 +98,27 @@ ResumableExceptionTest := UnitTest clone do(
 		e := try(Exception raise("fatal"))
 		assertEquals(e error, "fatal")
 	)
+
+	testReturnInBodyRemovesHandler := method(
+		f := method(withHandler(Exception, block(e, r, 1), return 5); 6)
+		assertEquals(f, 5)
+		e := try(Exception signal("nobody"))
+		assertEquals(e error, "nobody")
+	)
+
+	testBreakAndContinueInBody := method(
+		r := list()
+		for(i, 1, 4, withHandler(Exception, block(e, r, 1), if(i == 3, break)); r append(i))
+		assertEquals(r, list(1, 2))
+		r = list()
+		for(i, 1, 3, withHandler(Exception, block(e, r, 1), if(i == 2, continue)); r append(i))
+		assertEquals(r, list(1, 3))
+		e := try(Exception signal("nobody"))
+		assertEquals(e error, "nobody")
+	)
+
+	testBodyResultCanBeAMethod := method(
+		f := method(g := method(7); withHandler(Exception, block(e, r, 1), getSlot("g")))
+		assertEquals(getSlot("f") call type, "Block")
+	)
 )

@@ -1052,8 +1052,8 @@ IoMessage *IoMessage_rawNext(IoMessage *self) { return DATA(self)->next; }
 
 IO_METHOD(IoMessage, setNext) {
     /*doc Message setNext(aMessageOrNil)
-    Sets the next message in the message chain to a deep copy of
-    aMessage or it removes the next message if aMessage is nil.
+    Sets the next message in the message chain to aMessage (not a copy
+    of it), or removes the next message if aMessage is nil. Returns self.
     */
 
     IoObject *v = IoMessage_locals_valueArgAt_(m, locals, 0);
@@ -1259,8 +1259,8 @@ IO_METHOD(IoMessage, arguments) {
 
 IO_METHOD(IoMessage, setArguments) {
     /*doc Message setArguments(aListOfMessages)
-    Sets the arguments of the receiver to deep copies of
-    those contained in aListOfMessages.  Returns self.
+    Sets the arguments of the receiver to the messages in
+    aListOfMessages (not copies of them). Returns self.
     */
 
     IoList *ioList = IoMessage_locals_listArgAt_(m, locals, 0);

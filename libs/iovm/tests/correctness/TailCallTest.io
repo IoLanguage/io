@@ -272,4 +272,46 @@ TailCallTest := UnitTest clone do(
 		o q2 := method(x, q(x))
 		assertEquals("early", o q2(1))
 	)
+
+	// A stop status that a method's last call passes on (try, catch and
+	// withHandler do) ends that method. It used to end the method's caller
+	// as well, and the program, if there was no caller.
+
+	testReturnInATryThatIsTheLastCall := method(
+		f := method(try(return 5))
+		g := method(x := f; x + 1)
+		assertEquals(g, 6)
+		viaIf := method(if(true, try(return 5)))
+		g = method(x := viaIf; x + 1)
+		assertEquals(g, 6)
+		outer := method(f)
+		g = method(x := outer; x + 1)
+		assertEquals(g, 6)
+	)
+
+	testReturnInACatchThatIsTheLastCall := method(
+		f := method(e := try(Exception raise("q")); e catch(Exception, return 5))
+		g := method(x := f; x + 1)
+		assertEquals(g, 6)
+	)
+
+	testReturnInAWithHandlerThatIsTheLastCall := method(
+		f := method(withHandler(Exception, block(e, r, 1), return 5))
+		g := method(x := f; x + 1)
+		assertEquals(g, 6)
+	)
+
+	testBreakInATryThatIsTheLastCall := method(
+		// the break is not in a loop of f's, so it ends f and no more
+		f := method(try(break))
+		r := list()
+		for(i, 1, 3, f; r append(i))
+		assertEquals(r, list(1, 2, 3))
+	)
+
+	testAPassedOnStopStillReachesTheLoopAround := method(
+		r := list()
+		for(i, 1, 3, try(if(i == 2, break)); r append(i))
+		assertEquals(r, list(1))
+	)
 )
