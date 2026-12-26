@@ -160,7 +160,11 @@ IO_METHOD(IoCollector, allObjects) {
     IoList *results = IoList_new(IOSTATE);
     Collector *collector = IOSTATE->collector;
 
-    COLLECTOR_FOREACH(collector, v, IoList_rawAppend_(results, (void *)v));
+    // no barrier: it could gray v, moving it to a list the walk has yet to
+    // reach, which would add it twice; results is regrayed once filled
+    COLLECTOR_FOREACH(collector, v,
+                      List_append_(IoList_rawList(results), (void *)v));
+    Collector_regrayIfMarking_(collector, results);
     return results;
 }
 
@@ -174,9 +178,10 @@ IO_METHOD(IoCollector, dirtyObjects) {
 
     COLLECTOR_FOREACH(
         collector, v, if (IoObject_isDirty(v)) {
-            // raw append will do an IOREF on each v
-            IoList_rawAppend_(results, (void *)v);
+            // no barrier: as in allObjects
+            List_append_(IoList_rawList(results), (void *)v);
         });
+    Collector_regrayIfMarking_(collector, results);
 
     return results;
 }

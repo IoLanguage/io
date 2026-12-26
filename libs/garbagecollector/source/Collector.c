@@ -429,16 +429,22 @@ void Collector_markGrays(Collector *self) {
     self->queuedMarks = 0;
 }
 
+/*cdoc Collector Collector_markGraysMax_(self, max)
+Marks up to max gray objects, stopping early only when none are left.
+What an object refers to is grayed at the head of the list, behind a
+walk along it, so the walk starts again from the head until max is
+used up. With one walk per step, a chain of objects would be followed
+one link a step, and a program making new ones could keep the cycle
+from ending.
+*/
 void Collector_markGraysMax_(Collector *self, size_t max) {
     CollectorMarkFunc *markFunc = self->markFunc;
 
-    if (!max)
-        return;
-
-    COLLECTMARKER_FOREACH(self->grays, v,
-                          //(*markFunc)(v); Collector_makeBlack_(self, v);
-                          if ((*markFunc)(v)) Collector_makeBlack_(self, v);
-                          max--; if (0 == max) break;);
+    while (max && !CollectorMarker_isEmpty(self->grays)) {
+        COLLECTMARKER_FOREACH(self->grays, v,
+                              if ((*markFunc)(v)) Collector_makeBlack_(self, v);
+                              max--; if (0 == max) break;);
+    }
 
     self->queuedMarks = 0;
 }
